@@ -1,6 +1,7 @@
 #include "io/ComtradeReader.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -12,6 +13,24 @@ namespace io {
 namespace fs = std::filesystem;
 
 namespace {
+
+// A cfg date as the rest of the tool reads it, dd/mm/yyyy,hh:mm:ss.ffffff.
+// COMTRADE 1991 writes mm/dd/yy, 1999 and 2013 dd/mm/yyyy: the revision
+// decides, unless a field over 12 says which is the month. A two-digit year
+// is 19yy from 70 on, 20yy before.
+std::string normalizeDate(const std::string& raw, const std::string& revision) {
+    int a = 0, b = 0, y = 0;
+    char rest[64] = {0};
+    if (std::sscanf(raw.c_str(), "%d/%d/%d,%63s", &a, &b, &y, rest) != 4) return raw;
+    bool month_first = revision == "1991" || revision.empty();
+    if (a > 12) month_first = false;
+    else if (b > 12) month_first = true;
+    const int day = month_first ? b : a, month = month_first ? a : b;
+    if (y < 100) y += y >= 70 ? 1900 : 2000;
+    char out[96];
+    std::snprintf(out, sizeof out, "%02d/%02d/%04d,%s", day, month, y, rest);
+    return out;
+}
 
 std::string lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(),
@@ -80,7 +99,8 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
         comt.put("max_raw", ch.get_max());
         comt.put("primary", ch.get_primary());
         comt.put("secondary", ch.get_secondary());
-        comt.put("ps", std::string(1, ch.get_PS()));
+        // a 1991 cfg has no P/S field: empty, not a NUL
+        comt.put("ps", ch.get_PS() == '\0' ? std::string() : std::string(1, ch.get_PS()));
 
         Json entry = Json::object();
         entry.put("unit", ch.get_uu());
@@ -126,8 +146,12 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
     source.put("dat", paths.dat);
 
     Json timestamps = Json::object();
-    timestamps.put("first_sample", comtrade.get_Time1());
-    timestamps.put("trigger", comtrade.get_TimeTrigger());
+    const std::string rev = comtrade.getRevisionYear();
+    timestamps.put("first_sample", normalizeDate(comtrade.get_Time1(), rev));
+    timestamps.put("trigger", normalizeDate(comtrade.get_TimeTrigger(), rev));
+    // as the cfg wrote them
+    timestamps.put("first_sample_cfg", comtrade.get_Time1());
+    timestamps.put("trigger_cfg", comtrade.get_TimeTrigger());
 
     Json alignment = Json::object();
     alignment.put("mode", "none");

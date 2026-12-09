@@ -6,6 +6,7 @@
 #include <map>
 #include <stdexcept>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <variant>
 #include <vector>
@@ -391,6 +392,13 @@ private:
                 out += "\\n";
             } else if (c == '\t') {
                 out += "\\t";
+            } else if (c == '\r') {
+                out += "\\r";
+            } else if (static_cast<unsigned char>(c) < 0x20) {
+                // any other control character: JSON allows none raw
+                char b[8];
+                std::snprintf(b, sizeof b, "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+                out += b;
             } else {
                 out += c;
             }

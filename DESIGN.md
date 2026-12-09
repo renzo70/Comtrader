@@ -415,6 +415,11 @@ read-only y aceptan `--save` (§10).
   lazo (constante `--memory`, 16 ciclos por defecto); m > 0 adelante, m < 0 atrás. Una serie,
   `m<LAZO>` (mAB). `--secondary` pasa a ohmios secundarios con las razones del cfg. Los m que
   el relé guarda (en su .CEV) no vienen en el COMTRADE: estos se calculan.
+- Fechas de un cfg (2026-12-09): COMTRADE 1991 escribe `mm/dd/yy`, 1999/2013 `dd/mm/yyyy`.
+  `open` guarda `timestamps.first_sample/trigger` siempre como `dd/mm/yyyy` (decide la
+  revisión, salvo que un campo > 12 diga cuál es el mes; año de dos dígitos: 19yy desde 70,
+  20yy antes) y conserva el original en `*_cfg`. Antes, una fecha 1991 con día > 12 caía en
+  otro año al alinear por tiempo absoluto.
 - `open` de un `.CEV` de SEL (2026-12-09): se lee una vez a un store (columnas, digital.json,
   meta.json con `source.format = "sel-cev"`), como un store de CTP; todo lo demás no cambia.
   Verifica la suma de cada línea (y del bloque de ajustes, con sus CRLF). Guarda en
