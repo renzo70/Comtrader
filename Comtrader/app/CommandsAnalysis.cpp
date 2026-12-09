@@ -1,0 +1,187 @@
+#include "app/Commands.hpp"
+
+#include <cmath>
+#include <complex>
+#include <exception>
+#include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "app/Findings.hpp"
+#include "app/Helpers.hpp"
+#include "app/Project.hpp"
+#include "measure/Measure.hpp"
+
+namespace commands {
+
+using app::Project;
+using cli::Args;
+using ctjson::Json;
+using Complex = std::complex<double>;
+using namespace cmdutil;
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+std::pair<std::size_t, std::size_t> rangeFor(const Args& args, const Project& project,
+                                             const store::Column& col, double f0) {
+    bool has = false;
+    double ws = 0, we = 0;
+    const std::string override = args.value("--window", "");
+    if (!override.empty()) {
+        const std::vector<std::string> p = splitCsv(override);
+        if (p.size() >= 2) { has = true; ws = std::stod(p[0]); we = std::stod(p[1]); }
+    } else {
+        selectionWindow(project, has, ws, we);
+    }
+    std::size_t i0 = 0, i1 = col.values.size();
+    rangeIndices(col, has, ws, we, i0, i1);
+
+    const std::string at = args.value("--at", "");
+    if (!at.empty() && col.sample_rate > 0 && f0 > 0) {
+        const long cycle = std::lround(col.sample_rate / f0);
+        const long center = std::lround((std::stod(at) - col.start) * col.sample_rate);
+        i1 = static_cast<std::size_t>(std::max<long>(center, cycle));
+        i0 = i1 - static_cast<std::size_t>(cycle);
+        if (i1 > col.values.size()) i1 = col.values.size();
+    }
+    return {i0, i1};
+}
+
+// RMS phasor (complex) for a channel reference.
+Complex phasorOf(const Args& args, const Project& project, const std::string& ref,
+                 std::string& unit_out) {
+    const ChannelRef cr = parseRef(project, ref);
+    const Json meta = metaFromStore(project, cr.record);
+    const store::Column col = store::readColumn(project.signalsDir() / cr.record, meta, cr.channel);
+    const double f0 = fundamentalHz(args.value("--freq", ""), meta);
+    const int h = harmonicOrder(args.value("--harmonic", ""));
+    const auto [i0, i1] = rangeFor(args, project, col, f0);
+    const bool at = !args.value("--at", "").empty();
+    const measure::PhasorResult ph =
+        h == 1 ? measure::phasor(col.values, col.sample_rate, f0, i0, i1)
+               : measure::harmonic(col.values, col.sample_rate, f0, h, at ? 0 : i0, i1, at ? 1 : 0);
+    unit_out = col.unit;
+    return std::polar(ph.rms, ph.angle_deg * kPi / 180.0);
+}
+
+Json phasorJson(const Complex& c) {
+    Json j = Json::object();
+    j.put("mag", std::abs(c));
+    j.put("angle_deg", std::arg(c) * 180.0 / kPi);
+    return j;
+}
+
+}  // namespace
+
+int sequence(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "sequence"), json);
+    }
+    try {
+        const std::vector<std::string> abc = splitCsv(args.value("--abc", ""));
+        if (abc.size() != 3) {
+            return cli::emit(cli::fail("usage: sequence --abc A,B,C [--at t] [--freq f0] [--harmonic h]", "sequence"), json);
+        }
+        std::string unit;
+        const Complex a = std::polar(1.0, 2.0 * kPi / 3.0);  // 1 angle 120 deg
+        const Complex Va = phasorOf(args, *project, abc[0], unit);
+        const Complex Vb = phasorOf(args, *project, abc[1], unit);
+        const Complex Vc = phasorOf(args, *project, abc[2], unit);
+
+        const Complex v0 = (Va + Vb + Vc) / 3.0;
+        const Complex v1 = (Va + a * Vb + a * a * Vc) / 3.0;
+        const Complex v2 = (Va + a * a * Vb + a * Vc) / 3.0;
+        const double unbalance = std::abs(v1) > 0 ? std::abs(v2) / std::abs(v1) : 0.0;
+
+        Json result = Json::object();
+        result.put("zero", phasorJson(v0));
+        result.put("positive", phasorJson(v1));
+        result.put("negative", phasorJson(v2));
+        result.put("unbalance", unbalance);
+        result.put("unit", unit);
+
+        if (args.has("--save")) {
+            Json entry = Json::object();
+            entry.put("kind", "measurement");
+            entry.put("subject", args.value("--abc", ""));
+            entry.put("metric", "sequence");
+            entry.put("value", result);
+            entry.put("source", "comtrader sequence");
+            findings::append(*project, entry);
+        }
+
+        Json response = result;
+        response.put("ok", true);
+        if (json) return cli::emit(response, true);
+        std::cout << "positive: " << std::abs(v1) << " " << unit << " @ " << std::arg(v1) * 180 / kPi << " deg\n";
+        std::cout << "negative: " << std::abs(v2) << " " << unit << " @ " << std::arg(v2) * 180 / kPi << " deg\n";
+        std::cout << "zero:     " << std::abs(v0) << " " << unit << " @ " << std::arg(v0) * 180 / kPi << " deg\n";
+        std::cout << "unbalance (V2/V1): " << unbalance * 100.0 << " %\n";
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "sequence"), json);
+    }
+}
+
+int power(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "power"), json);
+    }
+    try {
+        const std::vector<std::string> vrefs = splitCsv(args.value("--v", ""));
+        const std::vector<std::string> irefs = splitCsv(args.value("--i", ""));
+        if (vrefs.empty() || vrefs.size() != irefs.size()) {
+            return cli::emit(cli::fail("usage: power --v VA,VB,VC --i IA,IB,IC", "power"), json);
+        }
+        std::string vunit, iunit;
+        Json phases = Json::array();
+        double P = 0, Q = 0;
+        for (std::size_t k = 0; k < vrefs.size(); ++k) {
+            const Complex v = phasorOf(args, *project, vrefs[k], vunit);
+            const Complex i = phasorOf(args, *project, irefs[k], iunit);
+            const Complex s = v * std::conj(i);  // complex power per phase
+            P += s.real();
+            Q += s.imag();
+            Json ph = Json::object();
+            ph.put("P", s.real());
+            ph.put("Q", s.imag());
+            phases.push(ph);
+        }
+        const double S = std::sqrt(P * P + Q * Q);
+        const double pf = S > 0 ? P / S : 0.0;
+
+        Json result = Json::object();
+        result.put("P", P);
+        result.put("Q", Q);
+        result.put("S", S);
+        result.put("pf", pf);
+        result.put("per_phase", phases);
+
+        if (args.has("--save")) {
+            Json entry = Json::object();
+            entry.put("kind", "measurement");
+            entry.put("subject", args.value("--v", "") + " x " + args.value("--i", ""));
+            entry.put("metric", "power");
+            entry.put("value", result);
+            entry.put("source", "comtrader power");
+            findings::append(*project, entry);
+        }
+
+        Json response = result;
+        response.put("ok", true);
+        if (json) return cli::emit(response, true);
+        std::cout << "P = " << P << " W\nQ = " << Q << " var\nS = " << S << " VA\npf = " << pf << '\n';
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "power"), json);
+    }
+}
+
+}  // namespace commands

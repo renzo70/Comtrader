@@ -1,0 +1,325 @@
+#include "store/Store.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <iomanip>
+#include <iterator>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "core/Comtrade.hpp"
+#include "io/Pl4Reader.hpp"
+
+namespace store {
+
+std::string sanitizeFilename(const std::string& name) {
+    std::string out;
+    out.reserve(name.size());
+    for (char c : name) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        out.push_back((std::isalnum(u) || c == '_' || c == '-' || c == '.') ? c : '_');
+    }
+    if (out.empty()) {
+        out = "_";
+    }
+    return out;
+}
+
+namespace {
+
+std::vector<std::string> splitCsv(const std::string& line) {
+    std::vector<std::string> out;
+    std::istringstream stream(line);
+    std::string token;
+    while (std::getline(stream, token, ',')) {
+        out.push_back(token);
+    }
+    return out;
+}
+
+// Build the keyed digital.json model from exportSignals' digital output.
+Json reshapeDigital(const std::string& digital_json) {
+    Json out = Json::object();
+    if (digital_json.empty()) {
+        return out;
+    }
+    const Json parsed = Json::parseObject(digital_json);
+    const Json* signals = parsed.getValue("signals");
+    if (signals == nullptr || !signals->isArray()) {
+        return out;
+    }
+    for (const Json& sig : signals->arrayItems()) {
+        Json entry = Json::object();
+        entry.put("initial", sig.getDouble("initial", 0.0));
+        Json transitions = Json::array();
+        if (const Json* changes = sig.getValue("changes"); changes && changes->isArray()) {
+            for (const Json& change : changes->arrayItems()) {
+                transitions.push(change);  // already [time, state]
+            }
+        }
+        entry.put("transitions", transitions);
+        out.put(sig.getString("name", ""), entry);
+    }
+    return out;
+}
+
+}  // namespace
+
+MaterializeResult materialize(const fs::path& record_dir, const Json& meta,
+                              const std::string& cfg, const std::string& dat,
+                              const std::vector<std::string>& analog_ids,
+                              const std::vector<std::string>& digital_ids,
+                              const std::string& dtype) {
+    const bool f64 = (dtype == "f64");
+    const std::string ext = f64 ? ".f64" : ".f32";
+
+    Comtrade comtrade(cfg, dat);
+    comtrade.read_cfg();
+
+    // Extract physical analog (CSV) + digital (JSON) + stats in one pass.
+    // precision(17) avoids the default 6-digit truncation in the CSV path.
+    std::ostringstream analog_csv;
+    analog_csv << std::setprecision(17);
+    std::ostringstream digital_json;
+    const ExportResult result = comtrade.exportSignals(
+        analog_csv, digital_json, analog_ids, digital_ids, "start", 0.0, 0.0);
+
+    // Write digital.json in the keyed {NAME:{initial,transitions}} format.
+    if (!digital_ids.empty()) {
+        const Json digital = reshapeDigital(digital_json.str());
+        std::ofstream out(record_dir / "digital.json", std::ios::trunc);
+        out << digital.dump();
+    }
+
+    // Transpose the analog CSV into per-channel binary columns.
+    std::istringstream csv(analog_csv.str());
+    std::string line;
+    if (!std::getline(csv, line)) {
+        throw std::runtime_error("no analog data produced (empty or unreadable .dat)");
+    }
+    const std::vector<std::string> header = splitCsv(line);  // sample,time,relative_time,<names...>
+    const std::size_t first = 3;
+    std::vector<std::string> names(header.begin() + std::min(first, header.size()), header.end());
+
+    // Collision-safe file names within this materialization.
+    std::set<std::string> used;
+    std::vector<std::string> files;
+    files.reserve(names.size());
+    for (const std::string& name : names) {
+        std::string base = sanitizeFilename(name);
+        std::string candidate = base;
+        int suffix = 2;
+        while (used.count(candidate + ext) != 0) {
+            candidate = base + "~" + std::to_string(suffix++);
+        }
+        used.insert(candidate + ext);
+        files.push_back(candidate + ext);
+    }
+
+    std::vector<std::ofstream> outputs;
+    outputs.reserve(names.size());
+    for (const std::string& file : files) {
+        outputs.emplace_back(record_dir / file, std::ios::binary | std::ios::trunc);
+    }
+    while (std::getline(csv, line)) {
+        if (line.empty()) {
+            continue;
+        }
+        const std::vector<std::string> values = splitCsv(line);
+        for (std::size_t k = 0; k < names.size(); ++k) {
+            const std::size_t col = first + k;
+            if (col >= values.size()) {
+                continue;
+            }
+            if (f64) {
+                const double v = std::stod(values[col]);
+                outputs[k].write(reinterpret_cast<const char*>(&v), sizeof(double));
+            } else {
+                const float v = std::stof(values[col]);
+                outputs[k].write(reinterpret_cast<const char*>(&v), sizeof(float));
+            }
+        }
+    }
+
+    // Stats by channel name from the export pass.
+    std::unordered_map<std::string, const ExportResult::AnalogStats*> stats_by_name;
+    for (const ExportResult::AnalogStats& s : result.analog_stats) {
+        stats_by_name[s.name] = &s;
+    }
+
+    const Json* meta_analog = meta.getValue("analog");
+    Json signals = Json::object();
+    for (std::size_t k = 0; k < names.size(); ++k) {
+        const std::string& name = names[k];
+        Json entry = Json::object();
+        entry.put("file", files[k]);
+        entry.put("dtype", f64 ? "<f8" : "<f4");
+        std::string unit;
+        if (meta_analog != nullptr) {
+            if (const Json* ch = meta_analog->getValue(name)) {
+                unit = ch->getString("unit", "");
+            }
+        }
+        entry.put("unit", unit);
+        if (auto it = stats_by_name.find(name); it != stats_by_name.end()) {
+            const ExportResult::AnalogStats& s = *it->second;
+            entry.put("samples", static_cast<double>(s.samples));
+            Json stats = Json::object();
+            stats.put("min", s.min);
+            stats.put("max", s.max);
+            stats.put("mean", s.mean);
+            stats.put("abs_max", s.abs_max);
+            entry.put("stats", stats);
+        }
+        signals.put(name, entry);
+    }
+
+    MaterializeResult out;
+    out.signals = signals;
+    out.digital_count = static_cast<int>(result.digital_summary.size());
+    return out;
+}
+
+MaterializeResult materializePl4(const fs::path& record_dir, const Json& meta,
+                                 const std::string& pl4,
+                                 const std::vector<std::string>& analog_ids,
+                                 const std::string& dtype) {
+    const bool f64 = (dtype == "f64");
+    const std::string ext = f64 ? ".f64" : ".f32";
+
+    const io::Pl4Data data = io::Pl4Reader::read(pl4);
+    std::unordered_map<std::string, std::size_t> by_name;
+    for (std::size_t k = 0; k < data.names.size(); ++k) {
+        by_name[data.names[k]] = k;
+    }
+
+    const Json* meta_analog = meta.getValue("analog");
+    std::set<std::string> used;
+    Json signals = Json::object();
+    for (const std::string& name : analog_ids) {
+        const auto it = by_name.find(name);
+        if (it == by_name.end()) {
+            throw std::runtime_error("channel not in pl4: " + name);
+        }
+        const std::vector<double>& col = data.values[it->second];
+
+        // Collision-safe file names, same policy as the COMTRADE path.
+        const std::string base = sanitizeFilename(name);
+        std::string candidate = base;
+        int suffix = 2;
+        while (used.count(candidate + ext) != 0) {
+            candidate = base + "~" + std::to_string(suffix++);
+        }
+        used.insert(candidate + ext);
+        const std::string file = candidate + ext;
+
+        std::ofstream out(record_dir / file, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) {
+            throw std::runtime_error("cannot write column: " + file);
+        }
+        double mn = col.empty() ? 0.0 : col.front();
+        double mx = mn, sum = 0.0, abs_max = 0.0;
+        for (const double v : col) {
+            if (f64) {
+                out.write(reinterpret_cast<const char*>(&v), sizeof(double));
+            } else {
+                const float f = static_cast<float>(v);
+                out.write(reinterpret_cast<const char*>(&f), sizeof(float));
+            }
+            mn = std::min(mn, v);
+            mx = std::max(mx, v);
+            abs_max = std::max(abs_max, std::abs(v));
+            sum += v;
+        }
+
+        Json entry = Json::object();
+        entry.put("file", file);
+        entry.put("dtype", f64 ? "<f8" : "<f4");
+        std::string unit;
+        if (meta_analog != nullptr) {
+            if (const Json* ch = meta_analog->getValue(name)) {
+                unit = ch->getString("unit", "");
+            }
+        }
+        entry.put("unit", unit);
+        entry.put("samples", static_cast<double>(col.size()));
+        Json stats = Json::object();
+        stats.put("min", mn);
+        stats.put("max", mx);
+        stats.put("mean", col.empty() ? 0.0 : sum / static_cast<double>(col.size()));
+        stats.put("abs_max", abs_max);
+        entry.put("stats", stats);
+        signals.put(name, entry);
+    }
+
+    MaterializeResult out;
+    out.signals = signals;
+    out.digital_count = 0;
+    return out;
+}
+
+Column readColumn(const fs::path& record_dir, const Json& meta, const std::string& channel) {
+    // Locate the channel entry in analog{} or derived{}.
+    const Json* entry = nullptr;
+    if (const Json* analog = meta.getValue("analog")) {
+        entry = analog->getValue(channel);
+    }
+    if (entry == nullptr) {
+        if (const Json* derived = meta.getValue("derived")) {
+            entry = derived->getValue(channel);
+        }
+    }
+    if (entry == nullptr) {
+        throw std::runtime_error("unknown channel: " + channel);
+    }
+    const std::string file = entry->getString("file", "");
+    if (file.empty()) {
+        throw std::runtime_error("channel not materialized (select it first): " + channel);
+    }
+    const bool f64 = entry->getString("dtype", "<f4") == "<f8";
+
+    std::ifstream in(record_dir / file, std::ios::binary);
+    if (!in.is_open()) {
+        throw std::runtime_error("cannot read column: " + (record_dir / file).string());
+    }
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::size_t unit = f64 ? sizeof(double) : sizeof(float);
+    const std::size_t n = bytes.size() / unit;
+
+    Column col;
+    col.values.reserve(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (f64) {
+            double d;
+            std::memcpy(&d, bytes.data() + i * unit, sizeof(double));
+            col.values.push_back(d);
+        } else {
+            float fl;
+            std::memcpy(&fl, bytes.data() + i * unit, sizeof(float));
+            col.values.push_back(fl);
+        }
+    }
+    // Default time base from the record; a derived entry may carry its own (a
+    // sliding-phasor series, say, runs at fs/stride with a later start).
+    col.sample_rate = meta.getDouble("sample_rate", 0.0);
+    if (const Json* time = meta.getValue("time")) {
+        col.start = time->getDouble("start", 0.0);
+        if (col.sample_rate == 0.0) {
+            const double step = time->getDouble("step", 0.0);
+            col.sample_rate = step > 0 ? 1.0 / step : 0.0;
+        }
+    }
+    if (entry->contains("sample_rate")) col.sample_rate = entry->getDouble("sample_rate", col.sample_rate);
+    if (entry->contains("start")) col.start = entry->getDouble("start", col.start);
+    col.unit = entry->getString("unit", "");
+    return col;
+}
+
+}  // namespace store

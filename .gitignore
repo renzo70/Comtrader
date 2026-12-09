@@ -1,2 +1,18 @@
-# Project exclude paths
-/cmake-build-debug/
+# Build
+build/
+cmake-build-*/
+
+# Project state (the .comtrader/ machinery is ephemeral, like .git/)
+.comtrader/
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local Claude settings
+.claude/
+
+# Internal build plan
+PLAN.md

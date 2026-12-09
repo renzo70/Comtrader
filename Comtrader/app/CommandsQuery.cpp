@@ -1,0 +1,233 @@
+#include "app/Commands.hpp"
+
+#include <algorithm>
+#include <exception>
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "app/Helpers.hpp"
+#include "app/Project.hpp"
+
+namespace commands {
+
+using app::Project;
+using cli::Args;
+using ctjson::Json;
+using namespace cmdutil;
+
+namespace {
+
+Json readDigital(const Project& project, const std::string& record) {
+    const fs::path path = project.signalsDir() / record / "digital.json";
+    if (!fs::exists(path)) {
+        throw std::runtime_error("no digitals materialized for " + record + " (select -d ...)");
+    }
+    return Json::parseObject(readFile(path));
+}
+
+// Resolve the target record: positional override, else the active record.
+std::string targetRecord(const Args& args, const Project& project,
+                         const std::set<std::string>& value_flags) {
+    const std::vector<std::string> pos = args.positionals(value_flags);
+    return pos.empty() ? activeRecord(project) : pos.front();
+}
+
+struct Summary {
+    int initial = 0;
+    int final_state = 0;
+    int changes = 0;
+    bool has_first_rising = false;
+    double first_rising = 0.0;
+    bool has_first_falling = false;
+    double first_falling = 0.0;
+    double total_active = 0.0;
+};
+
+Summary summarize(const Json& sig, double duration) {
+    Summary s;
+    s.initial = static_cast<int>(sig.getDouble("initial", 0.0));
+    s.final_state = s.initial;
+    int state = s.initial;
+    double t_prev = 0.0;
+    double active = 0.0;
+    if (const Json* transitions = sig.getValue("transitions"); transitions && transitions->isArray()) {
+        for (const Json& tr : transitions->arrayItems()) {
+            const std::vector<double> pair = [&] {
+                std::vector<double> v;
+                if (tr.isArray()) for (const Json& x : tr.arrayItems()) v.push_back(x.asDouble(0.0));
+                return v;
+            }();
+            if (pair.size() < 2) continue;
+            const double t = pair[0];
+            const int ns = static_cast<int>(pair[1]);
+            if (state != 0) active += t - t_prev;
+            if (!s.has_first_rising && state == 0 && ns != 0) { s.has_first_rising = true; s.first_rising = t; }
+            if (!s.has_first_falling && state != 0 && ns == 0) { s.has_first_falling = true; s.first_falling = t; }
+            t_prev = t;
+            state = ns;
+            s.final_state = ns;
+            ++s.changes;
+        }
+    }
+    if (state != 0) active += duration - t_prev;
+    s.total_active = active;
+    return s;
+}
+
+}  // namespace
+
+int events(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "events"), json);
+    }
+    try {
+        const std::string record = targetRecord(args, *project, {"--ch"});
+        if (record.empty()) return cli::emit(cli::fail("no active record", "events"), json);
+        const Json digital = readDigital(*project, record);
+        const std::vector<std::string> filter = splitCsv(args.value("--ch", ""));
+        const std::set<std::string> wanted(filter.begin(), filter.end());
+
+        Json channels = Json::object();
+        for (const auto& [name, sig] : digital.objectItems()) {
+            if (!wanted.empty() && wanted.count(name) == 0) continue;
+            channels.put(name, sig);
+        }
+        Json response = cli::ok();
+        response.put("record", record);
+        response.put("channels", channels);
+        if (json) return cli::emit(response, true);
+        for (const auto& [name, sig] : channels.objectItems()) {
+            std::cout << name << " (initial " << sig.getDouble("initial") << "):";
+            if (const Json* tr = sig.getValue("transitions")) {
+                for (const Json& t : tr->arrayItems()) std::cout << ' ' << t.dump();
+            }
+            std::cout << '\n';
+        }
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "events"), json);
+    }
+}
+
+int timing(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "timing"), json);
+    }
+    try {
+        const std::string record = targetRecord(args, *project, {"--ch", "--ref"});
+        if (record.empty()) return cli::emit(cli::fail("no active record", "timing"), json);
+        const Json digital = readDigital(*project, record);
+        const Json meta = metaFromStore(*project, record);
+        const double duration = meta.getDouble("duration", 0.0);
+        const std::vector<std::string> filter = splitCsv(args.value("--ch", ""));
+        const std::set<std::string> wanted(filter.begin(), filter.end());
+
+        Json channels = Json::object();
+        for (const auto& [name, sig] : digital.objectItems()) {
+            if (!wanted.empty() && wanted.count(name) == 0) continue;
+            const Summary s = summarize(sig, duration);
+            Json entry = Json::object();
+            entry.put("initial", static_cast<double>(s.initial));
+            entry.put("final", static_cast<double>(s.final_state));
+            entry.put("changes", static_cast<double>(s.changes));
+            if (s.has_first_rising) entry.put("first_rising", s.first_rising);
+            if (s.has_first_falling) entry.put("first_falling", s.first_falling);
+            entry.put("total_active_time", s.total_active);
+            channels.put(name, entry);
+        }
+        Json response = cli::ok();
+        response.put("record", record);
+        response.put("channels", channels);
+        if (json) return cli::emit(response, true);
+        for (const auto& [name, e] : channels.objectItems()) {
+            std::cout << name << ": changes=" << e.getDouble("changes") << " first_rising=";
+            if (const Json* fr = e.getValue("first_rising")) std::cout << fr->asDouble();
+            else std::cout << "-";
+            std::cout << " active=" << e.getDouble("total_active_time") << "s\n";
+        }
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "timing"), json);
+    }
+}
+
+int soe(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "soe"), json);
+    }
+    try {
+        // A positional selects one record; otherwise merge all records using
+        // the alignment offsets (project time).
+        const std::vector<std::string> pos = args.positionals({"--ch", "--window", "--limit"});
+        std::vector<std::string> records = pos.empty() ? recordNames(*project)
+                                                       : std::vector<std::string>{pos.front()};
+        if (records.empty()) return cli::emit(cli::fail("no records", "soe"), json);
+
+        const std::vector<std::string> filter = splitCsv(args.value("--ch", ""));
+        const std::set<std::string> wanted(filter.begin(), filter.end());
+        bool has_window = false;
+        double ws = 0, we = 0;
+        if (const std::string w = args.value("--window", ""); !w.empty()) {
+            const std::vector<std::string> parts = splitCsv(w);
+            if (parts.size() >= 2) { has_window = true; ws = std::stod(parts[0]); we = std::stod(parts[1]); }
+        }
+
+        struct Event { double t; std::string record; std::string channel; int state; };
+        std::vector<Event> all;
+        for (const std::string& record : records) {
+            const fs::path dpath = project->signalsDir() / record / "digital.json";
+            if (!fs::exists(dpath)) continue;  // record has no materialized digitals
+            const Json digital = Json::parseObject(readFile(dpath));
+            const double offset = recordOffset(*project, record);
+            for (const auto& [name, sig] : digital.objectItems()) {
+                if (!wanted.empty() && wanted.count(name) == 0) continue;
+                if (const Json* tr = sig.getValue("transitions"); tr && tr->isArray()) {
+                    for (const Json& pair : tr->arrayItems()) {
+                        if (!pair.isArray() || pair.arrayItems().size() < 2) continue;
+                        const double t = offset + pair.arrayItems()[0].asDouble(0.0);
+                        const int s = static_cast<int>(pair.arrayItems()[1].asDouble(0.0));
+                        if (has_window && (t < ws || t > we)) continue;
+                        all.push_back({t, record, name, s});
+                    }
+                }
+            }
+        }
+        std::sort(all.begin(), all.end(), [](const Event& a, const Event& b) { return a.t < b.t; });
+
+        std::size_t limit = all.size();
+        if (args.has("--first")) limit = std::min<std::size_t>(limit, 1);
+        if (const std::string l = args.value("--limit", ""); !l.empty()) {
+            limit = std::min<std::size_t>(limit, static_cast<std::size_t>(std::stoul(l)));
+        }
+
+        Json events_arr = Json::array();
+        for (std::size_t i = 0; i < limit; ++i) {
+            Json e = Json::object();
+            e.put("t", all[i].t);
+            e.put("record", all[i].record);
+            e.put("channel", all[i].channel);
+            e.put("state", static_cast<double>(all[i].state));
+            events_arr.push(e);
+        }
+        Json response = cli::ok();
+        response.put("events", events_arr);
+        if (json) return cli::emit(response, true);
+        for (std::size_t i = 0; i < limit; ++i) {
+            std::cout << all[i].t << "  " << all[i].record << ':' << all[i].channel << " -> "
+                      << all[i].state << '\n';
+        }
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "soe"), json);
+    }
+}
+
+}  // namespace commands

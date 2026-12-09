@@ -1,0 +1,1303 @@
+#include "app/Commands.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <exception>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "app/Helpers.hpp"
+#include "app/Project.hpp"
+#include "store/Store.hpp"
+
+#ifdef COMTRADER_HAS_PLOT
+#include <cairomm/cairomm.h>
+#include <cairo/cairo-ft.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+
+// Fonts compiled into the binary (see CMake embed_font). Loading these via
+// FreeType bypasses fontconfig, so the rendered PDF is identical on every OS.
+extern const unsigned char kFontSans[];
+extern const std::size_t kFontSans_len;
+extern const unsigned char kFontMono[];
+extern const std::size_t kFontMono_len;
+#endif
+
+namespace commands {
+
+using app::Project;
+using cli::Args;
+using ctjson::Json;
+using namespace cmdutil;
+
+#ifdef COMTRADER_HAS_PLOT
+namespace {
+
+// Owns the FreeType faces and their cairo wrappers for the lifetime of a
+// render. cairo keeps a borrowed reference to each FT_Face (it does not copy
+// it), so a FontSet must outlive the surface it draws onto -- declare it before
+// the surface and it tears down in the correct (reverse) order.
+struct FontSet {
+    FT_Library lib = nullptr;
+    FT_Face ftSans = nullptr, ftMono = nullptr;
+    cairo_font_face_t* sans = nullptr;
+    cairo_font_face_t* mono = nullptr;
+    FontSet() {
+        if (FT_Init_FreeType(&lib)) throw std::runtime_error("FreeType init failed");
+        if (FT_New_Memory_Face(lib, kFontSans, static_cast<FT_Long>(kFontSans_len), 0, &ftSans))
+            throw std::runtime_error("failed to load bundled sans font");
+        if (FT_New_Memory_Face(lib, kFontMono, static_cast<FT_Long>(kFontMono_len), 0, &ftMono))
+            throw std::runtime_error("failed to load bundled mono font");
+        sans = cairo_ft_font_face_create_for_ft_face(ftSans, 0);
+        mono = cairo_ft_font_face_create_for_ft_face(ftMono, 0);
+    }
+    ~FontSet() {
+        if (sans) cairo_font_face_destroy(sans);
+        if (mono) cairo_font_face_destroy(mono);
+        if (ftSans) FT_Done_Face(ftSans);
+        if (ftMono) FT_Done_Face(ftMono);
+        if (lib) FT_Done_FreeType(lib);
+    }
+    FontSet(const FontSet&) = delete;
+    FontSet& operator=(const FontSet&) = delete;
+};
+
+// ISO 80000 style y-axis label "Quantity/unit". Map the common electrical
+// units to their quantity symbol; an unknown unit is shown on its own.
+std::string axisLabelForUnit(const std::string& unit) {
+    if (unit.empty()) return "";
+    static const std::map<std::string, std::string> kQuantity = {
+        {"V", "U"}, {"kV", "U"}, {"mV", "U"}, {"MV", "U"},
+        {"A", "I"}, {"kA", "I"}, {"mA", "I"},
+        {"W", "P"}, {"kW", "P"}, {"MW", "P"},
+        {"var", "Q"}, {"kvar", "Q"}, {"Mvar", "Q"},
+        {"VA", "S"}, {"kVA", "S"}, {"MVA", "S"},
+        {"Hz", "f"},
+    };
+    const auto it = kQuantity.find(unit);
+    return it == kQuantity.end() ? unit : it->second + "/" + unit;
+}
+
+struct RGB { double r, g, b; };
+const std::vector<RGB> kPalette = {
+    {0.85, 0.10, 0.10}, {0.10, 0.45, 0.85}, {0.10, 0.65, 0.25}, {0.90, 0.55, 0.00},
+    {0.55, 0.20, 0.70}, {0.10, 0.65, 0.70}, {0.60, 0.40, 0.10}, {0.80, 0.30, 0.55}};
+
+// Resolve a color string: hex (#rgb / #rrggbb), single-letter or named, else fallback.
+RGB parseColor(const std::string& s, RGB fallback) {
+    if (s.empty()) return fallback;
+    if (s[0] == '#') {
+        std::string h = s.substr(1);
+        if (h.size() == 3) h = {h[0], h[0], h[1], h[1], h[2], h[2]};
+        if (h.size() == 6) {
+            auto hx = [&](int i) { return std::stoi(h.substr(i, 2), nullptr, 16) / 255.0; };
+            return {hx(0), hx(2), hx(4)};
+        }
+        return fallback;
+    }
+    static const std::map<std::string, RGB> named = {
+        {"r", {0.85, 0.1, 0.1}}, {"red", {0.85, 0.1, 0.1}},
+        {"g", {0.1, 0.65, 0.25}}, {"green", {0.1, 0.65, 0.25}},
+        {"b", {0.1, 0.45, 0.85}}, {"blue", {0.1, 0.45, 0.85}},
+        {"c", {0.1, 0.65, 0.7}}, {"cyan", {0.1, 0.65, 0.7}},
+        {"m", {0.8, 0.3, 0.55}}, {"magenta", {0.8, 0.3, 0.55}},
+        {"y", {0.9, 0.75, 0.0}}, {"yellow", {0.9, 0.75, 0.0}},
+        {"k", {0.1, 0.1, 0.1}}, {"black", {0.1, 0.1, 0.1}},
+        {"orange", {0.9, 0.55, 0.0}}, {"purple", {0.55, 0.2, 0.7}}, {"gray", {0.5, 0.5, 0.5}}};
+    std::string low = s;
+    std::transform(low.begin(), low.end(), low.begin(), ::tolower);
+    if (auto it = named.find(low); it != named.end()) return it->second;
+    return fallback;
+}
+
+std::vector<double> niceTicks(double lo, double hi, int target) {
+    std::vector<double> ticks;
+    if (!(hi > lo) || target < 1) { ticks.push_back(lo); return ticks; }
+    const double raw = (hi - lo) / target;
+    const double mag = std::pow(10.0, std::floor(std::log10(raw)));
+    const double norm = raw / mag;
+    const double step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
+    for (double v = std::ceil(lo / step) * step; v <= hi + step * 1e-6; v += step) ticks.push_back(v);
+    return ticks;
+}
+
+std::string fmtTick(double v) {
+    char b[32];
+    std::snprintf(b, sizeof(b), "%.4g", std::abs(v) < 1e-12 ? 0.0 : v);
+    return b;
+}
+
+// A resolved analog/derived trace (col.start already in project time).
+struct LTrace { std::string label; RGB color; double width; std::string dash; store::Column col; std::size_t i0 = 0, i1 = 0;
+                // marker: "" (a line) | circle | cross | plus -- the trace as spaced symbols instead of a line,
+                // one every marker_step seconds, the first at marker_phase of a step from the left edge
+                std::string marker; double marker_step = 0.0, marker_phase = 0.0;
+                bool right = false;  // read on the axis's right-hand scale
+                // "x": {"column": CH}: the abscissa of each sample is the value of the
+                // column CH of the same record (a frequency, a distance), not time
+                std::vector<double> xv;
+              };
+// A resolved digital trace (transition times in project time).
+struct LDig { std::string label; RGB color; int initial = 0; std::vector<std::pair<double, int>> trans; double d0 = 0, d1 = 0; bool mark = false; };
+
+struct LAxis {
+    std::string type, ylabel, title;
+    bool has_ylim = false; double ymin = 0, ymax = 0;
+    double yscale = 1.0;  // tick labels show value*yscale (user-chosen unit, e.g. A->kA)
+    double ystep = 0.0;   // "ystep": tick spacing in the unit shown (0: chosen)
+    // "yscale": "asinh" -- the value axis drawn as asinh(v / asinh_k): linear within
+    // about +-asinh_k, logarithmic beyond, and signed (unlike a log axis). For
+    // quantities that range over decades and whose sign means something (the
+    // apparent impedances of a distance relay). Ticks are written in real units.
+    bool asinh = false; double asinh_k = 1.0;
+    // "bands": [{from, to, color, alpha}] -- horizontal shaded stripes behind the
+    // traces (the reach of a protection zone, say), in data units.
+    struct Band { double lo, hi; RGB color; double alpha; };
+    std::vector<Band> bands;
+    // "bar": the height of the bars of a digital strip, as a part of a row
+    // (default: half, with a floor)
+    double bar = 0.0;
+    double height = 1.0;
+    bool has_rect = false; double rect[4] = {0, 0, 0, 0};  // [left, top, width, height] in points
+    std::vector<LTrace> analog;
+    std::vector<LDig> digital;
+    // An explicit legend ("legend": [{label, color, width, dash, marker}]): entries that
+    // name what the traces have in common (a line style, a colour) instead of one per trace.
+    bool has_legend = false; std::vector<LTrace> legend;
+    // A second scale, on the right: NOT a second range but a constant multiple of the
+    // left one ("right": {ylabel, scale, ratio}). A trace marked "right": true is drawn at
+    // value / ratio on the left scale, and the right ruler prints the left tick values
+    // times ratio. Zero and every tick are shared, so the box keeps ONE set of lines.
+    // ratio 0 = chosen so that the right traces fill the box like the left ones (1-2-5).
+    bool has_right = false; double ratio2 = 0.0, yscale2 = 1.0; std::string ylabel2;
+};
+
+bool channelIsAnalog(const Json& meta, const std::string& ch) {
+    return (meta.getValue("analog") && meta.getValue("analog")->getValue(ch)) ||
+           (meta.getValue("derived") && meta.getValue("derived")->getValue(ch));
+}
+
+}  // namespace
+#endif  // COMTRADER_HAS_PLOT
+
+int plot(const Args& args) {
+    const bool json = args.json();
+#ifndef COMTRADER_HAS_PLOT
+    return cli::emit(cli::fail("plot support was not built (cairomm missing at build time)", "plot"), json);
+#else
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "plot"), json);
+    }
+    try {
+        std::map<std::string, Json> meta_cache;
+        auto metaOf = [&](const std::string& rec) -> const Json& {
+            if (meta_cache.find(rec) == meta_cache.end()) meta_cache[rec] = metaFromStore(*project, rec);
+            return meta_cache[rec];
+        };
+
+        // Build a spec Json — from --spec, or auto-generated from the CLI refs.
+        Json spec;
+        const std::string spec_path = args.value("--spec", "");
+        if (!spec_path.empty()) {
+            spec = Json::parseObject(readFile(spec_path));
+        } else {
+            std::vector<std::string> tokens =
+                args.positionals({"-o", "--out", "--window", "--width", "--height", "--title", "--spec", "--preset", "--scale", "--ydigits", "--soe", "--ref-mark"});
+            if (tokens.empty()) {
+                if (const Json* sel = project->session().getValue("selection")) {
+                    for (const auto& q : sel->getStringArray("channels")) tokens.push_back(q);
+                    for (const auto& q : sel->getStringArray("derived")) tokens.push_back(q);
+                    for (const auto& q : sel->getStringArray("digital")) tokens.push_back(q);
+                }
+            }
+            if (tokens.empty()) {
+                return cli::emit(cli::fail("no channels given and nothing selected; pass REC:CH... or --spec F", "plot"), json);
+            }
+            // Auto spec: one analog axis with the analog/derived refs, plus a digital
+            // strip axis for any digital refs.
+            Json analog_sigs = Json::array(), digital_sigs = Json::array();
+            for (const auto& [rec, ch] : expandRefs(*project, tokens)) {
+                Json sig = Json::object();
+                sig.put("ref", rec + ":" + ch);
+                if (channelIsAnalog(metaOf(rec), ch)) analog_sigs.push(sig);
+                else digital_sigs.push(sig);
+            }
+            Json axes = Json::array();
+            if (!analog_sigs.arrayItems().empty()) {
+                Json ax = Json::object();
+                ax.put("type", "analog");
+                ax.put("height", 3.0);
+                ax.put("signals", analog_sigs);
+                axes.push(ax);
+            }
+            if (!digital_sigs.arrayItems().empty()) {
+                Json ax = Json::object();
+                ax.put("type", "digital");
+                ax.put("height", 0.4 * static_cast<double>(digital_sigs.arrayItems().size()) + 0.4);
+                ax.put("signals", digital_sigs);
+                axes.push(ax);
+            }
+            spec.put("axes", axes);
+            if (const std::string t = args.value("--title", ""); !t.empty()) spec.put("title", t);
+            Json page = Json::object();
+            page.put("width", std::stod(args.value("--width", "1000")));
+            page.put("height", std::stod(args.value("--height", "560")));
+            spec.put("page", page);
+        }
+
+        const Json* axes_json = spec.getValue("axes");
+        if (axes_json == nullptr || !axes_json->isArray() || axes_json->arrayItems().empty()) {
+            return cli::emit(cli::fail("spec needs a non-empty 'axes' array", "plot"), json);
+        }
+
+        // Page + x settings.
+        Json page = spec.getValue("page") ? *spec.getValue("page") : Json::object();
+        // Size preset: retarget the whole figure (canvas + type/line scale) so it
+        // can be dropped into a paper column and stay legible at 1:1. Everything
+        // below is expressed in units of the base type size `t`, so the figure is
+        // self-similar across sizes. Explicit --width/--height/spec still win.
+        double Wd = page.getDouble("width", 1000), Hd = page.getDouble("height", 560), t = 9.0;
+        const std::string preset = args.value("--preset", "");
+        if (preset == "ieee1col") { Wd = 252; Hd = 300; t = 6.0; }       // IEEE A4 single column (~3.46")
+        else if (preset == "ieee2col") { Wd = 516; Hd = 330; t = 7.0; }  // full page width
+        else if (preset == "a4") { Wd = 454; Hd = 330; t = 7.0; }
+        // The base type size can be set on its own ("page": {"type": 5}): every
+        // text and stroke of the figure scales with it, the canvas does not.
+        t = page.getDouble("type", t);
+        if (!args.value("--width", "").empty()) Wd = std::stod(args.value("--width"));
+        if (!args.value("--height", "").empty()) Hd = std::stod(args.value("--height"));
+        const double W = Wd, H = Hd;
+        const double lw = t / 9.0;  // stroke widths track the type scale
+        // Derived type sizes (ratios reproduce the original look at t=9).
+        const double fTitle = t * 1.6, fHead = t * 1.15, fAxT = t * 1.2,
+                     fLab = t * 1.1, fTick = t * 0.85, fDig = t * 1.05;
+        // Default y-axis style: tick value horizontal & LEFT-aligned in a gutter
+        // sized for a fixed digit budget, with a ruler of tick marks (3 dash
+        // lengths). Deterministic because the gutter width depends on the digit
+        // budget, not the values. --yrotate restores the older rotated labels
+        // (where the gutter equals the constant text height instead).
+        const bool ruler = !args.has("--yrotate");
+        // --ydigits auto: the gutter as wide as the widest value written on any
+        // axis of this figure (no blank column left of the numbers)
+        const std::string ydArg = args.value("--ydigits", "6");
+        const bool ydAuto = ydArg == "auto";
+        const int ydigits = ruler && !ydAuto ? std::max(2, static_cast<int>(std::lround(std::stod(ydArg)))) : 0;
+        Json xj = spec.getValue("x") ? *spec.getValue("x") : Json::object();
+        const std::string x_unit = xj.getString("unit", "ms");
+        const double scale = (x_unit == "s") ? 1.0 : 1000.0;
+        const std::string x_ref = xj.getString("ref", "trigger");
+        const std::vector<double> xlim = xj.getDoubleArray("limits");
+        const bool has_xlim = xlim.size() >= 2;
+        // "x": {"column": "CH" | "REC:CH", "label": "f/Hz"} -- a column against another:
+        // every trace takes its abscissae from the column CH of its own record (a
+        // table written by a solver: a frequency scan, a study's runs). Then x is
+        // in that column's units and there is no time reference.
+        std::string x_ref_ch = xj.getString("column", "");
+        if (const auto c = x_ref_ch.find(':'); c != std::string::npos) x_ref_ch = x_ref_ch.substr(c + 1);
+        // "x": {"cdf": true} -- the distribution of each column instead: its values
+        // sorted along x, and on y the share of rows at or below each one (the
+        // runs of a study: how often a peak reaches a value)
+        const bool xcdf = xj.getBool("cdf", false);
+        const bool xcol = !x_ref_ch.empty() || xcdf;
+        std::string x_label = xj.getString("label", "");
+
+        // Digitals named here (--soe CH or REC:CH, comma-separated) are tracked in
+        // the sequence of events; a spec signal can set "mark": true instead.
+        const std::vector<std::string> soeList = splitCsv(args.value("--soe", ""));
+
+        // Resolve axes/signals to in-memory data in project time.
+        std::vector<LAxis> axes;
+        std::string ref_record;
+        double dmin = std::numeric_limits<double>::max(), dmax = std::numeric_limits<double>::lowest();
+        for (const Json& aj : axes_json->arrayItems()) {
+            LAxis ax;
+            ax.type = aj.getString("type", "analog");
+            ax.ylabel = aj.getString("ylabel", "");
+            ax.title = aj.getString("title", "");
+            ax.yscale = aj.getDouble("scale", 1.0);
+            ax.ystep = aj.getDouble("ystep", 0.0);
+            ax.height = aj.getDouble("height", 1.0);
+            if (const std::vector<double> yl = aj.getDoubleArray("ylim"); yl.size() >= 2) {
+                ax.has_ylim = true; ax.ymin = yl[0]; ax.ymax = yl[1];
+            }
+            ax.bar = aj.getDouble("bar", 0.0);
+            if (aj.getString("yscale", "") == "asinh") {
+                ax.asinh = true;
+                ax.asinh_k = aj.getDouble("asinh_k", 1.0);
+                if (!(ax.asinh_k > 0)) ax.asinh_k = 1.0;
+            }
+            if (const Json* bj = aj.getValue("bands"); bj && bj->isArray()) {
+                for (const Json& b : bj->arrayItems()) {
+                    LAxis::Band band;
+                    band.lo = b.getDouble("from", 0.0); band.hi = b.getDouble("to", 0.0);
+                    band.color = parseColor(b.getString("color", ""), RGB{0.8, 0.8, 0.8});
+                    band.alpha = b.getDouble("alpha", 0.3);
+                    ax.bands.push_back(band);
+                }
+            }
+            if (const std::vector<double> rc = aj.getDoubleArray("rect"); rc.size() >= 4) {
+                ax.has_rect = true;
+                for (int i = 0; i < 4; ++i) ax.rect[i] = rc[i];
+            }
+            if (const Json* rj = aj.getValue("right"); rj && rj->isObject()) {
+                ax.has_right = true;
+                ax.ylabel2 = rj->getString("ylabel", "");
+                ax.yscale2 = rj->getDouble("scale", 1.0);
+                ax.ratio2 = rj->getDouble("ratio", 0.0);
+            }
+            if (const Json* lg = aj.getValue("legend"); lg && lg->isArray()) {
+                ax.has_legend = true;
+                for (const Json& ej : lg->arrayItems()) {
+                    LTrace e;
+                    e.label = ej.getString("label", "");
+                    e.color = parseColor(ej.getString("color", ""), RGB{0.2, 0.2, 0.2});
+                    e.width = ej.getDouble("width", 1.2);
+                    e.dash = ej.getString("dash", "");
+                    e.marker = ej.getString("marker", "");
+                    ax.legend.push_back(std::move(e));
+                }
+            }
+            const Json* sigs = aj.getValue("signals");
+            if (sigs == nullptr || !sigs->isArray()) { axes.push_back(std::move(ax)); continue; }
+            int ci = 0;
+            for (const Json& sj : sigs->arrayItems()) {
+                const std::string ref = sj.getString("ref", "");
+                const auto pos = ref.find(':');
+                if (pos == std::string::npos) continue;
+                const std::string rec = ref.substr(0, pos), ch = ref.substr(pos + 1);
+                if (ref_record.empty()) ref_record = rec;
+                const double offset = recordOffset(*project, rec);
+                const RGB col = parseColor(sj.getString("color", ""), kPalette[ci % kPalette.size()]);
+                const std::string label = sj.getString("label", ref);
+                ++ci;
+                if (ax.type == "digital" || !channelIsAnalog(metaOf(rec), ch)) {
+                    const fs::path dp = project->signalsDir() / rec / "digital.json";
+                    if (!fs::exists(dp)) continue;
+                    const Json dig = Json::parseObject(readFile(dp));
+                    const Json* s = dig.getValue(ch);
+                    if (s == nullptr) continue;
+                    LDig d;
+                    d.label = label; d.color = col;
+                    d.mark = sj.getBool("mark", false);
+                    for (const std::string& m : soeList) if (m == ch || m == ref) { d.mark = true; break; }
+                    d.initial = static_cast<int>(s->getDouble("initial", 0.0));
+                    if (const Json* tr = s->getValue("transitions"); tr && tr->isArray()) {
+                        for (const Json& p : tr->arrayItems())
+                            if (p.isArray() && p.arrayItems().size() >= 2)
+                                d.trans.emplace_back(p.arrayItems()[0].asDouble(0.0) + offset,
+                                                     static_cast<int>(p.arrayItems()[1].asDouble(0.0)));
+                    }
+                    std::sort(d.trans.begin(), d.trans.end());
+                    double start = offset;
+                    if (const Json* tm = metaOf(rec).getValue("time")) start += tm->getDouble("start", 0.0);
+                    d.d0 = start; d.d1 = start + metaOf(rec).getDouble("duration", 0.0);
+                    dmin = std::min(dmin, d.d0); dmax = std::max(dmax, d.d1);
+                    ax.digital.push_back(std::move(d));
+                } else {
+                    LTrace t;
+                    t.label = label; t.color = col;
+                    t.width = sj.getDouble("width", 1.2);
+                    t.dash = sj.getString("dash", "");   // ""|dashed|dotted
+                    t.marker = sj.getString("marker", "");
+                    t.marker_step = sj.getDouble("marker_step", 0.0);
+                    t.marker_phase = sj.getDouble("marker_phase", 0.0);
+                    t.right = ax.has_right && sj.getBool("right", false);
+                    t.col = store::readColumn(project->signalsDir() / rec, metaOf(rec), ch);
+                    t.col.start += offset;
+                    t.i0 = 0; t.i1 = t.col.values.size();
+                    if (xcdf) {
+                        std::vector<double> v;
+                        for (double a : t.col.values) if (std::isfinite(a)) v.push_back(a);
+                        std::sort(v.begin(), v.end());
+                        t.xv = v;
+                        t.col.values.resize(v.size());
+                        for (std::size_t i = 0; i < v.size(); ++i)
+                            t.col.values[i] = static_cast<double>(i + 1) / static_cast<double>(v.size());
+                        t.i1 = v.size();
+                        if (!v.empty()) { dmin = std::min(dmin, v.front()); dmax = std::max(dmax, v.back()); }
+                        if (x_label.empty()) x_label = t.col.unit;
+                    } else if (xcol) {
+                        const store::Column xc = store::readColumn(project->signalsDir() / rec, metaOf(rec), x_ref_ch);
+                        t.xv = xc.values;
+                        if (x_label.empty()) x_label = x_ref_ch + (xc.unit.empty() ? "" : "/" + xc.unit);
+                        t.i1 = std::min(t.i1, t.xv.size());
+                        for (std::size_t i = 0; i < t.i1; ++i)
+                            if (std::isfinite(t.xv[i])) { dmin = std::min(dmin, t.xv[i]); dmax = std::max(dmax, t.xv[i]); }
+                    } else if (t.col.sample_rate > 0 && t.i1 > 0) {
+                        const double step = 1.0 / t.col.sample_rate;
+                        dmin = std::min(dmin, t.col.start);
+                        dmax = std::max(dmax, t.col.start + static_cast<double>(t.i1 - 1) * step);
+                    }
+                    ax.analog.push_back(std::move(t));
+                }
+            }
+            axes.push_back(std::move(ax));
+        }
+        if (ref_record.empty() || dmax <= dmin) {
+            return cli::emit(cli::fail("nothing to plot (no resolvable signals)", "plot"), json);
+        }
+
+        // Time reference (ms=0) and the visible x-window in project time.
+        bool trig_ok = false;
+        const double off_ref = recordOffset(*project, ref_record);
+        const double trig = triggerOffset(metaOf(ref_record), trig_ok) + off_ref;
+        const bool use_trig = (x_ref == "trigger") && trig_ok;
+        const double tref = xcol ? 0.0 : use_trig ? trig : dmin;
+        double px0, px1;
+        if (has_xlim && xcol) { px0 = xlim[0]; px1 = xlim[1]; }
+        else if (xcol) { px0 = dmin; px1 = dmax; }
+        else if (has_xlim) { px0 = tref + xlim[0] / scale; px1 = tref + xlim[1] / scale; }
+        else {
+            bool whas = false; double ws = 0, we = 0;
+            if (const std::string w = args.value("--window", ""); !w.empty()) {
+                const std::vector<std::string> p = splitCsv(w);
+                if (p.size() >= 2) { whas = true; ws = std::stod(p[0]); we = std::stod(p[1]); }
+            } else if (spec_path.empty()) {
+                selectionWindow(*project, whas, ws, we);
+            }
+            px0 = whas ? ws : dmin; px1 = whas ? we : dmax;
+        }
+        if (px1 <= px0) { px0 = dmin; px1 = dmax; }
+        const double xmin = xcol ? px0 : (px0 - tref) * scale, xmax = xcol ? px1 : (px1 - tref) * scale;
+        const std::string xlab = xcol ? x_label : "t/" + x_unit;
+        // the abscissa of sample i of a trace, in the units of the x axis
+        auto XOf = [&](const LTrace& tr, std::size_t i) {
+            return xcol ? tr.xv[i] : (tr.col.start + static_cast<double>(i) / tr.col.sample_rate - tref) * scale;
+        };
+
+        // Clip analog ranges to the window and compute per-axis y-limits.
+        for (LAxis& ax : axes) {
+            if (ax.type == "digital") continue;
+            double ymn = std::numeric_limits<double>::max(), ymx = std::numeric_limits<double>::lowest();
+            double absL = 0.0, absR = 0.0;
+            for (LTrace& t : ax.analog) {
+                if (!xcol) rangeIndices(t.col, true, px0, px1, t.i0, t.i1);
+                for (std::size_t i = t.i0; i < t.i1; ++i) (t.right ? absR : absL) = std::max(t.right ? absR : absL, std::fabs(t.col.values[i]));
+            }
+            if (ax.has_right && !(ax.ratio2 > 0.0)) {
+                // right units per left unit, rounded UP to 1-2-5: the right
+                // traces then reach at most as far as the left ones
+                double r = (absL > 0.0 && absR > 0.0) ? absR / absL : 1.0;
+                const double e = std::pow(10.0, std::floor(std::log10(r)));
+                const double m = r / e;
+                ax.ratio2 = (m <= 1.0 ? 1.0 : m <= 2.0 ? 2.0 : m <= 5.0 ? 5.0 : 10.0) * e;
+            }
+            for (LTrace& t : ax.analog) {
+                const double k = t.right ? 1.0 / ax.ratio2 : 1.0;
+                for (std::size_t i = t.i0; i < t.i1; ++i) {
+                    const double v = t.col.values[i];
+                    if (!std::isfinite(v)) continue;   // a gap: nothing at that sample
+                    if (xcol && !(t.xv[i] >= px0 && t.xv[i] <= px1)) continue;
+                    ymn = std::min(ymn, k * v); ymx = std::max(ymx, k * v);
+                }
+            }
+            if (!ax.has_ylim) {
+                if (!(ymx > ymn)) { ymx = ymn + 1.0; }
+                if (ax.asinh) {
+                    // the padding in the drawn (asinh) units
+                    const double k = ax.asinh_k;
+                    const double a = std::asinh(ymn / k), b = std::asinh(ymx / k), pad = (b - a) * 0.06;
+                    ax.ymin = k * std::sinh(a - pad); ax.ymax = k * std::sinh(b + pad);
+                } else {
+                    const double pad = (ymx - ymn) * 0.06;
+                    ax.ymin = ymn - pad; ax.ymax = ymx + pad;
+                }
+            }
+        }
+
+        // Sequence of events (SOE): the binaries listed in --soe (or spec
+        // "mark": true) contribute ALL their in-window transitions (rising and
+        // falling). Events at the same instant group together; each instant gets
+        // one index, one dashed reference line, and one entry in a single
+        // horizontal SOE line above the digital strip. Times are shown relative to
+        // the reference (--ref-mark CH, else the trigger) so they stay meaningful
+        // across multiple aligned records. Clean (nothing drawn) when no --soe.
+        const double meps = std::max(1e-9, (px1 - px0) * 1e-5);
+        auto tagOf = [](const std::string& s) {
+            const auto p = s.rfind(':');
+            return p == std::string::npos ? s : s.substr(p + 1);
+        };
+        auto firstAssert = [&](const LDig& d) -> double {
+            int state = d.initial;
+            for (const auto& [tt, st] : d.trans) {
+                if (tt <= px0) { state = st; continue; }
+                if (tt >= px1) break;
+                if (state == 0 && st != 0) return tt;
+                state = st;
+            }
+            return std::numeric_limits<double>::quiet_NaN();
+        };
+        struct SoeEvt { double t; std::string sig; RGB color; int edge; };
+        std::vector<SoeEvt> evts;
+        for (LAxis& ax : axes)
+            for (LDig& d : ax.digital)
+                if (d.mark) {
+                    int state = d.initial;
+                    for (const auto& [tt, st] : d.trans) {
+                        if (tt <= px0) { state = st; continue; }
+                        if (tt >= px1) break;
+                        const int edge = (state == 0 && st != 0) ? +1 : (state != 0 && st == 0) ? -1 : 0;
+                        if (edge != 0) evts.push_back({tt, d.label, d.color, edge});
+                        state = st;
+                    }
+                }
+        std::sort(evts.begin(), evts.end(), [](const SoeEvt& a, const SoeEvt& b) { return a.t < b.t; });
+        struct Instant { double t; std::vector<SoeEvt> sigs; };
+        std::vector<Instant> instants;
+        for (const SoeEvt& e : evts) {
+            if (instants.empty() || e.t - instants.back().t > meps) instants.push_back({e.t, {}});
+            instants.back().sigs.push_back(e);
+        }
+
+        // Reference time for the relative SOE deltas (default trigger).
+        const std::string refMark = args.value("--ref-mark", "");
+        double T0 = tref;
+        if (!refMark.empty())
+            for (LAxis& ax : axes)
+                for (LDig& d : ax.digital)
+                    if (tagOf(d.label) == refMark || d.label == refMark) {
+                        const double tr = firstAssert(d);
+                        if (!std::isnan(tr)) T0 = tr;
+                    }
+        const bool anySoe = !instants.empty();
+
+        // Provenance subtitle.
+        double first_abs = 0.0;
+        if (const Json* ts = metaOf(ref_record).getValue("timestamps"))
+            first_abs = parseTimestamp(ts->getString("first_sample", ""));
+        const std::string t0_iso = isoFromEpoch(first_abs > 0 ? first_abs + (tref - off_ref) : 0.0);
+
+        // Output target + surface. The destination is an invocation concern (-o),
+        // never part of the layout, so a spec stays a reusable template.
+        std::string out = args.value("-o", args.value("--out", "plot.pdf"));
+        std::string ext = fs::path(out).extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+        // Declared before the surface so it outlives it (cairo borrows the FT
+        // faces until the surface is finalized).
+        FontSet fonts;
+        const bool png = (ext == ".png");
+        // PNG is raster, so render it supersampled (default 3x) to keep text and
+        // thin lines crisp; PDF/SVG are vector and need no scaling. --scale tunes it.
+        double pngScale = 1.0;
+        if (png) {
+            const std::string sv = args.value("--scale", "");
+            pngScale = sv.empty() ? 3.0 : std::strtod(sv.c_str(), nullptr);
+            if (pngScale < 1.0) pngScale = 1.0;
+        }
+        Cairo::RefPtr<Cairo::Surface> surface;
+        Cairo::RefPtr<Cairo::ImageSurface> image;
+        if (png) { image = Cairo::ImageSurface::create(Cairo::FORMAT_ARGB32, (int)(W * pngScale), (int)(H * pngScale)); surface = image; }
+        else if (ext == ".svg") surface = Cairo::SvgSurface::create(out, W, H);
+        else surface = Cairo::PdfSurface::create(out, W, H);
+        auto cr = Cairo::Context::create(surface);
+        if (png) cr->scale(pngScale, pngScale);  // draw in points; pixels follow
+        cr->set_source_rgb(1, 1, 1);
+        cr->paint();
+        // Proportional sans for text, monospaced for numbers (tabular digits
+        // keep stacked tick values column-aligned). Switch with these helpers.
+        auto useSans = [&] { cairo_set_font_face(cr->cobj(), fonts.sans); };
+        auto useMono = [&] { cairo_set_font_face(cr->cobj(), fonts.mono); };
+        useSans();
+
+        // Resolve each analog axis's unit label up front (spec ylabel, else derived
+        // from the traces' shared unit -- the user's chosen unit, never auto-rescaled).
+        // The unit + axis title now live INSIDE the box, so the left margin is just the
+        // rotated y-tick column: a fixed width, independent of the tick values -> two
+        // figures with the same setup are laid out identically (deterministic).
+        for (LAxis& ax : axes) {
+            if (ax.type == "digital" || ax.analog.empty() || !ax.ylabel.empty()) continue;
+            const std::string u = ax.analog.front().col.unit;
+            bool same = true;
+            for (const LTrace& tr : ax.analog) if (tr.col.unit != u) { same = false; break; }
+            if (same) ax.ylabel = axisLabelForUnit(u);
+        }
+        // Header band: source files left, title centre, capture time right. An empty
+        // title (paper figures) drops the centre and just keeps the two side items.
+        const std::string title = spec.getString("title", ref_record);
+        std::string cfgName, datName;
+        if (const Json* src = metaOf(ref_record).getValue("source")) {
+            cfgName = fs::path(src->getString("cfg", "")).filename().string();
+            datName = fs::path(src->getString("dat", "")).filename().string();
+        }
+        std::string srcLine = cfgName;
+        if (!datName.empty()) srcLine += (srcLine.empty() ? "" : "  \xc2\xb7  ") + datName;
+        std::string ts = t0_iso.empty() ? std::string("n/a") : t0_iso;  // trim to ms
+        if (const auto dot = ts.find('.'); dot != std::string::npos && ts.size() > dot + 4) ts = ts.substr(0, dot + 4);
+        const std::string tsLine = ts + (use_trig ? "  (trigger)" : "  (start)");
+
+        // Header band is optional: a paper figure usually carries the provenance in
+        // the LaTeX caption instead, so the user can suppress it entirely.
+        const bool showHeader = spec.getBool("header", true) && !args.has("--no-header");
+        // The faint gridlines are optional too: a paper figure with few curves
+        // reads better without them. The x ticks then show as short marks on
+        // the bottom edge of each box (the y ruler already has its own).
+        const bool showGrid = spec.getBool("grid", true) && !args.has("--no-grid");
+        // ...and by direction: "grid_x" are the vertical lines at the time
+        // ticks, "grid_y" the horizontal ones at the value ticks.
+        // Where a y-tick value sits in its gutter: "right" (default) puts it
+        // against the ruler, a constant small gap from its tick whatever its
+        // length; "left" is the older column flush with the page edge, which
+        // leaves short values far from their ticks.
+        const bool tickRight = spec.getString("ytick_align", "right") != "left";
+        const bool showGridX = showGrid && spec.getBool("grid_x", true);
+        const bool showGridY = showGrid && spec.getBool("grid_y", true);
+
+        // Two separate things:
+        //  - label gutters (gL/gR/gB/gT): intrinsic space the engine needs for the
+        //    rotated y-ticks, frame, x-tick numbers and (optional) header band;
+        //  - outer margin (layout): user-controlled whitespace AROUND the content,
+        //    per side, default 0 (figure flush to the canvas). `page.margins` =
+        //    [L,R,T,B] or a single uniform number; values are in points (1 cm = 28.35).
+        double mL = 0, mR = 0, mT = 0, mB = 0;
+        const std::vector<double> mg = page.getDoubleArray("margins");
+        if (mg.size() >= 4) { mL = mg[0]; mR = mg[1]; mT = mg[2]; mB = mg[3]; }
+        else if (mg.size() == 1) { mL = mR = mT = mB = mg[0]; }
+        else { mL = mR = mT = mB = page.getDouble("margin", 0.0); }
+
+        // The values written on an axis, and how each is written: used for the
+        // gutter (--ydigits auto) and for drawing.
+        auto axisTicks = [](const LAxis& ax) {
+            std::vector<double> yt;
+            if (ax.asinh) {
+                // zero, and the powers of ten from the first above 2 asinh_k
+                // (closer to zero, where the axis is linear, they would crowd)
+                yt.push_back(0.0);
+                const double d0 = std::pow(10.0, std::ceil(std::log10(2.0 * ax.asinh_k)));
+                for (double d = d0; d <= std::max(std::abs(ax.ymin), std::abs(ax.ymax)) * 1.0001; d *= 10.0) {
+                    if (d <= ax.ymax) yt.push_back(d);
+                    if (-d >= ax.ymin) yt.push_back(-d);
+                }
+                std::vector<double> in;
+                for (double v : yt) if (v >= ax.ymin && v <= ax.ymax) in.push_back(v);
+                std::sort(in.begin(), in.end());
+                return in;
+            }
+            // a spacing asked for, in the unit shown
+            if (ax.ystep > 0.0) {
+                const double k = ax.yscale > 0.0 ? ax.yscale : 1.0;
+                const double lo = ax.ymin * k, hi = ax.ymax * k;
+                std::vector<double> t;
+                for (double v = std::ceil(lo / ax.ystep - 1e-9) * ax.ystep; v <= hi + 1e-9 * ax.ystep;
+                     v += ax.ystep)
+                    t.push_back(std::abs(v) < 1e-12 ? 0.0 : v / k);
+                return t;
+            }
+            // round numbers in the unit shown (value * yscale), not in the
+            // stored one: V shown in pu gets 0.5, 1, 1.5, not 0.5325
+            if (ax.yscale > 0.0 && ax.yscale != 1.0) {
+                std::vector<double> t = niceTicks(ax.ymin * ax.yscale, ax.ymax * ax.yscale, 5);
+                for (double& v : t) v /= ax.yscale;
+                return t;
+            }
+            return niceTicks(ax.ymin, ax.ymax, 5);
+        };
+        auto tickLabel = [](const LAxis& ax, double v) {
+            std::string s = fmtTick(v * ax.yscale);
+            if (ax.asinh && std::abs(v * ax.yscale) >= 1e6)
+                s = fmtTick(v * ax.yscale / 1e6) + "M";      // 1M, 10M
+            else if (ax.asinh && std::abs(v * ax.yscale) >= 1000.0)
+                s = fmtTick(v * ax.yscale / 1000.0) + "k";   // decades: 1k, 10k
+            return s;
+        };
+        double gL = 1.0 * t;
+        if (ruler) {
+            // Gutter = left pad + N digits + gap + the longest tick mark. Fixed
+            // for a given digit budget, so two figures lay out identically.
+            useMono(); cr->set_font_size(fTick);
+            Cairo::TextExtents ce; cr->get_text_extents("0", ce);
+            const double charW = ce.x_advance > 0 ? ce.x_advance : ce.width;
+            useSans();
+            double numW = ydigits * charW;
+            if (ydAuto) {
+                numW = 0.0;
+                useMono(); cr->set_font_size(fTick);
+                for (const LAxis& ax : axes) {
+                    if (ax.type == "digital" || ax.analog.empty()) continue;
+                    for (double v : axisTicks(ax)) {
+                        Cairo::TextExtents te; cr->get_text_extents(tickLabel(ax, v), te);
+                        numW = std::max(numW, te.x_advance);
+                        if (ax.has_right) {
+                            cr->get_text_extents(fmtTick(v * ax.ratio2 * ax.yscale2), te);
+                            numW = std::max(numW, te.x_advance);
+                        }
+                    }
+                }
+                useSans();
+            }
+            gL = 0.3 * t + numW + 0.3 * t + 0.80 * t;  // last term = major tick length
+            if (ydAuto) {
+                // what else sits in the gutter, flush right: the axis labels
+                // (above the numbers) and "t/unit" (below them)
+                cr->set_font_size(fLab);
+                for (const LAxis& ax : axes) {
+                    if (ax.ylabel.empty()) continue;
+                    Cairo::TextExtents te; cr->get_text_extents(ax.ylabel, te);
+                    gL = std::max(gL, 0.3 * t + te.x_bearing + te.width + std::max(1.0, 0.4 * t));
+                }
+                useMono(); cr->set_font_size(fTick);
+                Cairo::TextExtents te; cr->get_text_extents(xlab, te);
+                gL = std::max(gL, 0.3 * t + te.x_advance + 0.80 * t + 0.35 * t);
+                useSans();
+            }
+        }
+        // A right-hand scale on any axis takes a gutter like the left one, for all
+        // the boxes (they share their edges).
+        bool anyRight = false;
+        for (const LAxis& ax : axes) anyRight = anyRight || ax.has_right;
+        const double gR = anyRight ? gL : 0.6 * lw, gB = 1.5 * t;
+        const double L = mL + gL, R = mR + gR, B = mB + gB;
+        const double avail = (W - R) - L;
+        const bool titleEmpty = title.empty();
+        // Does the whole band fit on one line?
+        useMono(); cr->set_font_size(fTitle); Cairo::TextExtents tt; cr->get_text_extents(title, tt);
+        cr->set_font_size(fHead); Cairo::TextExtents ls, rs;
+        cr->get_text_extents(srcLine, ls); cr->get_text_extents(tsLine, rs);
+        const bool oneLine = titleEmpty || (ls.width + tt.width + rs.width + 4.0 * t) <= avail;
+        const double gT = showHeader ? (oneLine ? 3.4 * t : 5.0 * t) : 1.3 * t;
+        const double soeBandH = anySoe ? 1.9 * t : 0.0;  // SOE line above the digital strip
+        const double Tm = mT + gT;
+
+        // Stacked layout: axes with an explicit rect use it; the rest share the
+        // remaining vertical space split by their height weights.
+        // "xmarks": [{"at": x, "label": "Gurupi"}] -- a thin vertical line through
+        // every axis at x (in the units shown on the x axis), its label rotated
+        // above the first axis, in a band reserved for the longest one
+        struct XMark { double at; std::string label; };
+        std::vector<XMark> xmarks;
+        if (const Json* mj = spec.getValue("xmarks"); mj && mj->isArray())
+            for (const Json& m : mj->arrayItems())
+                xmarks.push_back({m.getDouble("at", 0.0), m.getString("label", "")});
+        double xmBand = 0.0;
+        if (!xmarks.empty()) {
+            cr->set_font_size(fTick);
+            for (const XMark& m : xmarks) {
+                Cairo::TextExtents te; cr->get_text_extents(m.label, te);
+                xmBand = std::max(xmBand, te.x_advance);
+            }
+            xmBand += 0.6 * t;
+        }
+        const double areaTop = Tm + xmBand, areaBot = H - B, areaL = L, areaR = W - R;
+        double weightSum = 0; int autoCount = 0;
+        for (const LAxis& ax : axes) if (!ax.has_rect) { weightSum += std::max(0.01, ax.height); ++autoCount; }
+        const double gap = 1.5 * t;
+        int firstDigAi = -1;
+        for (std::size_t i = 0; i < axes.size(); ++i)
+            if (!axes[i].has_rect && axes[i].type == "digital") { firstDigAi = static_cast<int>(i); break; }
+        const bool soeBand = anySoe && firstDigAi >= 0;
+        const double autoH = (areaBot - areaTop) - gap * std::max(0, autoCount - 1) - (soeBand ? soeBandH : 0.0);
+        double cursor = areaTop;
+        double soeBandY = areaTop;  // baseline anchor for the SOE line (set when the band is reserved)
+
+        // Draw the header. Title in mono (technical), provenance in mono gray.
+        // In a narrow column the strings can exceed the width, so shrink the type
+        // to fit (down to a floor) rather than overflow/overlap.
+        useMono();
+        auto fitSize = [&](const std::string& s, double base, double maxw) {
+            cr->set_font_size(base); Cairo::TextExtents e; cr->get_text_extents(s, e);
+            return (e.width <= maxw || e.width <= 0) ? base : std::max(0.8 * t, base * maxw / e.width);
+        };
+        if (!showHeader) {
+            // no header band
+        } else if (oneLine) {
+            const double by = 1.4 * t;  // raised toward the top, clear of the cursor labels
+            // Shrink the side items so source (left) + time (right) never collide.
+            const double pf = fitSize(srcLine + "      " + tsLine, fHead, avail);
+            cr->set_font_size(pf); cr->set_source_rgb(0.4, 0.4, 0.4);
+            Cairo::TextExtents re; cr->get_text_extents(tsLine, re);
+            cr->move_to(areaL, by); cr->show_text(srcLine);
+            cr->move_to(areaR - re.width, by); cr->show_text(tsLine);
+            if (!titleEmpty) {
+                cr->set_font_size(fTitle); cr->set_source_rgb(0.1, 0.1, 0.1);
+                cr->move_to((areaL + areaR) / 2 - tt.width / 2, by); cr->show_text(title);
+            }
+        } else {
+            cr->set_source_rgb(0.1, 0.1, 0.1);
+            cr->set_font_size(fitSize(title, fTitle, avail));
+            cr->move_to(areaL, 2.3 * t); cr->show_text(title);
+            // Provenance line: shrink so source (left) and time (right) never collide.
+            const double pf = fitSize(srcLine + "    " + tsLine, fHead, avail);
+            cr->set_font_size(pf); cr->set_source_rgb(0.4, 0.4, 0.4);
+            Cairo::TextExtents re; cr->get_text_extents(tsLine, re);
+            cr->move_to(areaL, 4.2 * t); cr->show_text(srcLine);
+            cr->move_to(areaR - re.width, 4.2 * t); cr->show_text(tsLine);
+        }
+        useSans();
+
+        for (std::size_t ai = 0; ai < axes.size(); ++ai) {
+            LAxis& ax = axes[ai];
+            double ax0, ay0, ax1, ay1;
+            if (ax.has_rect) { ax0 = ax.rect[0]; ay0 = ax.rect[1]; ax1 = ax.rect[0] + ax.rect[2]; ay1 = ax.rect[1] + ax.rect[3]; }
+            else {
+                if (soeBand && static_cast<int>(ai) == firstDigAi) { soeBandY = cursor + soeBandH - 0.7 * t; cursor += soeBandH; }
+                const double h = autoH * std::max(0.01, ax.height) / weightSum;
+                ax0 = areaL; ax1 = areaR; ay0 = cursor; ay1 = cursor + h;
+                cursor = ay1 + gap;
+            }
+            const bool bottom = (ai + 1 == axes.size());
+            auto PX = [&](double ms) { return ax0 + (ms - xmin) / (xmax - xmin) * (ax1 - ax0); };
+
+            // Reserve just one text line at the top for the title + legend; data
+            // (and the grid) start right below it.
+            const bool hasTopLabel = !ax.title.empty() || (ax.type == "analog" && !ax.analog.empty());
+            const double drawTop = ay0 + (hasTopLabel ? 2.0 * t : 0.45 * t);
+
+            // the marks: a line through this axis, the labels above the first one
+            for (const XMark& m : xmarks) {
+                if (m.at < xmin || m.at > xmax) continue;
+                const double x = PX(m.at);
+                cr->set_source_rgb(0.72, 0.72, 0.72); cr->set_line_width(0.8 * lw);
+                cr->move_to(x, ai == 0 ? ay0 : drawTop); cr->line_to(x, ay1); cr->stroke();
+                if (ai != 0 || m.label.empty()) continue;
+                cr->set_font_size(fTick); useSans();
+                Cairo::TextExtents te; cr->get_text_extents(m.label, te);
+                cr->save();
+                cr->move_to(x + 0.35 * te.height, ay0 - 0.3 * t);
+                cr->rotate(-M_PI / 2.0);
+                cr->set_source_rgb(0.2, 0.2, 0.2); cr->show_text(m.label);
+                cr->restore();
+            }
+            // X grid + (bottom axis) tick labels. Numbers match the cursor labels
+            // exactly (JetBrains Mono, dark gray) so all numerals look alike.
+            cr->set_font_size(fTick); useMono();
+            const std::vector<double> xt = niceTicks(xmin, xmax, 8);
+            for (std::size_t k = 0; k < xt.size(); ++k) {
+                const double x = PX(xt[k]);
+                if (showGridX) {
+                    cr->set_source_rgb(0.91, 0.91, 0.91); cr->set_line_width(lw);
+                    cr->move_to(x, drawTop); cr->line_to(x, ay1); cr->stroke();
+                } else {
+                    cr->set_source_rgb(0.2, 0.2, 0.2); cr->set_line_width(lw);
+                    cr->move_to(x, ay1 - 0.5 * t); cr->line_to(x, ay1); cr->stroke();
+                }
+                if (!bottom) continue;
+                cr->set_source_rgb(0.2, 0.2, 0.2);
+                if (k == 0 && !ruler) {
+                    // Rotated style: the leftmost tick value (window start) is
+                    // uninformative, so the "t/unit" label takes its place, pinned
+                    // to the bottom-left corner in the tick font (mono, fTick).
+                    cr->move_to(ax0, ay1 + 1.25 * t); cr->show_text(xlab);
+                } else {
+                    // Ruler style shows every tick value (including the leftmost):
+                    // "t/unit" no longer sits here, it moves to the left gutter below.
+                    const std::string s = fmtTick(xt[k]);
+                    Cairo::TextExtents te; cr->get_text_extents(s, te);
+                    // A value centred on its tick, except where that would run
+                    // past the box: the last one is then flush with the right
+                    // edge, so the figure needs no margin for it (and the box
+                    // keeps the full width).
+                    double tx = x - te.width / 2;
+                    if (tx + te.x_advance > ax1) tx = ax1 - te.x_advance;
+                    cr->move_to(tx, ay1 + 1.1 * t); cr->show_text(s);
+                }
+            }
+            // Ruler style: "t/unit" lives in the left gutter, left-aligned with the
+            // horizontal y-tick values above it (same column, same baseline as the
+            // x-tick row).
+            if (bottom && ruler) {
+                cr->set_source_rgb(0.2, 0.2, 0.2);
+                // on the baseline of the x-tick values, and in the column of the
+                // y-tick values (against the ruler when those are)
+                const std::string tl = xlab;
+                Cairo::TextExtents tle; cr->get_text_extents(tl, tle);
+                cr->move_to(tickRight ? ax0 - 0.80 * t - 0.35 * t - tle.x_advance : mL + 0.3 * t, ay1 + 1.1 * t);
+                cr->show_text(tl);
+            }
+            useSans();
+
+            if (ax.type == "digital") {
+                // Classic COMTRADE style: a thin trace line across the full width at
+                // each row's center, with a thicker filled bar centered on it over
+                // every active (state != 0) interval.
+                const int n = static_cast<int>(ax.digital.size());
+                for (int k = 0; k < n; ++k) {
+                    const LDig& d = ax.digital[k];
+                    const double rh = (ay1 - drawTop) / std::max(1, n);
+                    const double yc = drawTop + k * rh + rh / 2;
+                    const double barH = ax.bar > 0.0 ? std::max(0.6 * lw, rh * ax.bar)
+                                                     : std::min(rh - 0.7 * t, std::max(0.7 * t, rh * 0.5));
+                    cr->set_source_rgb(d.color.r, d.color.g, d.color.b);
+                    cr->set_line_width(0.9 * lw);
+                    cr->move_to(ax0, yc); cr->line_to(ax1, yc); cr->stroke();
+
+                    const double s0 = std::max(d.d0, px0), s1 = std::min(d.d1, px1);
+                    auto bar = [&](double a, double b) {
+                        const double xa = PX((a - tref) * scale), xb = PX((b - tref) * scale);
+                        cr->rectangle(xa, yc - barH / 2, std::max(0.6, xb - xa), barH);
+                        cr->fill();
+                    };
+                    cr->set_source_rgba(d.color.r, d.color.g, d.color.b, 0.85);
+                    int state = d.initial; double seg = s0;
+                    for (const auto& [tt, st] : d.trans) {
+                        if (tt <= s0) { state = st; continue; }
+                        if (tt >= s1) break;
+                        if (state == 0 && st != 0) seg = tt;
+                        else if (state != 0 && st == 0) bar(seg, tt);
+                        state = st;
+                    }
+                    if (state != 0) bar(seg, s1);
+
+                    // Name sits inside the plot at the left. If the signal is active at
+                    // the left edge there's a bar there -> place it above the bar; else
+                    // just above the thin line. Never above the box top (first row).
+                    int leftState = d.initial;
+                    for (const auto& [tt, st] : d.trans) { if (tt <= s0) leftState = st; else break; }
+                    cr->set_source_rgb(d.color.r, d.color.g, d.color.b); cr->set_font_size(fDig);
+                    // Same small gap above whatever is below it (bar top or the line),
+                    // but never above the data-area top (clears a digital-axis title too).
+                    const double above = (leftState != 0) ? (yc - barH / 2 - 0.15 * t) : (yc - 0.15 * t);
+                    const double labY = std::max(above, drawTop + 0.75 * fDig);
+                    cr->move_to(ax0 + 0.5 * t, labY); cr->show_text(d.label);
+                    // No per-row times: event values live in the landmark band at the
+                    // top (durations of interest), drawn once after all axes.
+                }
+            } else {
+                // Data fills the box below the reserved title/legend line.
+                auto FY = [&](double v) { return ax.asinh ? std::asinh(v / ax.asinh_k) : v; };
+                const double fy0 = FY(ax.ymin), fy1 = FY(ax.ymax);
+                auto AY = [&](double v) { return ay1 - (FY(v) - fy0) / (fy1 - fy0) * (ay1 - drawTop); };
+                // With two scales, each one's numbers and unit take the colour of
+                // the first trace that reads on it: the scale says whose it is.
+                RGB colL{0.2, 0.2, 0.2}, colR{0.2, 0.2, 0.2};
+                if (ax.has_right) {
+                    bool gotL = false, gotR = false;
+                    for (const LTrace& tr : ax.analog) {
+                        if (tr.right && !gotR) { colR = tr.color; gotR = true; }
+                        if (!tr.right && !gotL) { colL = tr.color; gotL = true; }
+                    }
+                }
+                cr->set_font_size(fTick); useMono();  // y-tick numbers: match cursor labels
+                const std::vector<double> yticks = axisTicks(ax);
+                if (ruler) {
+                    // Ruler style: faint full-width gridline at each labeled value,
+                    // a left-edge "rule" of tick marks at 1/10 of the major step
+                    // (three dash lengths: major / mid / minor, like cm / ½cm / mm),
+                    // and the value horizontal & LEFT-aligned in the fixed gutter.
+                    const double tMaj = 0.80 * t, tMid = 0.48 * t, tMin = 0.26 * t;
+                    const double labelX = mL + 0.3 * t;
+                    const double majStep = yticks.size() >= 2 ? yticks[1] - yticks[0] : 0.0;
+                    for (double v : yticks) {
+                        const double y = AY(v);
+                        if (showGridY) {
+                            cr->set_source_rgb(0.91, 0.91, 0.91); cr->set_line_width(lw);
+                            cr->move_to(ax0, y); cr->line_to(ax1, y); cr->stroke();
+                        }
+                        const std::string s = tickLabel(ax, v);
+                        Cairo::TextExtents te; cr->get_text_extents(s, te);
+                        cr->set_source_rgb(colL.r, colL.g, colL.b);
+                        cr->move_to(tickRight ? ax0 - tMaj - 0.35 * t - te.x_advance : labelX,
+                                    y - (te.y_bearing + te.height / 2.0));
+                        cr->show_text(s);
+                        if (ax.has_right) {
+                            cr->set_source_rgb(colR.r, colR.g, colR.b);
+                            // the same tick, read on the right: a mark outside the
+                            // box and the value RIGHT-aligned in the right gutter
+                            const std::string s2 = fmtTick(v * ax.ratio2 * ax.yscale2);
+                            Cairo::TextExtents t2; cr->get_text_extents(s2, t2);
+                            cr->set_line_width(lw);
+                            cr->move_to(ax1, y); cr->line_to(ax1 + tMaj, y); cr->stroke();
+                            cr->move_to(tickRight ? ax1 + tMaj + 0.35 * t : W - mR - 0.3 * t - t2.x_advance,
+                                        y - (t2.y_bearing + t2.height / 2.0));
+                            cr->show_text(s2);
+                        }
+                    }
+                    if (ax.asinh) {
+                        cr->set_line_width(1.3 * lw); cr->set_source_rgb(0.25, 0.25, 0.25);
+                        std::vector<double> decades = yticks;
+                        const double dlow = std::pow(10.0, std::ceil(std::log10(2.0 * ax.asinh_k))) / 10.0;
+                        decades.push_back(dlow); decades.push_back(-dlow);   // the marks below the first label
+                        for (double v : decades) {
+                            if (v == 0.0) continue;
+                            for (int m = 2; m <= 9; ++m) {
+                                const double w = v * m;
+                                if (w < ax.ymin || w > ax.ymax) continue;
+                                const double y = AY(w);
+                                cr->move_to(ax0, y); cr->line_to(ax0 - (m == 5 ? tMid : tMin), y); cr->stroke();
+                            }
+                        }
+                        for (double v : yticks) {
+                            const double y = AY(v);
+                            cr->move_to(ax0, y); cr->line_to(ax0 - tMaj, y); cr->stroke();
+                        }
+                    } else if (majStep > 0) {
+                        const double minorStep = majStep / 10.0;
+                        const long i0 = static_cast<long>(std::ceil(ax.ymin / minorStep - 1e-6));
+                        cr->set_line_width(1.3 * lw); cr->set_source_rgb(0.25, 0.25, 0.25);
+                        for (long i = i0;; ++i) {
+                            const double v = i * minorStep;
+                            if (v > ax.ymax + minorStep * 1e-6) break;
+                            const long m = ((i % 10) + 10) % 10;
+                            const double len = (m == 0) ? tMaj : (m == 5) ? tMid : tMin;
+                            const double y = AY(v);
+                            cr->move_to(ax0, y); cr->line_to(ax0 - len, y); cr->stroke();
+                        }
+                    }
+                } else {
+                    for (double v : yticks) {
+                        const double y = AY(v);
+                        if (showGridY) {
+                            cr->set_source_rgb(0.91, 0.91, 0.91); cr->set_line_width(lw);
+                            cr->move_to(ax0, y); cr->line_to(ax1, y); cr->stroke();
+                        }
+                        cr->set_source_rgb(0.2, 0.2, 0.2);
+                        const std::string s = fmtTick(v * ax.yscale);
+                        Cairo::TextExtents te; cr->get_text_extents(s, te);
+                        // Rotated 90deg (reads bottom-to-top): the left margin then equals
+                        // the text *height* (constant), not its width -- so the figure's
+                        // geometry no longer depends on how many digits a value has.
+                        cr->save();
+                        cr->translate(ax0 - 0.35 * t, y + te.width / 2);
+                        cr->rotate(-M_PI / 2);
+                        cr->move_to(0, 0); cr->show_text(s);
+                        cr->restore();
+                    }
+                }
+                useSans();
+                // Emphasized zero baseline (the horizontal axis through zero) for
+                // bipolar signals — zero crossings, polarity, DC offset.
+                if (ax.ymin < 0 && ax.ymax > 0) {
+                    const double yz = AY(0.0);
+                    cr->set_source_rgb(0.55, 0.55, 0.55); cr->set_line_width(1.1 * lw);
+                    cr->move_to(ax0, yz); cr->line_to(ax1, yz); cr->stroke();
+                }
+                cr->save(); cr->rectangle(ax0, ay0, ax1 - ax0, ay1 - ay0); cr->clip();
+                for (const LAxis::Band& b : ax.bands) {
+                    const double ya = AY(std::max(b.lo, ax.ymin)), yb = AY(std::min(b.hi, ax.ymax));
+                    cr->set_source_rgba(b.color.r, b.color.g, b.color.b, b.alpha);
+                    cr->rectangle(ax0, std::min(ya, yb), ax1 - ax0, std::abs(ya - yb));
+                    cr->fill();
+                }
+                for (const LTrace& t : ax.analog) {
+                    cr->set_source_rgb(t.color.r, t.color.g, t.color.b); cr->set_line_width(t.width * lw);
+                    // a mitred corner of a thick trace reaches past the sample, up to ten
+                    // half widths: a sharp peak would be drawn higher than it is
+                    cairo_set_line_join(cr->cobj(), CAIRO_LINE_JOIN_ROUND);
+                    // Per-trace dash: a dashed/dotted reference under a solid
+                    // result reads at any zoom (overlay comparisons).
+                    if (t.dash == "dashed")
+                        cr->set_dash(std::vector<double>{5.0 * lw, 3.2 * lw}, 0.0);
+                    else if (t.dash == "dotted")
+                        cr->set_dash(std::vector<double>{1.1 * t.width * lw, 2.4 * lw}, 0.0);
+                    const double step = 1.0 / t.col.sample_rate;
+                    if (!t.marker.empty() && t.marker_step <= 0.0) {
+                        // A symbol at every sample that holds a value: a column that
+                        // is NaN except where something was computed (a relay's
+                        // decision, say) shows each computation where it happened.
+                        const double r = (t.marker == "dot" ? 0.26 : 0.30) * fTick;
+                        for (std::size_t i = t.i0; i < t.i1; ++i) {
+                            const double v = t.right ? t.col.values[i] / ax.ratio2 : t.col.values[i];
+                            if (!std::isfinite(v)) continue;
+                            const double x = PX(XOf(t, i));
+                            const double y = AY(v);
+                            cr->begin_new_sub_path(); cr->arc(x, y, r, 0.0, 6.283185307179586);
+                            if (t.marker == "dot") cr->fill(); else cr->stroke();
+                        }
+                        cr->unset_dash();
+                        continue;
+                    }
+                    if (!xcol && !t.marker.empty() && t.marker_step > 0.0 && t.i1 > t.i0) {
+                        // Spaced symbols: the classic way to show a reference under
+                        // a computed curve without hiding either. Hollow circle,
+                        // cross or plus, stroked at the trace width.
+                        const double r = 0.30 * fTick;
+                        const double tfirst = t.col.start + static_cast<double>(t.i0) * step;
+                        const double tlast = t.col.start + static_cast<double>(t.i1 - 1) * step;
+                        const double w0 = tref + xmin / scale;
+                        for (double tm = w0 + t.marker_phase * t.marker_step; tm <= tlast; tm += t.marker_step) {
+                            if (tm < tfirst) continue;
+                            const std::size_t i = t.i0 + static_cast<std::size_t>(std::llround((tm - tfirst) / step));
+                            if (i >= t.i1) break;
+                            const double x = PX(XOf(t, i));
+                            const double y = AY(t.col.values[i]);
+                            if (t.marker == "circle") {
+                                cr->begin_new_sub_path(); cr->arc(x, y, r, 0.0, 6.283185307179586);
+                            } else if (t.marker == "plus") {
+                                cr->move_to(x - r, y); cr->line_to(x + r, y);
+                                cr->move_to(x, y - r); cr->line_to(x, y + r);
+                            } else {  // cross
+                                cr->move_to(x - r, y - r); cr->line_to(x + r, y + r);
+                                cr->move_to(x - r, y + r); cr->line_to(x + r, y - r);
+                            }
+                        }
+                        cr->stroke();
+                        continue;
+                    }
+                    bool started = false;
+                    for (std::size_t i = t.i0; i < t.i1; ++i) {
+                        const double v = t.right ? t.col.values[i] / ax.ratio2 : t.col.values[i];
+                        if (!std::isfinite(v)) { started = false; continue; }   // a gap
+                        const double x = PX(XOf(t, i));
+                        const double y = AY(v);
+                        if (!started) { cr->move_to(x, y); started = true; } else cr->line_to(x, y);
+                    }
+                    cr->stroke();
+                    cr->unset_dash();
+                    cairo_set_line_join(cr->cobj(), CAIRO_LINE_JOIN_MITER);
+                }
+                cr->restore();
+                // Horizontal legend on a single line at the top-right of the box
+                // (opposite the title), on a subtle white strip so the plot lines
+                // never run through it.
+                if (!ax.analog.empty()) {
+                    cr->set_font_size(fLab);
+                    const double markerW = 1.8 * t, lgap = 1.5 * t, mtGap = 0.55 * t;
+                    double total = 0;
+                    // A trace with an empty label is drawn but not listed
+                    // (several curves that one entry already names).
+                    for (const LTrace& tr : (ax.has_legend ? ax.legend : ax.analog)) {
+                        if (tr.label.empty()) continue;
+                        Cairo::TextExtents te; cr->get_text_extents(tr.label, te);
+                        total += markerW + mtGap + te.width + lgap;
+                    }
+                    total -= lgap;  // no trailing gap
+                    const double ly = ay0 + 1.4 * t;
+                    double lx = ax1 - 0.9 * t - total;
+                    for (const LTrace& tr : (ax.has_legend ? ax.legend : ax.analog)) {
+                        if (tr.label.empty()) continue;
+                        Cairo::TextExtents te; cr->get_text_extents(tr.label, te);
+                        cr->set_source_rgb(tr.color.r, tr.color.g, tr.color.b);
+                        const double my = ly - 0.33 * t, mx = lx + 0.5 * markerW, mr = 0.30 * fTick;
+                        if (tr.marker == "dot") {
+                            cr->begin_new_sub_path(); cr->arc(mx, my, 0.26 * fTick, 0.0, 6.283185307179586); cr->fill();
+                        } else if (tr.marker == "circle") {
+                            cr->set_line_width(tr.width * lw);
+                            cr->begin_new_sub_path(); cr->arc(mx, my, mr, 0.0, 6.283185307179586); cr->stroke();
+                        } else if (tr.marker == "plus") {
+                            cr->set_line_width(tr.width * lw);
+                            cr->move_to(mx - mr, my); cr->line_to(mx + mr, my);
+                            cr->move_to(mx, my - mr); cr->line_to(mx, my + mr); cr->stroke();
+                        } else if (!tr.marker.empty()) {
+                            cr->set_line_width(tr.width * lw);
+                            cr->move_to(mx - mr, my - mr); cr->line_to(mx + mr, my + mr);
+                            cr->move_to(mx - mr, my + mr); cr->line_to(mx + mr, my - mr); cr->stroke();
+                        } else {
+                            // the swatch is the trace as drawn: its width and dash
+                            cr->set_line_width(tr.width * lw);
+                            if (tr.dash == "dashed")
+                                cr->set_dash(std::vector<double>{5.0 * lw, 3.2 * lw}, 0.0);
+                            else if (tr.dash == "dotted")
+                                cr->set_dash(std::vector<double>{1.1 * tr.width * lw, 2.4 * lw}, 0.0);
+                            cr->move_to(lx, my); cr->line_to(lx + markerW, my); cr->stroke();
+                            cr->unset_dash();
+                        }
+                        cr->set_source_rgb(0.2, 0.2, 0.2);
+                        cr->move_to(lx + markerW + mtGap, ly); cr->show_text(tr.label);
+                        lx += markerW + mtGap + te.width + lgap;
+                    }
+                }
+            }
+
+            // Axis frame.
+            cr->set_source_rgb(0.2, 0.2, 0.2); cr->set_line_width(1.1 * lw);
+            cr->rectangle(ax0, ay0, ax1 - ax0, ay1 - ay0); cr->stroke();
+            // Top-left labels. Ruler mode: the unit label sits in the LEFT gutter,
+            // over the y-tick column (left-aligned with the tick values); the axis
+            // title stays inside the box. Rotated mode: both stay inside the box
+            // (its gutter is too narrow for a horizontal unit label).
+            double labx = ax0 + 0.7 * t;
+            const double laby = ay0 + 1.4 * t;
+            if (!ax.ylabel.empty() && ruler) {
+                // Right-aligned against the vertical axis (sits in the gutter, its
+                // right edge flush to ax0, above the y-tick column).
+                cr->set_source_rgb(0.3, 0.3, 0.3); cr->set_font_size(fLab);
+                if (ax.has_right)
+                    for (const LTrace& tr : ax.analog)
+                        if (!tr.right) { cr->set_source_rgb(tr.color.r, tr.color.g, tr.color.b); break; }
+                Cairo::TextExtents te; cr->get_text_extents(ax.ylabel, te);
+                // Keep a clear gap (>= ~1px) between the label and the axis line.
+                cr->move_to(ax0 - te.x_bearing - te.width - std::max(1.0, 0.4 * t), laby);
+                cr->show_text(ax.ylabel);
+            } else if (!ax.ylabel.empty()) {
+                cr->set_source_rgb(0.3, 0.3, 0.3); cr->set_font_size(fLab);
+                Cairo::TextExtents te; cr->get_text_extents(ax.ylabel, te);
+                cr->move_to(labx, laby); cr->show_text(ax.ylabel);
+                labx += te.width + 0.9 * t;
+            }
+            if (ax.has_right && !ax.ylabel2.empty() && ruler) {
+                // the right scale's unit: over its tick column, like the left one
+                cr->set_source_rgb(0.3, 0.3, 0.3); cr->set_font_size(fLab);
+                for (const LTrace& tr : ax.analog)
+                    if (tr.right) { cr->set_source_rgb(tr.color.r, tr.color.g, tr.color.b); break; }
+                cr->move_to(ax1 + std::max(1.0, 0.4 * t), laby); cr->show_text(ax.ylabel2);
+            }
+            if (!ax.title.empty()) {
+                cr->set_source_rgb(0.25, 0.25, 0.25); cr->set_font_size(fAxT);
+                cr->move_to(labx, laby); cr->show_text(ax.title);
+            }
+        }
+
+        // Sequence of events: a dashed reference line per distinct instant, plus
+        // one horizontal SOE line above the digital strip listing every event in
+        // order as "<label><^/_>:<t-rel>" (e.g. hr:TRIP^:10.0), space-separated.
+        // Times are relative to the reference (T0); labels stay full so events from
+        // different records are unambiguous. No numbering -- the times carry it.
+        if (anySoe) {
+            auto Xg = [&](double tproj) {
+                const double ms = (tproj - tref) * scale;
+                return areaL + (ms - xmin) / (xmax - xmin) * (areaR - areaL);
+            };
+            // Reference line (only when --ref-mark moved it off the trigger).
+            if (!refMark.empty() && std::abs(T0 - tref) > meps) {
+                const double x = Xg(T0);
+                cr->set_source_rgba(0.30, 0.30, 0.30, 0.85); cr->set_line_width(1.1 * lw);
+                cr->move_to(x, areaTop); cr->line_to(x, areaBot); cr->stroke();
+            }
+            // One dashed line per distinct instant.
+            for (const Instant& in : instants) {
+                const double x = Xg(in.t);
+                cr->set_source_rgba(0.30, 0.30, 0.30, 0.6); cr->set_line_width(0.8 * lw);
+                cr->set_dash(std::vector<double>{3.0 * lw, 3.0 * lw}, 0.0);
+                cr->move_to(x, areaTop); cr->line_to(x, areaBot); cr->stroke();
+                cr->unset_dash();
+            }
+            auto arrow = [](int e) { return e > 0 ? "\xe2\x86\x91" : "\xe2\x86\x93"; };  // up / down
+            auto relStr = [&](double tproj) {
+                double v = (tproj - T0) * scale;
+                if (std::abs(v) < 1e-9) v = 0.0;
+                char b[32]; std::snprintf(b, sizeof(b), "%.1f", v); return std::string(b);
+            };
+            // Build the flat string once to size the type to the available width.
+            std::string flat;
+            for (std::size_t i = 0; i < evts.size(); ++i) {
+                if (i) flat += "  ";
+                flat += evts[i].sig + arrow(evts[i].edge) + ":" + relStr(evts[i].t);
+            }
+            useSans();
+            cr->set_font_size(fitSize(flat, fLab, areaR - areaL));
+            double sx = areaL;
+            auto tok = [&](const std::string& s, RGB c) {
+                Cairo::TextExtents te; cr->get_text_extents(s, te);
+                cr->set_source_rgb(c.r, c.g, c.b); cr->move_to(sx, soeBandY); cr->show_text(s);
+                sx += te.x_advance;
+            };
+            for (std::size_t i = 0; i < evts.size(); ++i) {
+                if (i) tok("  ", {0.2, 0.2, 0.2});
+                tok(evts[i].sig + arrow(evts[i].edge), evts[i].color);  // label+edge in signal color
+                tok(":" + relStr(evts[i].t), {0.2, 0.2, 0.2});          // time in dark
+            }
+        }
+
+        if (png) image->write_to_png(out);
+        else cr->show_page();
+
+        Json response = cli::ok();
+        response.put("output", out);
+        response.put("axes", static_cast<double>(axes.size()));
+        if (json) return cli::emit(response, true);
+        std::cout << "wrote " << out << " (" << axes.size() << " axes)\n";
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "plot"), json);
+    }
+#endif  // COMTRADER_HAS_PLOT
+}
+
+}  // namespace commands

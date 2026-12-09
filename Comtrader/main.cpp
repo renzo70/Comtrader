@@ -1,173 +1,225 @@
-#include<iostream>
-#include<vector>
-#include<cmath>
-#include<cairomm/surface.h>
-#include"comtrade.hpp"
-#include "plot.hpp"
-#include "plot_axe.hpp"
-#include "plot_axeAnalog.hpp"
-#include "plot_analog.hpp"
-#include "plot_point.hpp"
-//#include "plot_position.hpp"
+#include <iostream>
+#include <string>
+#include <vector>
 
-using namespace std;
+#include "app/Cli.hpp"
+#include "app/Commands.hpp"
+#include "core/Json.hpp"
 
-int main(int argc, char **argv){
+using cli::Args;
+using ctjson::Json;
 
-    vector<comtrade> Comtrades;
+namespace {
 
-    vector<vector<float>> values;
-    vector<float> val;
-    vector<float> val2;
-    vector<float> time;
-    vector<vector<float>> times;
-    for(int i=0; i<200; ++i){
-        time.push_back(i*14.0/200.0);
-        val.push_back(sin(time.at(i))*1.4);
-        val2.push_back(cos(time.at(i))*1.4);
+constexpr const char* kVersion = "0.2.0-dev";
+
+struct CommandSpec {
+    const char* name;
+    const char* summary;
+    const char* usage;
+    bool implemented;
+};
+
+// The command catalog is the discoverability contract (`help --json`). Commands
+// are filled in as the implementation phases land; `implemented=false` ones are
+// listed but dispatch to a clean "not implemented" response.
+const std::vector<CommandSpec>& catalog() {
+    static const std::vector<CommandSpec> commands = {
+        {"init", "Create a .comtrader/ project in the current directory",
+         "comtrader init", true},
+        {"status", "Show project state: records, alignment, selection, window",
+         "comtrader status [--json]", true},
+        {"open", "Register a COMTRADE record (reads .cfg, discovers siblings)",
+         "comtrader open FILE [--as ALIAS]", true},
+        {"channels", "List a record's analog/digital channel catalog",
+         "comtrader channels [REC] [analog|digital] [--json]", true},
+        {"info", "Show a record's header metadata",
+         "comtrader info [REC|FILE.cfg] [--json]", true},
+        {"select", "Materialize selected channels to the .f32/.f64 store",
+         "comtrader select [REC] -a A,B -d X,Y [--dtype f32|f64]", true},
+        {"window", "Set the project time window",
+         "comtrader window START,END [--ref start|trigger]", true},
+        {"samples", "Write selected samples to CSV",
+         "comtrader samples [--ch ...] [-o FILE.csv]", true},
+        {"rm", "Remove a record or a selected signal",
+         "comtrader rm ALIAS | REC:CH", true},
+        {"import", "Register an externally produced derived signal",
+         "comtrader import REC FILE --as NAME --expr E --from A,B --unit U", true},
+        {"align", "Align records onto a common project time base",
+         "comtrader align --by abs-time|trigger | --set REC --offset O", true},
+        {"sequence", "Symmetrical components from a 3-phase group",
+         "comtrader sequence --abc A,B,C [--at t] [--freq f0] [--harmonic h] [--save]", true},
+        {"power", "Active/reactive/apparent power from V and I phasors",
+         "comtrader power --v VA,VB,VC --i IA,IB,IC [--save]", true},
+        {"events", "List digital transitions",
+         "comtrader events [REC] [--ch ...] [--json]", true},
+        {"timing", "Digital timing summary (first change, active time)",
+         "comtrader timing [REC] [--ch ...] [--json]", true},
+        {"soe", "Time-ordered sequence of events",
+         "comtrader soe [REC] [--first] [--limit N] [--window a,b] [--ch ...]", true},
+        {"compare", "Numeric comparison of two records with a verdict",
+         "comtrader compare RECA RECB [--ch A,B|all] [--window a,b] [--rtol R] [--atol A] [--save]", true},
+        {"stats", "Scalar measurements of analog signals",
+         "comtrader stats REC:CH... [--metric ...] [--save]", true},
+        {"phasor", "Fundamental phasor (point) or sliding-phasor time series",
+         "comtrader phasor REC:CH... [--at t] [--freq f0] [--harmonic h] [--save] | --series [REC:CH...|--abc A,B,C] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
+        {"note", "Append a free-text conclusion to findings.jsonl",
+         "comtrader note \"text\" [--refs f2,f3]", true},
+        {"export", "Export to CSV / PKG / COMTRADE",
+         "comtrader export --comtrade PREFIX [--rev 2013|1999] [--dat float32|int16|ascii] | --csv DIR | --pkg DIR", true},
+        {"table", "Tabulate signals at binary-change instants (+ optional grid)",
+         "comtrader table [REC:A,B ...] [--window a,b] [--dt SEC | --points N] [--transpose] [--bare]", true},
+        {"plot", "Render a waveform plot from the store (Cairo: PDF/PNG/SVG)",
+         "comtrader plot [REC:A,B ...] [-o FILE.pdf] [--window a,b] [--title T]", true},
+        {"report", "Generate a PDF/Markdown report (optionally from a template)",
+         "comtrader report [--auto|--spec F|--template T] [-o OUT]", false},
+        {"view", "Open a read-only live viewer that watches the project",
+         "comtrader view [--watch]", false},
+        {"version", "Print the comtrader version", "comtrader version", true},
+        {"help", "List commands", "comtrader help [--json]", true},
+    };
+    return commands;
+}
+
+int runHelp(bool json_mode) {
+    if (json_mode) {
+        Json commands = Json::array();
+        for (const auto& spec : catalog()) {
+            Json item = Json::object();
+            item.put("name", spec.name);
+            item.put("summary", spec.summary);
+            item.put("usage", spec.usage);
+            item.put("implemented", spec.implemented);
+            commands.push(item);
+        }
+        Json response = cli::ok();
+        response.put("version", kVersion);
+        response.put("commands", commands);
+        std::cout << response.dump() << '\n';
+        return 0;
     }
-    //values.push_back(val);
-    //values.push_back(val2);
-//    plot_dataAnalogCurve cur1(&val, 0);
-//    plot_dataAnalogCurve cur2(&val2, 1);
 
-//    plot_dataAnalog dA;
-//    dA.load_time(&time);
-//    dA.add_curve(cur1);
-//    dA.add_curve(cur2);
-
-    cout<<"Hola COMTRADE"<<endl;
-
-//    for(int i=1; i<argc; ++i) {
-//        Comtrades.emplace_back(argv[i]);
-//    }
-
-    plot Plots("DuasFontes.pdf", 422,623);
-
-    //vector<double> dashes{7.0,1.0,1.0,1.0};
-    vector<double> dashes{8.0,1.0,1.0,1.0};
-
-    const float tshift = -0.0156;
-    const float lw1 = 0.8;
-    const float lw2 = 0.7;
-
-    plot_analog va1_full({0,1},"RTDS:A",plot_color('1',0.9), lw1);
-    plot_analog vb1_full({0,2},"RTDS:B",plot_color('2',0.9), lw1);
-    plot_analog vc1_full({0,3},"RTDS:C",plot_color('4',0.9), lw1);
-    plot_analog va2_full({0,4},"RTDS: A",plot_color('1',0.9), lw1);
-    plot_analog vb2_full({0,5},"B",plot_color('2',0.9), lw1);
-    plot_analog vc2_full({0,6},"C",plot_color('4',0.9), lw1);
-    plot_analog va2_cosim({0,7},"RTDS+OPAL-RT: A",plot_color('r',0.9), lw2,0,dashes);
-    plot_analog vb2_cosim({0,8},"B",plot_color('b',0.9), lw2,0,dashes);
-    plot_analog vc2_cosim({0,9},"C",plot_color('k',0.9), lw2,0,dashes);
-    plot_analog va3_full({0,10},"RTDS:A",plot_color('1',0.9), lw1);
-    plot_analog vb3_full({0,11},"RTDS:B",plot_color('2',0.9), lw1);
-    plot_analog vc3_full({0,12},"RTDS:C",plot_color('4',0.9), lw1);
-    plot_analog va3_cosim({0,13},"Hybrid:A",plot_color('r',0.9), lw2,0,dashes);
-    plot_analog vb3_cosim({0,14},"Hybrid:B",plot_color('b',0.9), lw2,0,dashes);
-    plot_analog vc3_cosim({0,15},"Hybrid:C",plot_color('k',0.9), lw2,0,dashes);
-    plot_analog va4_full({0,16},"RTDS:A",plot_color('1',0.9), lw1);
-    plot_analog vb4_full({0,17},"RTDS:B",plot_color('2',0.9), lw1);
-    plot_analog vc4_full({0,18},"RTDS:C",plot_color('4',0.9), lw1);
-    plot_analog va4_cosim({0,19},"Hybrid:A",plot_color('r',0.9), lw2,0,dashes);
-    plot_analog vb4_cosim({0,20},"Hybrid:B",plot_color('b',0.9), lw2,0,dashes);
-    plot_analog vc4_cosim({0,21},"Hybrid:C",plot_color('k',0.9), lw2,0,dashes);
-
-    //plot_digital dd1_cosim({1,1},"Hybrid:TRIP",plot_color('k',1.0), 7.0);
-    //plot_digital dd1_full({0,1},"RTDS:TRIP",plot_color('b',1.0), 7.0,tshift);
-    //plot_digital dd2_cosim({1,11},"Hybrid:CB",plot_color('k',1.0), 7.0);
-    //plot_digital dd2_full({0,11},"RTDS:CB",plot_color('b',1.0), 7.0,tshift);
-
-    plot_position p1(10,150,410,120);
-    plot_position p2(10,300,410,120);
-    plot_position p3(10,450,410,120);
-    plot_position p4(10,600,410,120);
-    plot_position p5(10,750,410,120);
-
-    plot_limits xlim(0.00,0.192);
-    plot_limits ylim1(-260,240);
-    plot_limits ylim2(-280,270);
-    plot_limits ylim3(-260,260);
-
-    plot_axeAnalog uno(p1, xlim,ylim1, plot_color('k'),"BUS 1");
-    plot_axeAnalog dos(p2, xlim,ylim2, plot_color('k'),"BUS 2");
-    plot_axeAnalog tres(p3, xlim,ylim3, plot_color('k'),"BUS 3");
-    plot_axeAnalog cuatro(p4, xlim,ylim3, plot_color('k'),"BUS 4");
-    //plot_axeAnalog cinco(p5, xlim,ylim3, plot_color('k'),"BUS 5");
-
-    uno.add_signal(va1_full);
-    uno.add_signal(vb1_full);
-    uno.add_signal(vc1_full);
-
-    dos.add_signal(va2_full);
-    dos.add_signal(vb2_full);
-    dos.add_signal(vc2_full);
-    dos.add_signal(va2_cosim);
-    dos.add_signal(vb2_cosim);
-    dos.add_signal(vc2_cosim);
-
-    tres.add_signal(va3_full);
-    tres.add_signal(vb3_full);
-    tres.add_signal(vc3_full);
-    tres.add_signal(va3_cosim);
-    tres.add_signal(vb3_cosim);
-    tres.add_signal(vc3_cosim);
-
-    cuatro.add_signal(va4_full);
-    cuatro.add_signal(vb4_full);
-    cuatro.add_signal(vc4_full);
-    cuatro.add_signal(va4_cosim);
-    cuatro.add_signal(vb4_cosim);
-    cuatro.add_signal(vc4_cosim);
-/*
-    cinco.add_signal(va4_full);
-    cinco.add_signal(vb4_full);
-    cinco.add_signal(vc4_full);
-    cinco.add_signal(va4_cosim);
-    cinco.add_signal(vb4_cosim);
-    cinco.add_signal(vc4_cosim);
-*/
-    uno.set_ylabel("V/kV");
-    dos.set_ylabel("V/kV");
-    tres.set_ylabel("V/kV");
-    cuatro.set_ylabel("V/kV");
-    //cinco.set_ylabel("V/kV");
-
-    vector<float> yt1{-200, 0, 200};
-    plot_yticks yts1(yt1);
-    uno.set_yticks(yts1);
-
-    vector<float> yt2{-200, 0, 200};
-    plot_yticks yts2(yt2);
-    dos.set_yticks(yts2);
-    tres.set_yticks(yts1);
-    cuatro.set_yticks(yts1);
-    //cinco.set_yticks(yts1);
-
-    uno.nolegend();
-    dos.set_y0_legend(4);
-    tres.nolegend();
-    cuatro.nolegend();
-    //cinco.nolegend();
-
-    Plots.add_axe(uno);
-    Plots.add_axe(dos);
-    Plots.add_axe(tres);
-    Plots.add_axe(cuatro);
-    //Plots.add_axe(cinco);
-
-    Plots.set_index();
-
-    vector<float> xt{0,0.02,0.04,0.06,0.08,0.10,0.12,0.14,0.16, 0.18};
-    plot_xticks xts(xt);
-    Plots.set_xticks(xts);
-
-    string PATH1="/home/renzo/Projects/Opal-RTDS/Resultados/Comparacao/";
-    comtrade Com1(PATH1+"DuasFontes.cfg",PATH1+"DuasFontes.dat");
-    Com1.read_cfg();
-    Plots.add_data(Com1, 0);
-
-    Plots.print_axes();
-
+    std::cout << "comtrader " << kVersion << " - COMTRADE waveform workbench\n\n"
+              << "Usage: comtrader <command> [options]\n\n"
+              << "Commands:\n";
+    for (const auto& spec : catalog()) {
+        std::cout << "  " << spec.usage << '\n'
+                  << "      " << spec.summary << (spec.implemented ? "\n" : "   [not implemented]\n");
+    }
     return 0;
+}
+
+int runVersion(bool json_mode) {
+    if (json_mode) {
+        Json response = cli::ok();
+        response.put("version", kVersion);
+        return cli::emit(response, true);
+    }
+    std::cout << kVersion << '\n';
+    return 0;
+}
+
+const CommandSpec* findCommand(const std::string& name) {
+    for (const auto& spec : catalog()) {
+        if (name == spec.name) {
+            return &spec;
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const Args args(argc, argv);
+    const std::string& command = args.command();
+    const bool json_mode = args.json();
+
+    if (command.empty() || command == "help" || command == "--help" || command == "-h") {
+        return runHelp(json_mode);
+    }
+    if (command == "version" || command == "--version" || command == "-v") {
+        return runVersion(json_mode);
+    }
+
+    if (command == "init") {
+        return commands::init(args);
+    }
+    if (command == "status") {
+        return commands::status(args);
+    }
+    if (command == "open") {
+        return commands::open(args);
+    }
+    if (command == "info") {
+        return commands::info(args);
+    }
+    if (command == "channels") {
+        return commands::channels(args);
+    }
+    if (command == "select") {
+        return commands::select(args);
+    }
+    if (command == "window") {
+        return commands::window(args);
+    }
+    if (command == "samples") {
+        return commands::samples(args);
+    }
+    if (command == "rm") {
+        return commands::rm(args);
+    }
+    if (command == "import") {
+        return commands::import(args);
+    }
+    if (command == "stats") {
+        return commands::stats(args);
+    }
+    if (command == "compare") {
+        return commands::compare(args);
+    }
+    if (command == "phasor") {
+        return commands::phasor(args);
+    }
+    if (command == "note") {
+        return commands::note(args);
+    }
+    if (command == "events") {
+        return commands::events(args);
+    }
+    if (command == "timing") {
+        return commands::timing(args);
+    }
+    if (command == "soe") {
+        return commands::soe(args);
+    }
+    if (command == "align") {
+        return commands::align(args);
+    }
+    if (command == "sequence") {
+        return commands::sequence(args);
+    }
+    if (command == "power") {
+        return commands::power(args);
+    }
+    if (command == "export") {
+        return commands::exportCmd(args);
+    }
+    if (command == "table") {
+        return commands::table(args);
+    }
+    if (command == "plot") {
+        return commands::plot(args);
+    }
+
+    const CommandSpec* spec = findCommand(command);
+    if (spec == nullptr) {
+        return cli::emit(cli::fail("unknown command", command), json_mode);
+    }
+    if (!spec->implemented) {
+        return cli::emit(cli::fail("not implemented", command), json_mode);
+    }
+
+    // Implemented commands beyond help/version arrive in later phases.
+    return cli::emit(cli::fail("not implemented", command), json_mode);
 }

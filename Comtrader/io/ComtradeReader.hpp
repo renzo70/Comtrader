@@ -1,0 +1,32 @@
+#ifndef COMTRADER_IO_COMTRADEREADER_HPP
+#define COMTRADER_IO_COMTRADEREADER_HPP
+
+#include <string>
+
+#include "core/Json.hpp"
+
+namespace io {
+
+using ctjson::Json;
+
+// Resolved file set for a COMTRADE record (a record is a multi-file unit).
+struct RecordPaths {
+    std::string stem;  // path without extension
+    std::string cfg;
+    std::string dat;   // empty if no sibling .dat found
+};
+
+// Reads a COMTRADE .cfg and maps it to the canonical meta.json model.
+// Does not touch the .dat (channel materialization is a later phase).
+class ComtradeReader {
+public:
+    // Resolve a .cfg (or stem) into its file set, discovering siblings.
+    static RecordPaths resolve(const std::string& input);
+
+    // Build the meta.json model for `record_name` from the given .cfg/stem.
+    static Json readMeta(const std::string& input, const std::string& record_name);
+};
+
+}  // namespace io
+
+#endif  // COMTRADER_IO_COMTRADEREADER_HPP

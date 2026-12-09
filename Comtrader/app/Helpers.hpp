@@ -1,0 +1,226 @@
+#ifndef COMTRADER_APP_HELPERS_HPP
+#define COMTRADER_APP_HELPERS_HPP
+
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "app/Project.hpp"
+#include "core/Json.hpp"
+#include "store/Store.hpp"
+
+// Small shared helpers for command implementations.
+namespace cmdutil {
+
+namespace fs = std::filesystem;
+using ctjson::Json;
+
+inline std::string readFile(const fs::path& path) {
+    std::ifstream input(path);
+    if (!input.is_open()) throw std::runtime_error("cannot open " + path.string());
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    return buffer.str();
+}
+
+inline void writeFile(const fs::path& path, const std::string& contents) {
+    std::ofstream output(path, std::ios::trunc);
+    if (!output.is_open()) throw std::runtime_error("cannot write " + path.string());
+    output << contents;
+}
+
+inline std::vector<std::string> splitCsv(const std::string& text) {
+    std::vector<std::string> out;
+    std::istringstream stream(text);
+    std::string token;
+    while (std::getline(stream, token, ',')) {
+        if (!token.empty()) out.push_back(token);
+    }
+    return out;
+}
+
+inline Json toArray(const std::vector<std::string>& items) {
+    Json arr = Json::array();
+    for (const auto& item : items) arr.push(item);
+    return arr;
+}
+
+inline std::string activeRecord(const app::Project& project) {
+    return project.session().getString("active", "");
+}
+
+inline bool hasRecord(const app::Project& project, const std::string& record) {
+    const Json* records = project.session().getValue("records");
+    return records != nullptr && records->contains(record);
+}
+
+inline Json metaFromStore(const app::Project& project, const std::string& record) {
+    const fs::path path = project.signalsDir() / record / "meta.json";
+    if (!fs::exists(path)) throw std::runtime_error("record has no meta.json: " + record);
+    return Json::parseObject(readFile(path));
+}
+
+// A channel reference "REC:CH", or "CH" against the active record.
+struct ChannelRef {
+    std::string record;
+    std::string channel;
+};
+
+inline ChannelRef parseRef(const app::Project& project, const std::string& token) {
+    const auto pos = token.find(':');
+    // a channel's own name may have a ':' (CTP's V:BUS.a): what is before it
+    // is a record only if there is one of that name
+    if (pos != std::string::npos
+        && (fs::exists(project.signalsDir() / token.substr(0, pos) / "meta.json")
+            || activeRecord(project).empty())) {
+        return {token.substr(0, pos), token.substr(pos + 1)};
+    }
+    return {activeRecord(project), token};
+}
+
+// The fundamental, Hz: --freq, or the record's own. Never a guess: a 60 Hz
+// record measured at 50 Hz gives plausible wrong phasors.
+inline double fundamentalHz(const std::string& freq_arg, const Json& meta) {
+    const double f0 = freq_arg.empty() ? meta.getDouble("line_frequency", 0.0) : std::stod(freq_arg);
+    if (!(f0 > 0)) throw std::runtime_error("the record does not say its frequency: give --freq 50 or 60");
+    return f0;
+}
+
+// --harmonic h: 1 (the fundamental) when absent.
+inline int harmonicOrder(const std::string& arg) {
+    const int h = arg.empty() ? 1 : std::stoi(arg);
+    if (h < 1) throw std::runtime_error("--harmonic must be 1 or more");
+    return h;
+}
+
+// Selection window in project time; `has` is false when no window is set.
+inline void selectionWindow(const app::Project& project, bool& has, double& ws, double& we) {
+    has = false;
+    ws = we = 0.0;
+    if (const Json* sel = project.session().getValue("selection")) {
+        const std::vector<double> w = sel->getDoubleArray("window");
+        if (w.size() >= 2 && !(w[0] == 0.0 && w[1] == 0.0)) {
+            has = true;
+            ws = w[0];
+            we = w[1];
+        }
+    }
+}
+
+// Parse a COMTRADE timestamp "DD/MM/YYYY,HH:MM:SS.ffffff" to epoch seconds.
+// Timezone cancels out because alignment uses only differences.
+inline double parseTimestamp(const std::string& value) {
+    int day = 0, month = 0, year = 0, hour = 0, minute = 0;
+    double seconds = 0.0;
+    if (std::sscanf(value.c_str(), "%d/%d/%d,%d:%d:%lf",
+                    &day, &month, &year, &hour, &minute, &seconds) != 6) {
+        return 0.0;
+    }
+    std::tm tm{};
+    tm.tm_mday = day;
+    tm.tm_mon = month - 1;
+    tm.tm_year = year - 1900;
+    tm.tm_hour = hour;
+    tm.tm_min = minute;
+    tm.tm_sec = static_cast<int>(seconds);
+    tm.tm_isdst = -1;
+    return static_cast<double>(std::mktime(&tm)) + (seconds - static_cast<int>(seconds));
+}
+
+// Per-record alignment offset (local -> project time), 0 if not aligned.
+inline double recordOffset(const app::Project& project, const std::string& record) {
+    if (const Json* alignment = project.session().getValue("alignment")) {
+        if (const Json* offsets = alignment->getValue("offsets")) {
+            if (const Json* v = offsets->getValue(record)) {
+                return v->asDouble(0.0);
+            }
+        }
+    }
+    return 0.0;
+}
+
+// Names of all registered records.
+inline std::vector<std::string> recordNames(const app::Project& project) {
+    std::vector<std::string> names;
+    if (const Json* records = project.session().getValue("records")) {
+        for (const auto& [name, value] : records->objectItems()) {
+            (void)value;
+            names.push_back(name);
+        }
+    }
+    return names;
+}
+
+// Expand tokens into (record, channel) pairs. Comma-separated pieces each carry
+// an optional "REC:" prefix; a bare channel inherits the most recent record in the
+// token (so "REC:A,B" and "relayA:V1m,relayB:V1m" both work), else the active one.
+inline std::vector<std::pair<std::string, std::string>> expandRefs(
+    const app::Project& project, const std::vector<std::string>& tokens) {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const std::string& token : tokens) {
+        std::string current = activeRecord(project);
+        for (const std::string& piece : splitCsv(token)) {
+            const auto pos = piece.find(':');
+            if (pos != std::string::npos) {
+                current = piece.substr(0, pos);
+                out.emplace_back(current, piece.substr(pos + 1));
+            } else {
+                out.emplace_back(current, piece);
+            }
+        }
+    }
+    return out;
+}
+
+// Trigger offset (record-local seconds) = trigger timestamp - first-sample
+// timestamp; ok=false when the record has no usable timestamps.
+inline double triggerOffset(const Json& meta, bool& ok) {
+    ok = false;
+    const Json* ts = meta.getValue("timestamps");
+    if (ts == nullptr) return 0.0;
+    const double tr = parseTimestamp(ts->getString("trigger", ""));
+    const double fs = parseTimestamp(ts->getString("first_sample", ""));
+    if (tr > 0 && fs > 0) { ok = true; return tr - fs; }
+    return 0.0;
+}
+
+// Format epoch seconds as "YYYY-MM-DD HH:MM:SS.ffffff" in local time. parse and
+// format are symmetric, so the recorded wall clock round-trips without a TZ shift.
+inline std::string isoFromEpoch(double e) {
+    if (e <= 0) return "";
+    auto s = static_cast<std::time_t>(std::floor(e));
+    int us = static_cast<int>(std::lround((e - static_cast<double>(s)) * 1e6));
+    if (us >= 1000000) { ++s; us -= 1000000; }
+    std::tm tm = *std::localtime(&s);
+    char b[40];
+    std::snprintf(b, sizeof(b), "%04d-%02d-%02d %02d:%02d:%02d.%06d", tm.tm_year + 1900,
+                  tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, us);
+    return b;
+}
+
+// Convert a project-time window to sample indices of `col`.
+inline void rangeIndices(const store::Column& col, bool has, double ws, double we,
+                         std::size_t& i0, std::size_t& i1) {
+    const std::size_t n = col.values.size();
+    if (!has || col.sample_rate <= 0) {
+        i0 = 0;
+        i1 = n;
+        return;
+    }
+    long a = std::lround((ws - col.start) * col.sample_rate);
+    long b = std::lround((we - col.start) * col.sample_rate);
+    i0 = a < 0 ? 0 : static_cast<std::size_t>(a);
+    i1 = b < 0 ? 0 : static_cast<std::size_t>(b);
+    if (i1 > n) i1 = n;
+    if (i0 > i1) i0 = i1;
+}
+
+}  // namespace cmdutil
+
+#endif  // COMTRADER_APP_HELPERS_HPP

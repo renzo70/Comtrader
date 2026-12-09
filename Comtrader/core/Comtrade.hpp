@@ -1,0 +1,148 @@
+//
+// Created by renzo.espinoza on 22/12/2020.
+//
+
+#ifndef COMTRADER_COMTRADE_HPP
+#define COMTRADER_COMTRADE_HPP
+
+
+#include<iostream>
+#include<string>
+#include<vector>
+#include<fstream>
+#include<ostream>
+#include"cfg_analog.hpp"
+#include"cfg_digital.hpp"
+//#include "plot_data.hpp"
+//#include "plot_signal.hpp"
+#include "SignalFile.hpp"
+
+using namespace std;
+
+struct DigitalEvent {
+    double time;
+    string channel;
+    int value;
+};
+
+struct DigitalInterval {
+    double start_time;
+    double end_time;
+    double duration;
+    bool closed;
+};
+
+struct DigitalActivity {
+    string channel;
+    double total_active_time;
+    vector<DigitalInterval> intervals;
+};
+
+struct ExportResult {
+    int analog_rows;
+    int digital_signals;
+    int digital_changes;
+    struct AnalogStats {
+        string name;
+        int samples;
+        double min;
+        double max;
+        double mean;
+        double abs_max;
+    };
+    struct DigitalSummary {
+        string name;
+        int initial;
+        int final;
+        int changes;
+        bool has_first_rising;
+        double first_rising;
+        bool has_first_falling;
+        double first_falling;
+        bool active_at_start;
+        bool active_at_end;
+        double total_active_time;
+    };
+    vector<AnalogStats> analog_stats;
+    vector<DigitalSummary> digital_summary;
+};
+
+class Comtrade : public SignalFile {
+
+private:
+    vector<float> Time;
+    string filenameCFG;
+    string filenameDAT;
+    string station_name;
+    string rec_dev_id;
+    string rev_year;
+    int TT;
+    int A;
+    int D;
+    double If;
+    int nrates;
+    double samp;
+    int endsamp;
+    string Time1;
+    string TimeTrigger;
+    int ft; // 0 binary, 1 ascii
+    double timemult;
+    vector <cfg_analog> analog_var;
+    vector <cfg_digital> digital_var;
+    float TwoComp2Dec(int number) const;
+    void read_ascii(vector<int> idxs_analog, vector<int>idxs_digital);
+    void read_binary(vector<int> idxs_analog, vector<int>idxs_digital);
+    void read_ascii(vector<int> idxs_analog, vector<int>idxs_digital, limits xLim);
+    void read_binary(vector<int> idxs_analog, vector<int>idxs_digital, limits xLim);
+    void sort_observers();
+
+public:
+    void loadSignals() override;
+    void loadSignals(limits xLim) override;
+    float getTime(int index) override;
+    //void print_observers();
+    Comtrade();
+    Comtrade(string filenameCFG);
+    Comtrade(string filenameCFG, string filenameDAT);
+    string getFilenameCFG() const;
+    string getFilenameDAT() const;
+    string getStationName() const;
+    string getRecordingDeviceId() const;
+    string getRevisionYear() const;
+    int getTotalChannels() const;
+    int getAnalogChannelCount() const;
+    int getDigitalChannelCount() const;
+    int getEndSample() const;
+    double getSampleRate() const;
+    double getDurationSeconds() const;
+    double getNominalFrequency() const;
+    double getTriggerOffsetSeconds() const;
+    string absoluteTime(double seconds_from_start) const;
+    string getFileTypeName() const;
+    vector<string> getAnalogChannelIds() const;
+    vector<string> getDigitalChannelIds() const;
+    // Per-channel configuration (COMTRADE passthrough for meta.json / writer).
+    const vector<cfg_analog>& analogChannels() const { return analog_var; }
+    const vector<cfg_digital>& digitalChannels() const { return digital_var; }
+    int getNumRates() const { return nrates; }
+    vector<DigitalEvent> getDigitalEvents(const vector<string>& channel_ids) const;
+    vector<DigitalActivity> getDigitalActivity(const vector<string>& channel_ids) const;
+    int writeAnalogSamplesCsv(ostream& output, const vector<string>& channel_ids,
+                              const string& reference, double window_start,
+                              double window_end) const;
+    ExportResult exportSignals(ostream& analog_output, ostream& digital_output,
+                               const vector<string>& analog_channels,
+                               const vector<string>& digital_channels,
+                               const string& reference, double window_start,
+                               double window_end) const;
+    //void register_observer(Signal* observer);
+    //void remove_observer(Signal* observer);
+    int get_index(char AD, string ch_id);
+    void read_cfg();
+    string get_Time1() const;
+    string get_TimeTrigger() const;
+    //plot_data get_data(vector<int> idxs);
+    ~Comtrade();
+};
+
+#endif // COMTRADER_COMTRADE_HPP

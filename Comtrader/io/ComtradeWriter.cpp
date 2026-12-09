@@ -1,0 +1,165 @@
+#include "io/ComtradeWriter.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <limits>
+#include <stdexcept>
+
+namespace io {
+
+namespace {
+
+struct Scale {
+    double a = 1.0;
+    double b = 0.0;
+    long rmin = 0;
+    long rmax = 0;
+};
+
+void minmax(const std::vector<double>& v, double& mn, double& mx) {
+    mn = std::numeric_limits<double>::max();
+    mx = std::numeric_limits<double>::lowest();
+    for (double x : v) {
+        mn = std::min(mn, x);
+        mx = std::max(mx, x);
+    }
+    if (v.empty()) { mn = 0; mx = 0; }
+}
+
+template <typename T>
+void put(std::ofstream& out, T value) {
+    out.write(reinterpret_cast<const char*>(&value), sizeof(T));
+}
+
+}  // namespace
+
+void writeComtrade(const std::string& prefix, const WriteRecord& record,
+                   const std::string& dat_format, std::string& cfg_out, std::string& dat_out) {
+    const bool is_float = dat_format == "float32";
+    const bool is_ascii = dat_format == "ascii";
+    const bool is_int16 = dat_format == "int16";
+    if (!is_float && !is_ascii && !is_int16) {
+        throw std::runtime_error("dat format must be float32, int16 or ascii");
+    }
+
+    const std::size_t A = record.analog.size();
+    const std::size_t D = record.digital.size();
+    const long N = record.samples;
+    const double step = record.sample_rate > 0 ? 1.0 / record.sample_rate : 0.0;
+
+    // Per-channel scaling.
+    std::vector<Scale> scales(A);
+    for (std::size_t k = 0; k < A; ++k) {
+        double mn, mx;
+        minmax(record.analog[k].values, mn, mx);
+        Scale s;
+        if (is_float) {
+            s.a = 1.0; s.b = 0.0;
+            s.rmin = static_cast<long>(std::floor(mn));
+            s.rmax = static_cast<long>(std::ceil(mx));
+        } else {
+            const Json& c = record.analog[k].comtrade;
+            if (c.getValue("a") != nullptr) {  // raw channel: reuse original a,b (exact round-trip)
+                s.a = c.getDouble("a", 1.0);
+                s.b = c.getDouble("b", 0.0);
+            } else {                            // derived: quantize over the range
+                const double range = mx - mn;
+                s.a = range > 0 ? range / 65534.0 : 1.0;
+                s.b = (mx + mn) / 2.0;
+            }
+            s.rmin = std::lround((mn - s.b) / s.a);
+            s.rmax = std::lround((mx - s.b) / s.a);
+        }
+        scales[k] = s;
+    }
+
+    // --- .cfg ---
+    cfg_out = prefix + ".cfg";
+    std::ofstream cfg(cfg_out);
+    if (!cfg.is_open()) throw std::runtime_error("cannot write " + cfg_out);
+    cfg << record.station << "," << record.device << "," << record.revision << "\n";
+    cfg << (A + D) << "," << A << "A," << D << "D\n";
+    for (std::size_t k = 0; k < A; ++k) {
+        const WriteChannel& ch = record.analog[k];
+        const Json& c = ch.comtrade;
+        const Scale& s = scales[k];
+        cfg << (k + 1) << "," << ch.name << ","
+            << c.getString("ph", "") << "," << c.getString("ccbm", "") << ","
+            << (ch.unit.empty() ? c.getString("uu", "") : ch.unit) << ","
+            << s.a << "," << s.b << "," << c.getDouble("skew", 0.0) << ","
+            << s.rmin << "," << s.rmax << ","
+            << c.getDouble("primary", 1.0) << "," << c.getDouble("secondary", 1.0) << ","
+            << (c.getString("ps", "P").empty() ? "P" : c.getString("ps", "P")) << "\n";
+    }
+    for (std::size_t k = 0; k < D; ++k) {
+        const WriteDigital& d = record.digital[k];
+        const Json& c = d.comtrade;
+        cfg << (A + k + 1) << "," << d.name << ","
+            << c.getString("ph", "") << "," << c.getString("ccbm", "") << ","
+            << static_cast<int>(c.getDouble("y", 0.0)) << "\n";
+    }
+    cfg << record.line_frequency << "\n";
+    cfg << 1 << "\n";  // nrates
+    cfg << record.sample_rate << "," << N << "\n";
+    cfg << record.first_sample << "\n";
+    cfg << record.trigger << "\n";
+    cfg << (is_ascii ? "ASCII" : is_float ? "FLOAT32" : "BINARY") << "\n";
+    cfg << 1 << "\n";  // timemult
+    cfg.close();
+
+    // --- .dat ---
+    dat_out = prefix + ".dat";
+    const std::size_t words = (D + 15) / 16;
+    if (is_ascii) {
+        std::ofstream dat(dat_out);
+        if (!dat.is_open()) throw std::runtime_error("cannot write " + dat_out);
+        for (long i = 0; i < N; ++i) {
+            const long t_us = std::lround(i * step * 1e6);
+            dat << (i + 1) << "," << t_us;
+            for (std::size_t k = 0; k < A; ++k) {
+                const double v = static_cast<std::size_t>(i) < record.analog[k].values.size()
+                                     ? record.analog[k].values[i] : 0.0;
+                dat << "," << std::lround((v - scales[k].b) / scales[k].a);
+            }
+            for (std::size_t k = 0; k < D; ++k) {
+                const int st = static_cast<std::size_t>(i) < record.digital[k].states.size()
+                                   ? record.digital[k].states[i] : 0;
+                dat << "," << st;
+            }
+            dat << "\n";
+        }
+        return;
+    }
+
+    std::ofstream dat(dat_out, std::ios::binary);
+    if (!dat.is_open()) throw std::runtime_error("cannot write " + dat_out);
+    for (long i = 0; i < N; ++i) {
+        put<uint32_t>(dat, static_cast<uint32_t>(i + 1));
+        put<uint32_t>(dat, static_cast<uint32_t>(std::lround(i * step * 1e6)));
+        for (std::size_t k = 0; k < A; ++k) {
+            const double v = static_cast<std::size_t>(i) < record.analog[k].values.size()
+                                 ? record.analog[k].values[i] : 0.0;
+            if (is_float) {
+                put<float>(dat, static_cast<float>(v));
+            } else {
+                long raw = std::lround((v - scales[k].b) / scales[k].a);
+                raw = std::max<long>(-32767, std::min<long>(32767, raw));
+                put<int16_t>(dat, static_cast<int16_t>(raw));
+            }
+        }
+        for (std::size_t w = 0; w < words; ++w) {
+            uint16_t value = 0;
+            for (int bit = 0; bit < 16; ++bit) {
+                const std::size_t idx = w * 16 + bit;
+                if (idx < D && static_cast<std::size_t>(i) < record.digital[idx].states.size()
+                    && record.digital[idx].states[i]) {
+                    value |= static_cast<uint16_t>(1u << bit);
+                }
+            }
+            put<uint16_t>(dat, value);
+        }
+    }
+}
+
+}  // namespace io

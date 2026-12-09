@@ -1,0 +1,675 @@
+#include "app/Commands.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstring>
+#include <exception>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "app/Findings.hpp"
+#include "app/Helpers.hpp"
+#include "app/Project.hpp"
+#include "measure/Measure.hpp"
+#include "store/Store.hpp"
+
+namespace commands {
+
+using app::Project;
+using cli::Args;
+using ctjson::Json;
+using Complex = std::complex<double>;
+using namespace cmdutil;
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+// Resolve window indices for a column from --window override or the selection.
+void resolveRange(const Args& args, const Project& project, const store::Column& col,
+                  std::size_t& i0, std::size_t& i1) {
+    bool has = false;
+    double ws = 0, we = 0;
+    const std::string override = args.value("--window", "");
+    if (!override.empty()) {
+        const std::vector<std::string> parts = splitCsv(override);
+        if (parts.size() >= 2) {
+            has = true;
+            ws = std::stod(parts[0]);
+            we = std::stod(parts[1]);
+        }
+    } else {
+        selectionWindow(project, has, ws, we);
+    }
+    rangeIndices(col, has, ws, we, i0, i1);
+}
+
+// Write a slow derived series as an .f64 column and return its meta entry,
+// carrying its own time base (sample_rate/start) so readColumn reads it back
+// on the right grid.
+Json writeDerivedColumn(const fs::path& record_dir, const std::string& name,
+                        const std::vector<double>& values, double start, double sample_rate,
+                        const std::string& unit, const std::vector<std::string>& from) {
+    fs::create_directories(record_dir);
+    const std::string file = store::sanitizeFilename(name) + ".f64";
+    std::ofstream out(record_dir / file, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) throw std::runtime_error("cannot write series: " + (record_dir / file).string());
+
+    double mn = std::numeric_limits<double>::max(), mx = std::numeric_limits<double>::lowest();
+    double sum = 0, amax = 0;
+    for (double v : values) {
+        out.write(reinterpret_cast<const char*>(&v), sizeof(double));
+        mn = std::min(mn, v);
+        mx = std::max(mx, v);
+        sum += v;
+        amax = std::max(amax, std::abs(v));
+    }
+    const std::size_t n = values.size();
+
+    Json entry = Json::object();
+    entry.put("file", file);
+    entry.put("dtype", "<f8");
+    entry.put("samples", static_cast<double>(n));
+    entry.put("unit", unit);
+    entry.put("sample_rate", sample_rate);
+    entry.put("start", start);
+    entry.put("producer", "comtrader phasor --series");
+    if (!from.empty()) entry.put("derived_from", toArray(from));
+    Json stats = Json::object();
+    stats.put("min", n ? mn : 0.0);
+    stats.put("max", n ? mx : 0.0);
+    stats.put("mean", n ? sum / n : 0.0);
+    stats.put("abs_max", amax);
+    entry.put("stats", stats);
+    return entry;
+}
+
+// Frequency from the angle derivative: f(t) = f0 + (1/2π) dφ/dt, with φ the
+// unwrapped phasor angle. Because the phasor is demodulated to the f0 frame, a
+// pure-f0 signal gives a flat φ and f == f0 — no need to nail the window first.
+// `mag` (peak) gates quality: where amplitude collapses, the angle is noise.
+std::vector<double> frequencyFromAngle(const std::vector<Complex>& phasors, double f0,
+                                       double dt, std::size_t& low_quality) {
+    const std::size_t n = phasors.size();
+    std::vector<double> freq(n, f0);
+    low_quality = 0;
+    if (n < 2 || dt <= 0) return freq;
+
+    std::vector<double> phi(n);
+    double offset = 0.0;
+    phi[0] = std::arg(phasors[0]);
+    for (std::size_t k = 1; k < n; ++k) {
+        double d = std::arg(phasors[k]) - std::arg(phasors[k - 1]);
+        while (d > kPi) d -= 2.0 * kPi;     // unwrap
+        while (d < -kPi) d += 2.0 * kPi;
+        offset += d;
+        phi[k] = std::arg(phasors[0]) + offset;
+    }
+    for (std::size_t k = 0; k < n; ++k) {
+        double dphi;
+        if (k == 0) dphi = (phi[1] - phi[0]) / dt;
+        else if (k == n - 1) dphi = (phi[n - 1] - phi[n - 2]) / dt;
+        else dphi = (phi[k + 1] - phi[k - 1]) / (2.0 * dt);
+        freq[k] = f0 + dphi / (2.0 * kPi);
+    }
+
+    // Median peak magnitude as a robust amplitude reference for the quality gate.
+    std::vector<double> mags(n);
+    for (std::size_t k = 0; k < n; ++k) mags[k] = std::abs(phasors[k]);
+    std::vector<double> sorted = mags;
+    std::sort(sorted.begin(), sorted.end());
+    const double median = sorted[n / 2];
+    for (std::size_t k = 0; k < n; ++k) {
+        if (mags[k] < 0.2 * median) ++low_quality;
+    }
+    return freq;
+}
+
+int runPhasorSeries(const Args& args, Project& project) {
+    const bool json = args.json();
+
+    const std::string filter_arg = args.value("--filter", "cosine");
+    if (filter_arg != "cosine" && filter_arg != "fourier") {
+        return cli::emit(cli::fail("--filter must be cosine|fourier", "phasor"), json);
+    }
+    const measure::PhasorFilter filter =
+        filter_arg == "fourier" ? measure::PhasorFilter::Fourier : measure::PhasorFilter::Cosine;
+
+    if (!args.value("--harmonic", "").empty()) {
+        return cli::emit(cli::fail("--harmonic is for one phasor, not for --series", "phasor"), json);
+    }
+    const std::string fm = args.value("--freq-method", "angle");
+    if (fm == "zerocross") {
+        return cli::emit(
+            cli::fail("--freq-method zerocross not implemented; use angle (default)", "phasor"), json);
+    }
+    if (fm != "angle") {
+        return cli::emit(cli::fail("--freq-method must be angle|zerocross", "phasor"), json);
+    }
+
+    const double stride_cyc = std::stod(args.value("--stride", "0.25"));
+    const std::string prefix = args.value("--as", "P");
+    const std::string abc = args.value("--abc", "");
+
+    // Compute a sliding-phasor series for one channel ref, honoring the window.
+    struct Series {
+        measure::PhasorSeries ps;
+        std::string unit;
+        std::string record;
+    };
+    auto computeFor = [&](const std::string& ref, double& f0_out) -> Series {
+        const ChannelRef cr = parseRef(project, ref);
+        if (cr.record.empty()) throw std::runtime_error("no active record for: " + ref);
+        const Json meta = metaFromStore(project, cr.record);
+        const store::Column col = store::readColumn(project.signalsDir() / cr.record, meta, cr.channel);
+        const double f0 = fundamentalHz(args.value("--freq", ""), meta);
+        f0_out = f0;
+        std::size_t i0 = 0, i1 = col.values.size();
+        resolveRange(args, project, col, i0, i1);
+        const std::size_t N = static_cast<std::size_t>(std::lround(col.sample_rate / f0));
+        std::size_t stride = static_cast<std::size_t>(std::lround(stride_cyc * static_cast<double>(N)));
+        if (stride == 0) stride = 1;
+        Series s;
+        s.ps = measure::phasorSeries(col.values, col.sample_rate, f0, col.start, i0, i1, filter, stride);
+        s.unit = col.unit;
+        s.record = cr.record;
+        return s;
+    };
+
+    // Accumulate written series into per-record meta + the selection, then persist once.
+    std::map<std::string, Json> meta_by_record;
+    std::map<std::string, std::vector<std::string>> written_by_record;  // record -> derived names
+    auto store = [&](const std::string& record, const std::string& name,
+                     const std::vector<double>& values, double start, double fs_out,
+                     const std::string& unit, const std::vector<std::string>& from) {
+        const fs::path record_dir = project.signalsDir() / record;
+        if (meta_by_record.find(record) == meta_by_record.end()) {
+            meta_by_record[record] = metaFromStore(project, record);
+        }
+        Json& meta = meta_by_record[record];
+        Json derived = meta.contains("derived") ? *meta.getValue("derived") : Json::object();
+        derived.put(name, writeDerivedColumn(record_dir, name, values, start, fs_out, unit, from));
+        meta.put("derived", derived);
+        written_by_record[record].push_back(name);
+    };
+
+    Json summary = Json::object();
+    try {
+        if (!abc.empty()) {
+            const std::vector<std::string> refs = splitCsv(abc);
+            if (refs.size() != 3) {
+                return cli::emit(cli::fail("--abc needs exactly A,B,C", "phasor"), json);
+            }
+            double f0 = 50.0, f0b = 0, f0c = 0;
+            const Series A = computeFor(refs[0], f0);
+            const Series B = computeFor(refs[1], f0b);
+            const Series C = computeFor(refs[2], f0c);
+            const std::size_t n =
+                std::min({A.ps.re.size(), B.ps.re.size(), C.ps.re.size()});
+            if (n == 0) {
+                return cli::emit(cli::fail("window too short for a 1-cycle phasor", "phasor"), json);
+            }
+            const Complex a = std::polar(1.0, 2.0 * kPi / 3.0);
+            std::vector<double> v1m(n), v2m(n), v0m(n), ang(n);
+            std::vector<Complex> v1seq(n);
+            for (std::size_t k = 0; k < n; ++k) {
+                const Complex Va(A.ps.re[k], A.ps.im[k]);
+                const Complex Vb(B.ps.re[k], B.ps.im[k]);
+                const Complex Vc(C.ps.re[k], C.ps.im[k]);
+                const Complex v0 = (Va + Vb + Vc) / 3.0;
+                const Complex v1 = (Va + a * Vb + a * a * Vc) / 3.0;
+                const Complex v2 = (Va + a * a * Vb + a * Vc) / 3.0;
+                v1seq[k] = v1;
+                v1m[k] = std::abs(v1) / std::sqrt(2.0);  // RMS
+                v2m[k] = std::abs(v2) / std::sqrt(2.0);
+                v0m[k] = std::abs(v0) / std::sqrt(2.0);
+                ang[k] = std::arg(v1) * 180.0 / kPi;
+            }
+            const double dt = static_cast<double>(A.ps.stride) /
+                              (static_cast<double>(A.ps.n_cycle) * f0);  // stride seconds
+            std::size_t low = 0;
+            const std::vector<double> freq = frequencyFromAngle(v1seq, f0, dt, low);
+            const double t0 = A.ps.t.front();
+            const double fs_out = 1.0 / dt;
+            const std::vector<std::string> from = refs;
+
+            store(A.record, prefix + "1m", v1m, t0, fs_out, A.unit, from);
+            store(A.record, prefix + "2m", v2m, t0, fs_out, A.unit, from);
+            store(A.record, prefix + "0m", v0m, t0, fs_out, A.unit, from);
+            store(A.record, prefix + "ang", ang, t0, fs_out, "deg", from);
+            store(A.record, prefix + "freq", freq, t0, fs_out, "Hz", from);
+
+            summary.put("record", A.record);
+            summary.put("points", static_cast<double>(n));
+            summary.put("series", toArray({prefix + "1m", prefix + "2m", prefix + "0m",
+                                           prefix + "ang", prefix + "freq"}));
+            summary.put("freq_low_quality", static_cast<double>(low));
+        } else {
+            const std::vector<std::string> refs =
+                args.positionals({"--filter", "--stride", "--as", "--freq", "--freq-method", "--window"});
+            if (refs.empty()) {
+                return cli::emit(
+                    cli::fail("usage: phasor --series REC:CH... | --abc A,B,C [--filter] [--stride]",
+                              "phasor"), json);
+            }
+            Json per = Json::array();
+            for (const std::string& ref : refs) {
+                double f0 = 50.0;
+                const Series s = computeFor(ref, f0);
+                const std::size_t n = s.ps.re.size();
+                if (n == 0) {
+                    return cli::emit(cli::fail("window too short for a 1-cycle phasor: " + ref, "phasor"), json);
+                }
+                const ChannelRef cr = parseRef(project, ref);
+                std::vector<double> mag(n), ang(n);
+                std::vector<Complex> ph(n);
+                for (std::size_t k = 0; k < n; ++k) {
+                    const Complex x(s.ps.re[k], s.ps.im[k]);
+                    ph[k] = x;
+                    mag[k] = std::abs(x) / std::sqrt(2.0);  // RMS
+                    ang[k] = std::arg(x) * 180.0 / kPi;
+                }
+                const double dt = static_cast<double>(s.ps.stride) /
+                                  (static_cast<double>(s.ps.n_cycle) * f0);
+                std::size_t low = 0;
+                const std::vector<double> freq = frequencyFromAngle(ph, f0, dt, low);
+                const double t0 = s.ps.t.front();
+                const double fs_out = 1.0 / dt;
+                const std::vector<std::string> from = {cr.record + ":" + cr.channel};
+
+                store(cr.record, cr.channel + "_mag", mag, t0, fs_out, s.unit, from);
+                store(cr.record, cr.channel + "_ang", ang, t0, fs_out, "deg", from);
+                store(cr.record, cr.channel + "_freq", freq, t0, fs_out, "Hz", from);
+
+                Json item = Json::object();
+                item.put("subject", cr.record + ":" + cr.channel);
+                item.put("points", static_cast<double>(n));
+                item.put("freq_low_quality", static_cast<double>(low));
+                per.push(item);
+            }
+            summary.put("channels", per);
+        }
+
+        // Persist meta + selection (track derived names) once.
+        Json& session = project.session();
+        Json selection = session.contains("selection") ? *session.getValue("selection") : Json::object();
+        std::vector<std::string> derived_sel = selection.getStringArray("derived");
+        for (const auto& [record, names] : written_by_record) {
+            writeFile(project.signalsDir() / record / "meta.json", meta_by_record[record].dump());
+            for (const std::string& name : names) {
+                const std::string qualified = record + ":" + name;
+                if (std::find(derived_sel.begin(), derived_sel.end(), qualified) == derived_sel.end()) {
+                    derived_sel.push_back(qualified);
+                }
+            }
+        }
+        selection.put("derived", toArray(derived_sel));
+        session.put("selection", selection);
+
+        std::string history = "phasor --series";
+        if (!abc.empty()) history += " --abc " + abc;
+        project.appendHistory(history);
+        project.save();
+
+        Json response = summary;
+        response.put("ok", true);
+        if (json) return cli::emit(response, true);
+        if (!abc.empty()) {
+            std::cout << "phasor series " << summary.getString("record") << ": "
+                      << summary.getDouble("points") << " points -> " << prefix
+                      << "1m," << prefix << "2m," << prefix << "0m," << prefix << "ang,"
+                      << prefix << "freq";
+            const long low = static_cast<long>(summary.getDouble("freq_low_quality"));
+            if (low > 0) std::cout << "  (" << low << " low-quality freq points)";
+            std::cout << '\n';
+        } else {
+            for (const auto& item : summary.getValue("channels")->arrayItems()) {
+                std::cout << item.getString("subject") << ": " << item.getDouble("points")
+                          << " points -> _mag,_ang,_freq";
+                const long low = static_cast<long>(item.getDouble("freq_low_quality"));
+                if (low > 0) std::cout << "  (" << low << " low-quality freq points)";
+                std::cout << '\n';
+            }
+        }
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "phasor"), json);
+    }
+}
+
+}  // namespace
+
+// Numeric comparison between two records with a verdict -- the contract
+// agreed with CTP docs/agent-workflow.md par.4 (2026-07-22): comparing IS
+// a measurement. Per channel: scale (max |A|), max |A-B|, rms diff and
+// where; verdict against --rtol/--atol; --save emits one finding per
+// channel (kind "comparison") plus the overall verdict. Exit 0 pass,
+// 1 fail -- CI and agents branch on it directly.
+int compare(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "compare"), json);
+    }
+    try {
+        const std::vector<std::string> recs =
+            args.positionals({"--ch", "--window", "--rtol", "--atol"});
+        if (recs.size() != 2) {
+            return cli::emit(
+                cli::fail("usage: compare RECA RECB [--ch A,B|all] [--window a,b] "
+                          "[--rtol R] [--atol A] [--save]",
+                          "compare"),
+                json);
+        }
+        const std::string& ra = recs[0];
+        const std::string& rb = recs[1];
+        const double rtol = std::stod(args.value("--rtol", "1e-6"));
+        const double atol = std::stod(args.value("--atol", "1e-12"));
+        const bool save = args.has("--save");
+
+        const Json meta_a = metaFromStore(*project, ra);
+        const Json meta_b = metaFromStore(*project, rb);
+
+        // channel set: --ch csv, or every channel MATERIALIZED in both
+        std::vector<std::string> chans = splitCsv(args.value("--ch", ""));
+        if (chans.empty() || (chans.size() == 1 && chans[0] == "all")) {
+            chans.clear();
+            const Json* aa = meta_a.getValue("analog");
+            const Json* ab = meta_b.getValue("analog");
+            if (aa != nullptr && ab != nullptr) {
+                for (const auto& [name, entry] : aa->objectItems()) {
+                    if (entry.getString("file", "").empty()) continue;
+                    const Json* other = ab->getValue(name);
+                    if (other != nullptr && !other->getString("file", "").empty()) {
+                        chans.push_back(name);
+                    }
+                }
+            }
+        }
+        if (chans.empty()) {
+            return cli::emit(cli::fail("no materialized channels common to " + ra + " and " + rb +
+                                           " (select them first)",
+                                       "compare"),
+                             json);
+        }
+
+        Json channels = Json::object();
+        bool all_pass = true;
+        for (const std::string& ch : chans) {
+            const store::Column ca = store::readColumn(project->signalsDir() / ra, meta_a, ch);
+            const store::Column cb = store::readColumn(project->signalsDir() / rb, meta_b, ch);
+            // 1e-6, not 1e-9: a rate DERIVED from recorded times inherits
+            // their storage precision, and a binary pl4 stores times as
+            // float32 (~1.2e-7 relative), so the same run read from the
+            // binary and the ASCII dialect legitimately reports 10000.0002
+            // against 10000. At 1e-9 every such pair was refused, which is
+            // exactly the comparison an ATP-vs-CTP study needs. Rates that
+            // genuinely differ do so by orders of magnitude, and 1e-6 over
+            // even 100k samples drifts by a tenth of a sample.
+            if (ca.sample_rate > 0 && cb.sample_rate > 0 &&
+                std::abs(ca.sample_rate - cb.sample_rate) > 1e-6 * ca.sample_rate) {
+                return cli::emit(cli::fail("sample rates differ on " + ch +
+                                               " (resample/derive first)",
+                                           "compare"),
+                                 json);
+            }
+            std::size_t a0 = 0, a1 = ca.values.size();
+            std::size_t b0 = 0, b1 = cb.values.size();
+            resolveRange(args, *project, ca, a0, a1);
+            resolveRange(args, *project, cb, b0, b1);
+            const std::size_t n = std::min(a1 - a0, b1 - b0);
+
+            double scale = 0, maxd = 0, sum2 = 0;
+            std::size_t at = 0;
+            for (std::size_t k = 0; k < n; ++k) {
+                const double va = ca.values[a0 + k];
+                const double d = std::abs(va - cb.values[b0 + k]);
+                scale = std::max(scale, std::abs(va));
+                if (d > maxd) {
+                    maxd = d;
+                    at = k;
+                }
+                sum2 += d * d;
+            }
+            const bool pass = maxd <= atol + rtol * scale;
+            all_pass = all_pass && pass;
+
+            Json m = Json::object();
+            m.put("samples", static_cast<double>(n));
+            m.put("scale", scale);
+            m.put("max_diff", maxd);
+            m.put("rms_diff", n ? std::sqrt(sum2 / static_cast<double>(n)) : 0.0);
+            m.put("argmax_t", ca.sample_rate > 0
+                                  ? ca.start + static_cast<double>(a0 + at) / ca.sample_rate
+                                  : 0.0);
+            m.put("unit", ca.unit);
+            m.put("verdict", pass ? "pass" : "fail");
+            channels.put(ch, m);
+
+            if (save) {
+                Json entry = Json::object();
+                entry.put("kind", "comparison");
+                entry.put("subject", ra + "~" + rb + ":" + ch);
+                entry.put("metrics", m);
+                entry.put("rtol", rtol);
+                entry.put("atol", atol);
+                entry.put("source", "comtrader compare");
+                findings::append(*project, entry);
+            }
+        }
+
+        Json response = cli::ok();
+        response.put("records", toArray(std::vector<std::string>{ra, rb}));
+        response.put("rtol", rtol);
+        response.put("atol", atol);
+        response.put("verdict", all_pass ? "pass" : "fail");
+        response.put("channels", channels);
+        if (save) {
+            Json entry = Json::object();
+            entry.put("kind", "comparison");
+            entry.put("subject", ra + "~" + rb);
+            entry.put("verdict", all_pass ? "pass" : "fail");
+            entry.put("rtol", rtol);
+            entry.put("atol", atol);
+            entry.put("source", "comtrader compare");
+            findings::append(*project, entry);
+        }
+        if (json) {
+            cli::emit(response, true);
+            return all_pass ? 0 : 1;
+        }
+        for (const auto& [name, m] : channels.objectItems()) {
+            std::cout << name << ": scale=" << m.getDouble("scale")
+                      << " max_diff=" << m.getDouble("max_diff")
+                      << " rms=" << m.getDouble("rms_diff")
+                      << " @t=" << m.getDouble("argmax_t") << ' '
+                      << m.getString("verdict", "") << '\n';
+        }
+        std::cout << "compare: " << ra << " ~ " << rb << " -> "
+                  << (all_pass ? "PASS" : "FAIL") << " (rtol " << rtol
+                  << ", atol " << atol << ")\n";
+        return all_pass ? 0 : 1;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "compare"), json);
+    }
+}
+
+int stats(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "stats"), json);
+    }
+    try {
+        const std::vector<std::string> refs = args.positionals({"--metric", "--window"});
+        if (refs.empty()) {
+            return cli::emit(cli::fail("usage: stats REC:CH... [--metric ...]", "stats"), json);
+        }
+        const std::vector<std::string> metrics = splitCsv(args.value("--metric", ""));
+        const bool save = args.has("--save");
+
+        std::map<std::string, Json> cache_meta_by_record;
+        Json results = Json::object();
+        for (const std::string& ref : refs) {
+            const ChannelRef cr = parseRef(*project, ref);
+            if (cr.record.empty()) {
+                return cli::emit(cli::fail("no active record for: " + ref, "stats"), json);
+            }
+            if (cache_meta_by_record.find(cr.record) == cache_meta_by_record.end()) {
+                cache_meta_by_record[cr.record] = metaFromStore(*project, cr.record);
+            }
+            const Json& meta = cache_meta_by_record[cr.record];
+            const store::Column col =
+                store::readColumn(project->signalsDir() / cr.record, meta, cr.channel);
+            std::size_t i0 = 0, i1 = col.values.size();
+            resolveRange(args, *project, col, i0, i1);
+
+            Json m = measure::stats(col.values, col.sample_rate, col.start, metrics, i0, i1);
+            m.put("unit", col.unit);
+            results.put(cr.record + ":" + cr.channel, m);
+
+            if (save) {
+                Json entry = Json::object();
+                entry.put("kind", "measurement");
+                entry.put("subject", cr.record + ":" + cr.channel);
+                entry.put("metrics", m);
+                entry.put("source", "comtrader stats");
+                findings::append(*project, entry);
+            }
+        }
+
+        Json response = results;
+        response.put("ok", true);
+        if (json) {
+            return cli::emit(response, true);
+        }
+        for (const auto& [name, m] : results.objectItems()) {
+            std::cout << name << ':';
+            for (const auto& [metric, value] : m.objectItems()) {
+                if (metric == "unit") continue;
+                std::cout << ' ' << metric << '=' << value.dump();
+            }
+            std::cout << ' ' << m.getString("unit", "") << '\n';
+        }
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "stats"), json);
+    }
+}
+
+int phasor(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "phasor"), json);
+    }
+    if (args.has("--series")) {
+        return runPhasorSeries(args, *project);
+    }
+    try {
+        const std::vector<std::string> refs = args.positionals({"--at", "--freq", "--harmonic", "--window"});
+        const int h = harmonicOrder(args.value("--harmonic", ""));
+        if (refs.empty()) {
+            return cli::emit(cli::fail("usage: phasor REC:CH... [--freq f0] [--harmonic h] [--at t]", "phasor"), json);
+        }
+        const bool save = args.has("--save");
+        const std::string at = args.value("--at", "");
+        const std::string freq_arg = args.value("--freq", "");
+
+        std::map<std::string, Json> cache;
+        Json results = Json::object();
+        for (const std::string& ref : refs) {
+            const ChannelRef cr = parseRef(*project, ref);
+            if (cache.find(cr.record) == cache.end()) {
+                cache[cr.record] = metaFromStore(*project, cr.record);
+            }
+            const Json& meta = cache[cr.record];
+            const store::Column col =
+                store::readColumn(project->signalsDir() / cr.record, meta, cr.channel);
+
+            const double f0 = fundamentalHz(freq_arg, meta);
+            std::size_t i0 = 0, i1 = col.values.size();
+            resolveRange(args, *project, col, i0, i1);
+            if (!at.empty() && col.sample_rate > 0 && f0 > 0) {
+                const long cycle = std::lround(col.sample_rate / f0);
+                long center = std::lround((std::stod(at) - col.start) * col.sample_rate);
+                i1 = static_cast<std::size_t>(std::max<long>(center, cycle));
+                i0 = i1 - static_cast<std::size_t>(cycle);
+                if (i1 > col.values.size()) i1 = col.values.size();
+            }
+
+            const measure::PhasorResult ph =
+                h == 1 ? measure::phasor(col.values, col.sample_rate, f0, i0, i1)
+                       : measure::harmonic(col.values, col.sample_rate, f0, h,
+                                           at.empty() ? i0 : 0, i1, at.empty() ? 0 : 1);
+            Json m = Json::object();
+            m.put("rms", ph.rms);
+            m.put("angle_deg", ph.angle_deg);
+            m.put("frequency", ph.frequency);
+            m.put("unit", col.unit);
+            results.put(cr.record + ":" + cr.channel, m);
+
+            if (save) {
+                Json entry = Json::object();
+                entry.put("kind", "measurement");
+                entry.put("subject", cr.record + ":" + cr.channel);
+                entry.put("metric", "phasor");
+                entry.put("value", m);
+                entry.put("source", "comtrader phasor");
+                findings::append(*project, entry);
+            }
+        }
+
+        Json response = results;
+        response.put("ok", true);
+        if (json) {
+            return cli::emit(response, true);
+        }
+        for (const auto& [name, m] : results.objectItems()) {
+            std::cout << name << ": " << m.getDouble("rms") << " " << m.getString("unit")
+                      << " @ " << m.getDouble("angle_deg") << " deg (f=" << m.getDouble("frequency")
+                      << ")\n";
+        }
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "phasor"), json);
+    }
+}
+
+int note(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "note"), json);
+    }
+    const std::vector<std::string> pos = args.positionals({"--refs", "--source"});
+    if (pos.empty()) {
+        return cli::emit(cli::fail("usage: note \"text\" [--refs f2,f3]", "note"), json);
+    }
+    try {
+        Json entry = Json::object();
+        entry.put("kind", "conclusion");
+        entry.put("value", pos.front());
+        const std::vector<std::string> refs = splitCsv(args.value("--refs", ""));
+        if (!refs.empty()) entry.put("refs", toArray(refs));
+        entry.put("source", args.value("--source", "user"));
+        const std::string id = findings::append(*project, entry);
+
+        Json response = cli::ok();
+        response.put("id", id);
+        if (json) {
+            return cli::emit(response, true);
+        }
+        std::cout << "recorded " << id << '\n';
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "note"), json);
+    }
+}
+
+}  // namespace commands

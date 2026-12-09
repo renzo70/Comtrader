@@ -1,0 +1,406 @@
+#include "app/Commands.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <exception>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "app/Project.hpp"
+#include "io/ComtradeReader.hpp"
+#include "io/Pl4Reader.hpp"
+
+namespace commands {
+
+using app::Project;
+using cli::Args;
+using ctjson::Json;
+using io::ComtradeReader;
+using io::RecordPaths;
+namespace fs = std::filesystem;
+
+namespace {
+
+void writeFile(const fs::path& path, const std::string& contents) {
+    std::ofstream output(path, std::ios::trunc);
+    if (!output.is_open()) {
+        throw std::runtime_error("cannot write " + path.string());
+    }
+    output << contents;
+}
+
+std::string readFile(const fs::path& path) {
+    std::ifstream input(path);
+    if (!input.is_open()) {
+        throw std::runtime_error("cannot open " + path.string());
+    }
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    return buffer.str();
+}
+
+// A CTP / canonical store: a directory holding meta.json, or a .ctpz (a
+// store-only zip of one). It already IS this tool's on-disk format
+// (results-format.md §3), so `open` adopts it verbatim -- no materialize.
+bool isCanonicalStore(const std::string& file) {
+    std::error_code ec;
+    if (fs::is_directory(file, ec) && fs::exists(fs::path(file) / "meta.json", ec)) {
+        return true;
+    }
+    std::string ext = fs::path(file).extension().string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".ctpz";
+}
+
+// Extract a store-only zip (every member STORE/uncompressed, no data
+// descriptors -- exactly what `ctp pack` writes) by walking local file
+// headers. Zero-dependency, no inflate.
+void extractStoreZip(const fs::path& zip, const fs::path& dest) {
+    std::ifstream in(zip, std::ios::binary);
+    if (!in.is_open()) throw std::runtime_error("cannot open " + zip.string());
+    const std::vector<unsigned char> b(
+        (std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto r16 = [&](std::size_t p) {
+        return static_cast<unsigned>(b[p]) | (static_cast<unsigned>(b[p + 1]) << 8);
+    };
+    auto r32 = [&](std::size_t p) {
+        return static_cast<unsigned>(b[p]) | (static_cast<unsigned>(b[p + 1]) << 8)
+             | (static_cast<unsigned>(b[p + 2]) << 16)
+             | (static_cast<unsigned>(b[p + 3]) << 24);
+    };
+    std::size_t pos = 0;
+    while (pos + 30 <= b.size() && r32(pos) == 0x04034b50u) {
+        const unsigned comp = r32(pos + 18);   // stored: comp == uncompressed
+        const unsigned nl = r16(pos + 26);
+        const unsigned el = r16(pos + 28);
+        const std::string name(reinterpret_cast<const char*>(&b[pos + 30]), nl);
+        const std::size_t data = pos + 30 + nl + el;
+        if (data + comp > b.size()) break;
+        std::ofstream out(dest / name, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(&b[data]), static_cast<std::streamsize>(comp));
+        pos = data + comp;
+    }
+}
+
+// Copy a store directory (or extract a .ctpz) into record_dir: meta.json,
+// the per-channel .f64/.f32 columns and digital.json, verbatim.
+void adoptStore(const std::string& file, const fs::path& record_dir) {
+    if (fs::is_directory(file)) {
+        for (const auto& e : fs::directory_iterator(file)) {
+            if (!e.is_regular_file()) continue;
+            const std::string name = e.path().filename().string();
+            const std::string ext = e.path().extension().string();
+            if (name == "meta.json" || name == "digital.json" || name == "summary.json"
+                || ext == ".f64" || ext == ".f32") {
+                fs::copy_file(e.path(), record_dir / name,
+                              fs::copy_options::overwrite_existing);
+            }
+        }
+    } else {
+        extractStoreZip(file, record_dir);
+    }
+    if (!fs::exists(record_dir / "meta.json")) {
+        throw std::runtime_error("not a canonical store (no meta.json): " + file);
+    }
+}
+
+// Channel ids in record order (the original COMTRADE an/dn index, or
+// the plain "index" key that non-COMTRADE sources like pl4 provide).
+std::vector<std::string> orderedIds(const Json* container, const char* index_key) {
+    std::vector<std::pair<int, std::string>> items;
+    if (container != nullptr && container->isObject()) {
+        for (const auto& [name, entry] : container->objectItems()) {
+            int index = static_cast<int>(entry.getDouble("index", 0));
+            if (const Json* comt = entry.getValue("comtrade")) {
+                index = static_cast<int>(comt->getDouble(index_key, 0));
+            }
+            items.emplace_back(index, name);
+        }
+    }
+    std::sort(items.begin(), items.end());
+    std::vector<std::string> ids;
+    ids.reserve(items.size());
+    for (auto& item : items) {
+        ids.push_back(std::move(item.second));
+    }
+    return ids;
+}
+
+std::vector<std::string> analogIds(const Json& meta) {
+    return orderedIds(meta.getValue("analog"), "an");
+}
+
+std::vector<std::string> digitalIds(const Json& meta) {
+    const Json* digital = meta.getValue("digital");
+    return orderedIds(digital ? digital->getValue("channels") : nullptr, "dn");
+}
+
+Json metaFromStore(const Project& project, const std::string& record) {
+    const fs::path path = project.signalsDir() / record / "meta.json";
+    if (!fs::exists(path)) {
+        throw std::runtime_error("record has no meta.json: " + record);
+    }
+    return Json::parseObject(readFile(path));
+}
+
+// Resolve a target (record alias or .cfg file) to its meta model.
+Json resolveMeta(std::optional<Project>& project, const std::string& target) {
+    if (project) {
+        const Json* records = project->session().getValue("records");
+        if (!target.empty() && records && records->contains(target)) {
+            return metaFromStore(*project, target);
+        }
+        if (target.empty()) {
+            const std::string active = project->session().getString("active", "");
+            if (active.empty()) {
+                throw std::runtime_error("no active record; specify REC or FILE.cfg");
+            }
+            return metaFromStore(*project, active);
+        }
+    }
+    if (target.empty()) {
+        throw std::runtime_error("specify a record or FILE.cfg");
+    }
+    if (io::Pl4Reader::matches(target)) {
+        return io::Pl4Reader::readMeta(target, fs::path(target).stem().string());
+    }
+    const RecordPaths paths = ComtradeReader::resolve(target);
+    return ComtradeReader::readMeta(target, fs::path(paths.stem).filename().string());
+}
+
+Json summary(const Json& meta) {
+    Json out = Json::object();
+    out.put("record", meta.getString("record", ""));
+    out.put("station", meta.getString("station", ""));
+    out.put("device", meta.getString("device", ""));
+    if (const Json* source = meta.getValue("source")) {
+        out.put("revision", source->getString("revision", ""));
+    }
+    // A canonical store carries the time base under "time" (start/step/
+    // samples) rather than top-level COMTRADE fields; fall back to it.
+    double sample_rate = meta.getDouble("sample_rate", 0.0);
+    double samples = meta.getDouble("samples", 0.0);
+    double duration = meta.getDouble("duration", 0.0);
+    if (const Json* time = meta.getValue("time")) {
+        if (samples == 0.0) samples = time->getDouble("samples", 0.0);
+        if (sample_rate == 0.0) {
+            const double step = time->getDouble("step", 0.0);
+            if (step > 0.0) sample_rate = 1.0 / step;
+        }
+    }
+    if (duration == 0.0 && samples > 0.0 && sample_rate > 0.0) {
+        duration = (samples - 1.0) / sample_rate;
+    }
+    out.put("sample_rate", sample_rate);
+    out.put("samples", samples);
+    out.put("duration", duration);
+    out.put("nominal_frequency", meta.getDouble("line_frequency", 0.0));
+    if (const Json* ts = meta.getValue("timestamps")) {
+        out.put("trigger_time", ts->getString("trigger", ""));
+        out.put("start_time", ts->getString("first_sample", ""));
+    }
+    out.put("analog_channels", static_cast<double>(analogIds(meta).size()));
+    out.put("digital_channels", static_cast<double>(digitalIds(meta).size()));
+    return out;
+}
+
+void printInfo(const Json& s, std::ostream& out) {
+    out << "record:            " << s.getString("record") << '\n'
+        << "station:           " << s.getString("station") << '\n'
+        << "device:            " << s.getString("device") << '\n'
+        << "revision:          " << s.getString("revision") << '\n'
+        << "analog_channels:   " << s.getDouble("analog_channels") << '\n'
+        << "digital_channels:  " << s.getDouble("digital_channels") << '\n'
+        << "samples:           " << s.getDouble("samples") << '\n'
+        << "sample_rate:       " << s.getDouble("sample_rate") << '\n'
+        << "duration:          " << s.getDouble("duration") << '\n'
+        << "nominal_frequency: " << s.getDouble("nominal_frequency") << '\n'
+        << "start_time:        " << s.getString("start_time") << '\n'
+        << "trigger_time:      " << s.getString("trigger_time") << '\n';
+}
+
+}  // namespace
+
+int open(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "open"), json);
+    }
+
+    const std::vector<std::string> files = args.positionals({"--as", "--dtype"});
+    if (files.empty()) {
+        return cli::emit(cli::fail("usage: open FILE [--as ALIAS]", "open"), json);
+    }
+    const std::string as_alias = args.value("--as", "");
+    if (files.size() > 1 && !as_alias.empty()) {
+        return cli::emit(cli::fail("--as cannot be used when opening multiple files", "open"), json);
+    }
+
+    try {
+        Json opened = Json::array();
+        for (const std::string& file : files) {
+            std::string alias;
+            Json meta;
+            Json entry = Json::object();
+            std::string opened_path;
+            if (isCanonicalStore(file)) {
+                // native store: adopt it verbatim, no conversion
+                alias = as_alias.empty()
+                            ? (fs::is_directory(file) ? fs::path(file).filename().string()
+                                                      : fs::path(file).stem().string())
+                            : as_alias;
+                const fs::path record_dir = project->signalsDir() / alias;
+                fs::create_directories(record_dir);
+                adoptStore(file, record_dir);
+                meta = Json::parseObject(readFile(record_dir / "meta.json"));
+                meta.put("record", alias);
+                entry.put("store", file);
+                opened_path = file;
+            } else if (io::Pl4Reader::matches(file)) {
+                // pl4 is a single-file record (no siblings)
+                alias = as_alias.empty() ? fs::path(file).stem().string() : as_alias;
+                meta = io::Pl4Reader::readMeta(file, alias);
+                const fs::path p(file);
+                entry.put("stem", (p.parent_path() / p.stem()).string());
+                entry.put("pl4", file);
+                opened_path = file;
+            } else {
+                const RecordPaths paths = ComtradeReader::resolve(file);
+                alias = as_alias.empty() ? fs::path(paths.stem).filename().string() : as_alias;
+                meta = ComtradeReader::readMeta(file, alias);
+                entry.put("stem", paths.stem);
+                entry.put("cfg", paths.cfg);
+                entry.put("dat", paths.dat);
+                opened_path = paths.cfg;
+            }
+
+            const fs::path record_dir = project->signalsDir() / alias;
+            fs::create_directories(record_dir);
+            writeFile(record_dir / "meta.json", meta.dump());
+
+            Json& session = project->session();
+            Json records = session.contains("records") ? *session.getValue("records") : Json::object();
+            entry.put("meta", ("signals/" + alias + "/meta.json"));
+            records.put(alias, entry);
+            session.put("records", records);
+            if (session.getString("active", "").empty()) {
+                session.put("active", alias);
+            }
+
+            project->appendHistory("open " + opened_path + " --as " + alias);
+            opened.push(summary(meta));
+        }
+        project->save();
+
+        Json response = cli::ok();
+        response.put("records", opened);
+        if (json) {
+            return cli::emit(response, true);
+        }
+        for (const Json& rec : opened.arrayItems()) {
+            std::cout << "opened " << rec.getString("record") << ": "
+                      << rec.getDouble("analog_channels") << " analog, "
+                      << rec.getDouble("digital_channels") << " digital, "
+                      << rec.getDouble("samples") << " samples @ "
+                      << rec.getDouble("sample_rate") << " Hz\n";
+        }
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "open"), json);
+    }
+}
+
+int info(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    const std::vector<std::string> targets = args.positionals();
+
+    try {
+        // Zero or one target: single record (project active or explicit).
+        if (targets.size() <= 1) {
+            const std::string target = targets.empty() ? std::string() : targets.front();
+            const Json meta = resolveMeta(project, target);
+            const Json s = summary(meta);
+            if (json) {
+                Json response = s;
+                response.put("ok", true);
+                return cli::emit(response, true);
+            }
+            printInfo(s, std::cout);
+            return 0;
+        }
+
+        // Multiple targets (stateless bulk): JSON-lines, one object per file.
+        int failures = 0;
+        for (const std::string& target : targets) {
+            try {
+                const Json meta = resolveMeta(project, target);
+                Json s = summary(meta);
+                s.put("ok", true);
+                std::cout << s.dump() << '\n';
+            } catch (const std::exception& ex) {
+                ++failures;
+                std::cout << cli::fail(ex.what(), "info").dump() << '\n';
+            }
+        }
+        return failures == 0 ? 0 : 2;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "info"), json);
+    }
+}
+
+int channels(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+
+    std::string type = "all";
+    std::string target;
+    for (const std::string& token : args.positionals()) {
+        if (token == "analog" || token == "digital" || token == "all") {
+            type = token;
+        } else {
+            target = token;
+        }
+    }
+
+    try {
+        const Json meta = resolveMeta(project, target);
+        const std::vector<std::string> analog = analogIds(meta);
+        const std::vector<std::string> digital = digitalIds(meta);
+
+        if (json) {
+            Json response = cli::ok();
+            response.put("record", meta.getString("record", ""));
+            response.put("type", type);
+            if (type != "digital") {
+                Json arr = Json::array();
+                for (const auto& id : analog) arr.push(id);
+                response.put("analog", arr);
+            }
+            if (type != "analog") {
+                Json arr = Json::array();
+                for (const auto& id : digital) arr.push(id);
+                response.put("digital", arr);
+            }
+            return cli::emit(response, true);
+        }
+
+        if (type != "digital") {
+            for (const auto& id : analog) std::cout << "A " << id << '\n';
+        }
+        if (type != "analog") {
+            for (const auto& id : digital) std::cout << "D " << id << '\n';
+        }
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "channels"), json);
+    }
+}
+
+}  // namespace commands

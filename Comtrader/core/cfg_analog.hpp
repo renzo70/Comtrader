@@ -1,0 +1,53 @@
+//
+// Created by renzo.espinoza on 22/12/2020.
+//
+
+#ifndef COMTRADER_CFG_ANALOG_HPP
+#define COMTRADER_CFG_ANALOG_HPP
+
+#include<iostream>
+#include<string>
+#include<vector>
+
+using namespace std;
+
+class cfg_analog {
+
+private:
+    int An;
+    string ch_id;
+    string ph;
+    string ccbm;
+    string uu;
+    double a;
+    double b;
+    double skew;
+    double min;
+    double max;
+    double primary;
+    double secondary;
+    char PS;
+//	vector<int> values;
+
+public:
+    cfg_analog(string line, string rev_year);
+    float calculate(int val) const;
+    string get_ch_id() const;
+    // Accessors for the COMTRADE per-channel passthrough (meta.json).
+    int get_An() const { return An; }
+    string get_ph() const { return ph; }
+    string get_ccbm() const { return ccbm; }
+    string get_uu() const { return uu; }
+    double get_a() const { return a; }
+    double get_b() const { return b; }
+    double get_skew() const { return skew; }
+    double get_min() const { return min; }
+    double get_max() const { return max; }
+    double get_primary() const { return primary; }
+    double get_secondary() const { return secondary; }
+    char get_PS() const { return PS; }
+    virtual ~cfg_analog();
+};
+
+
+#endif //COMTRADER_CFG_ANALOG_HPP
