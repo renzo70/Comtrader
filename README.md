@@ -15,7 +15,8 @@ the record came from.
 needs: from both ends of a line, or a field record beside its simulation.
 On them Comtrader measures what protection work asks for: phasors with
 the full-cycle or the cosine filter, harmonics, sequence components,
-power, apparent impedance of any loop, peaks and RMS, digital timing
+power, apparent impedance of any loop and the distance a mho element
+measures, peaks and RMS, digital timing
 and the sequence of events. It also
 compares two records sample by sample, with a verdict.
 
@@ -52,7 +53,7 @@ output with one script (`run.sh`), and keeps that output beside it.
 | | |
 |---|---|
 | [**1. A COMTRADE record**](examples/1-comtrade): a phase-a-to-ground fault recorded by a SEL-421, read and measured. Comtrader's cosine-filter phasors give the values the relay reported (1733 A and 63.32 kV against 1732 A and 63.32 kV), and its sequence of events, twelve of its 360 digital channels from fault identification to the three poles open, lines up with the waveforms. | ![](examples/1-comtrade/out/sel421_ag_fault.png) |
-| [**2. Two records of the same fault**](examples/2-two-records): two SEL-421 records, 47 minutes apart, of one a-b fault, in one project: aligned on the wave by their phasors, their elements merged in one sequence of events, and the impedance the relay saw followed to the trip. It trips at 4.99 Ω ∠51.4° and at 4.94 Ω ∠51.6°: the edge of its zone 1, measured twice. | ![](examples/2-two-records/out/two_records.png) |
+| [**2. Two records of one relay**](examples/2-two-records): two SEL-421 records, 47 minutes apart, of an a-b fault that looks the same in both, in one project: a report page of each, the two aligned on the wave by their phasors, their elements merged in one sequence of events, and the distance its mho elements measured (m) followed through the fault. m is inside zone 1 75 ms before zone 1 trips, in both: what it waited for was the forward direction. | ![](examples/2-two-records/out/two_records.png) |
 | [**3. An ATP `.pl4` file**](examples/3-pl4): the IEEE PSRC 074 system with a ground fault, read from ATP's binary `.pl4` file and measured: the CT and CCVT secondaries against their primaries, and what reaches the relay in sequence components. | ![](examples/3-pl4/out/psrc074.png) |
 | [**4. From `.pl4` to COMTRADE**](examples/4-pl4-to-comtrade): the same run converted to a COMTRADE record and checked: all 16 channels identical to the `.pl4`, sample by sample. | |
 
@@ -106,6 +107,7 @@ comtrader select r -a VA,VB,VC,IA,IB,IC -d TRIP
 comtrader phasor r.VA --at 0.1 --harmonic 2
 comtrader sequence --abc r.VA,VB,VC --at 0.1
 comtrader impedance --loop ab --v r.VA,VB,VC --i r.IA,IB,IC --at 0.1
+comtrader impedance --loop ab --mho 76 --secondary --v r.VA,VB,VC --i r.IA,IB,IC
 comtrader soe r --summary
 comtrader compare r s --rtol 1e-6
 comtrader export --comtrade out/r --rev 2013

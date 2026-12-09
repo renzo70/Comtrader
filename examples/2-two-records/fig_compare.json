@@ -1,0 +1,213 @@
+{
+ "title": "",
+ "page": {
+  "width": 560,
+  "height": 680
+ },
+ "facts": {
+  "columns": 2,
+  "items": [
+   {
+    "k": "17:05 32QR",
+    "first": "f1.32QR",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "17:05 TRIP",
+    "first": "f1.TRIP",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "17:05 3PO",
+    "first": "f1.3PO",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "17:05 mAB @TRIP",
+    "sample": "f1.mAB",
+    "at": "f1.TRIP",
+    "fmt": "%.2f",
+    "unit": "Ω"
+   },
+   {
+    "k": "17:52 32QR",
+    "first": "f2.32QR",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "17:52 TRIP",
+    "first": "f2.TRIP",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "17:52 3PO",
+    "first": "f2.3PO",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "17:52 mAB @TRIP",
+    "sample": "f2.mAB",
+    "at": "f2.TRIP",
+    "fmt": "%.2f",
+    "unit": "Ω"
+   }
+  ]
+ },
+ "x": {
+  "unit": "ms",
+  "ref": "start"
+ },
+ "axes": [
+  {
+   "type": "analog",
+   "ylabel": "i/kA",
+   "scale": 0.001,
+   "height": 0.8,
+   "signals": [
+    {
+     "ref": "f1.IAW",
+     "label": "IA 17:05",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "f2.IAW",
+     "label": "IA 17:52",
+     "color": "#E6A09A",
+     "dash": "dashed"
+    },
+    {
+     "ref": "f1.IBW",
+     "label": "IB 17:05",
+     "color": "#1F4E9A"
+    },
+    {
+     "ref": "f2.IBW",
+     "label": "IB 17:52",
+     "color": "#8DB8D8",
+     "dash": "dashed"
+    }
+   ]
+  },
+  {
+   "type": "analog",
+   "ylabel": "m/Ω",
+   "yscale": "asinh",
+   "asinh_k": 1.0,
+   "ylim": [
+    -1000,
+    1000
+   ],
+   "height": 1.4,
+   "bands": [
+    {
+     "from": 0,
+     "to": 4.58,
+     "color": "#82C79B",
+     "alpha": 0.25,
+     "label": "Z2 4.58"
+    },
+    {
+     "from": 0,
+     "to": 3.12,
+     "color": "#1E8449",
+     "alpha": 0.25,
+     "label": "Z1 3.12"
+    },
+    {
+     "from": -1.25,
+     "to": 0,
+     "color": "#E0B77A",
+     "alpha": 0.4,
+     "label": "Z3 -1.25"
+    }
+   ],
+   "signals": [
+    {
+     "ref": "f1.mAB",
+     "label": "mAB 17:05",
+     "color": "#222222",
+     "marker": "circle"
+    },
+    {
+     "ref": "f2.mAB",
+     "label": "mAB 17:52",
+     "color": "#999999",
+     "marker": "cross"
+    }
+   ]
+  },
+  {
+   "type": "digital",
+   "height": 1.3,
+   "spans": true,
+   "signals": [
+    {
+     "ref": "f1.F32P",
+     "label": "F32P 17:05",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "f2.F32P",
+     "label": "F32P 17:52",
+     "color": "#9CC6E6"
+    },
+    {
+     "ref": "f1.32QR",
+     "label": "32QR 17:05",
+     "color": "#7D3C98"
+    },
+    {
+     "ref": "f2.32QR",
+     "label": "32QR 17:52",
+     "color": "#C39BD3"
+    },
+    {
+     "ref": "f1.Z3P",
+     "label": "Z3P 17:05",
+     "color": "#B9770E"
+    },
+    {
+     "ref": "f2.Z3P",
+     "label": "Z3P 17:52",
+     "color": "#E0B77A"
+    },
+    {
+     "ref": "f1.Z1P",
+     "label": "Z1P 17:05",
+     "color": "#1E8449"
+    },
+    {
+     "ref": "f2.Z1P",
+     "label": "Z1P 17:52",
+     "color": "#82C79B"
+    },
+    {
+     "ref": "f1.TRIP",
+     "label": "TRIP 17:05",
+     "color": "#222222"
+    },
+    {
+     "ref": "f2.TRIP",
+     "label": "TRIP 17:52",
+     "color": "#999999"
+    },
+    {
+     "ref": "f1.3PO",
+     "label": "3PO 17:05",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "f2.3PO",
+     "label": "3PO 17:52",
+     "color": "#E6A09A"
+    }
+   ]
+  }
+ ]
+}

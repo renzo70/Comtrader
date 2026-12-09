@@ -1,6 +1,6 @@
 #!/bin/sh
-# Two records of a SEL-421, 47 minutes apart, of the same phase-a-to-b fault:
-# what is the same, what is not, and where the relay tripped -- twice.
+# Two records of a SEL-421, 47 minutes apart, of a phase-a-to-b fault that
+# looks the same in both: a report page of each, then the two side by side.
 set -e
 # the PDF figures carry this date, so every run gives the same files
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-946684800}
@@ -33,18 +33,30 @@ $ct sequence --abc f1.IAW,IBW,ICW --at 0.15
 $ct sequence --abc f1.VAY,VBY,VCY --at 0.15
 $ct sequence --abc f2.IAW,IBW,ICW --at 0.15
 
+# for each record: the sequence components and the m of the three phase
+# loops, as the relay's mho elements measure them (line angle 76.01 deg,
+# secondary ohms, to compare with its reaches), every quarter cycle
+for r in f1 f2; do
+  $ct phasor --series --abc $r.VAY,VBY,VCY --as V
+  $ct phasor --series --abc $r.IAW,IBW,ICW --as I
+  for loop in ab bc ca; do
+    $ct impedance --loop $loop --mho 76.01 --secondary --v $r.VAY,VBY,VCY --i $r.IAW,IBW,ICW
+  done
+done
+
+# m of the a-b loop at each trip, and where it was before
+$ct impedance --loop ab --mho 76.01 --secondary --v f1.VAY,VBY,VCY --i f1.IAW,IBW,ICW --at 0.2995
+$ct impedance --loop ab --mho 76.01 --secondary --v f2.VAY,VBY,VCY --i f2.IAW,IBW,ICW --at 0.29818
+$ct table f1.mAB f2.mAB --window 0.08,0.3 --dt 0.01 --transpose
+
 # the elements of both records, in one sequence of events
-$ct soe --ch HSDQF,32QF,32QR,Z3P,Z1P,TRIP,3PO
+$ct soe --ch HSDQF,32QF,F32P,32QR,Z3P,Z1P,TRIP,3PO
 
-# the impedance the a-b loop measures, every quarter cycle, and at each trip
-$ct impedance --loop ab --v f1.VAY,VBY,VCY --i f1.IAW,IBW,ICW
-$ct impedance --loop ab --v f2.VAY,VBY,VCY --i f2.IAW,IBW,ICW
-$ct impedance --loop ab --v f1.VAY,VBY,VCY --i f1.IAW,IBW,ICW --at 0.2995
-$ct impedance --loop ab --v f2.VAY,VBY,VCY --i f2.IAW,IBW,ICW --at 0.29818
-$ct table f1.Zab_mag,Zab_ang f2.Zab_mag,Zab_ang --window 0.09,0.3 --dt 0.02 --transpose
-
-# the figures: in time, and on the R-X plane
-$ct plot --spec fig_time.json --window 0.06,0.44 -o out/two_records.png
-$ct plot --spec fig_time.json --window 0.06,0.44 -o out/two_records.pdf
-$ct plot --spec fig_rx.json --window 0.125,0.375 -o out/two_records_rx.png
-$ct plot --spec fig_rx.json --window 0.125,0.375 -o out/two_records_rx.pdf
+# a report page of each record (one spec: its channels name no record,
+# --record says whose), and the two records side by side
+$ct plot --spec report.json --record f1 -o out/report_1705.png
+$ct plot --spec report.json --record f1 -o out/report_1705.pdf
+$ct plot --spec report.json --record f2 -o out/report_1752.png
+$ct plot --spec report.json --record f2 -o out/report_1752.pdf
+$ct plot --spec fig_compare.json -o out/two_records.png
+$ct plot --spec fig_compare.json -o out/two_records.pdf

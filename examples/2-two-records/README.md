@@ -1,19 +1,19 @@
-# Two records of the same fault
+# Two records of one relay
 
 Two COMTRADE records from the same SEL-421 line relay, 47 minutes apart:
 50 Hz, 2 kHz, 14 analog and 416 digital channels each. Both are a fault
-between phases a and b that the relay trips in zone 1. One project holds
-both: they are measured side by side, put on one time base, and their
-elements read as one sequence of events. Then the impedance the relay
-measured is followed, until the moment it tripped. The records are
+between phases a and b that the relay trips in zone 1, and they look
+alike. One project holds both: they are measured side by side, put on
+one time base, and their elements read as one sequence of events. Then
+the distance its mho elements measured is followed through the fault,
+to find why zone 1 took more than 200 ms to trip a fault well inside its
+reach. The records are
 real; their dates were set to 1 January 2000 (the times of day are kept)
 and the relay's header files are left out.
 
 ```
 ./run.sh        # uses ../../build/comtrader, or $COMTRADER
 ```
-
-![](out/two_records.png)
 
 ## Two records in one project
 
@@ -29,7 +29,7 @@ carries the record: `f1.VAY,IAW` is `f1.VAY` and `f1.IAW`. `soe --summary`
 gives, in each, the digital channels that change: 52 of 416 in the first,
 51 in the second.
 
-## The same fault, twice
+## The same fault, twice?
 
 Phase a, before the fault (50 ms into the record) and during it (150 ms):
 
@@ -62,8 +62,7 @@ f2.VAY: 58.0214 kV @ 65.147 deg (f=50)
 
 From here on every time is project time, the same instant in both.
 The 3.3–3.7° that remain are 0.18 ms: 1.68 ms is not a whole number of
-0.5 ms samples, and a phasor window starts on a sample. In the figure the two records' currents (solid and dashed) lie
-one on the other.
+0.5 ms samples, and a phasor window starts on a sample.
 
 ## What fault
 
@@ -82,87 +81,133 @@ No zero sequence (1 A against 885 A), and a negative-sequence voltage as
 large as the positive: a fault between a and b, without ground. The
 second record gives the same: 891, 285 and 1.0 A.
 
-## Both records, one sequence of events
+## What the distance elements measured
 
-With no record named, `soe` merges every record in project time:
+A mho element of a distance relay does not compare an impedance with a
+circle point by point: it measures a distance `m` along the line angle,
+
+    m = Re(V · conj(Vp)) / Re(1∠θ · I · conj(Vp))
+
+with V and I those of the loop (for a-b: Va − Vb and Ia − Ib), θ the
+angle of the line, and Vp the positive-sequence voltage with memory,
+turned to the loop. m > 0 is a fault in front, m < 0 one behind, and the
+element of a zone picks up for 0 < m < its reach. `impedance --mho`
+computes it from the record, every quarter cycle, with the relay's
+cosine filter; `--secondary` gives secondary ohms (the ratios in the
+cfg), the unit of the relay's settings:
 
 ```
-$ comtrader soe --ch HSDQF,32QF,32QR,Z3P,Z1P,TRIP,3PO
+$ comtrader impedance --loop ab --mho 76.01 --secondary --v f1.VAY,VBY,VCY --i f1.IAW,IBW,ICW
+impedance f1 mab: 96 points -> mAB (ohm, secondary)
+```
+
+The settings of this relay: line angle 76.01°, zone 1 reaching 3.12 Ω
+and zone 2 4.58 Ω in front, zone 3 1.25 Ω behind (secondary ohms; CT
+200:1, VT 2000:1). They are the bands of the figures. The relay keeps
+its own m in its compressed event file, not in the COMTRADE; these are
+computed, with a memory of 16 cycles (`--memory`, in seconds).
+
+Each record, as one page: the summary on top (the phasors before the
+fault and at the trip, the sequence components and the m of the three
+loops at the trip, the time each element first picks up), the voltages
+and currents, their sequence components, the m of the three phase
+loops on a signed logarithmic axis, and the elements with the
+intervals each is active, in ms from the start of the record.
+
+![](out/report_1705.png)
+
+The second record gives the same page: `out/report_1752.png`. One spec,
+`report.json`, draws both: its channels name no record, and
+`plot --record f2` says whose they are.
+
+## Why zone 1 waited
+
+In time, from the trigger of the first record:
+
+```
+$ comtrader table f1.mAB f2.mAB --window 0.08,0.3 --dt 0.01 --transpose
+ms→trig  f1.mAB [ohm]  f2.mAB [ohm]
+───────────────────────────────────
+  -22.1         566.4         489.3
+  -12.1         192.6         30.93
+   -2.1        -1.478         3.315
+    7.9        0.9292        0.2093
+   17.9        -1.278        -0.863
+  ...
+   67.9        -2.624        -2.951
+   77.9         23.56         116.7
+   87.9         6.343         14.51
+   97.9         4.565          6.39
+  107.9         3.313         3.894
+  117.9         2.808         3.304
+  127.9         2.576         2.912
+  ...
+  187.9         1.968         2.061
+```
+
+Before the fault the a-b loop measures load, some 500 Ω. For the first
+70 ms of the fault m wanders around zero, now in front, now behind: the
+fault is close to the relay, and the relay itself cannot tell its side.
+Its elements say the same (the sequence of events below): the
+positive-sequence directional element (F32P) drops out, the
+negative-sequence one reads forward for 2.5 ms and then reverse, and
+the reverse zone 3 picks up for 7.5 ms.
+
+Then m settles in front, and falls through zone 2 and into zone 1:
+under 3.12 Ω from about 115 ms after the trigger in the first record
+and 120 ms in the second, and it stays there. Zone 1 does not pick up.
+It picks up 75 ms later, at the instant the forward directional element
+comes back:
+
+```
+$ comtrader soe --ch HSDQF,32QF,F32P,32QR,Z3P,Z1P,TRIP,3PO
 0.0845  f1.32QF -> 1
 0.0845  f1.HSDQF -> 1
-0.08568  f2.HSDQF -> 1
-0.08568  f2.32QF -> 1
+...
+0.0895  f1.F32P -> 0
+0.09068  f2.F32P -> 0
 ...
 0.097  f1.32QR -> 1
 0.0995  f1.Z3P -> 1
-0.10068  f2.Z3P -> 1
 ...
-0.29818  f2.Z1P -> 1
+0.29818  f2.F32P -> 1
 0.29818  f2.TRIP -> 1
-0.2995  f1.TRIP -> 1
+0.29818  f2.Z1P -> 1
 0.2995  f1.Z1P -> 1
+0.2995  f1.TRIP -> 1
+0.2995  f1.F32P -> 1
 ...
 0.41818  f2.3PO -> 1
 0.4195  f1.3PO -> 1
 ```
 
-Both records tell the same story. The fault is detected (HSDQF) and the
-negative-sequence directional element reads forward (32QF) for 2.5 ms,
-then reverse (32QR). Zone 3 (Z3P) picks up for 7.5 ms. Then, for
-190 ms, none of these elements. Zone 1 (Z1P) picks up and trips at once, and the
-three poles are open (3PO) 120.0 ms after the trip, in both records. From
-the first detection to the trip: 215.0 ms in the first, 212.5 ms in the
-second.
-
-## The impedance the relay saw
-
-`impedance` gives the apparent impedance of a loop, as a distance element
-measures it: for the a-b loop, (Va − Vb)/(Ia − Ib), in primary ohms, with
-the relay's own cosine filter. Every quarter cycle, it is a series to tabulate
-and to draw. At one instant, it is a value:
+Zone 1 trips with F32P, in both records, to the sample. At the trip m
+is 1.93 Ω and 1.91 Ω, well inside zone 1 (3.12 Ω), not at its edge:
 
 ```
-$ comtrader impedance --loop ab --v f1.VAY,VBY,VCY --i f1.IAW,IBW,ICW
-$ comtrader impedance --loop ab --v f2.VAY,VBY,VCY --i f2.IAW,IBW,ICW
-$ comtrader table f1.Zab_mag,Zab_ang f2.Zab_mag,Zab_ang --window 0.09,0.3 --dt 0.02 --transpose
-ms→trig  f1.Zab_mag [ohm]  f1.Zab_ang [deg]  f2.Zab_mag [ohm]  f2.Zab_ang [deg]
-  -12.1             69.17            -10.55             55.77             12.41
-    7.9             7.595             80.11             6.601             64.57
-   27.9             6.431             74.38             7.053             74.28
-   47.9              6.23             63.23              6.12             65.03
-   67.9             6.064             66.76             6.025             63.39
-   87.9             5.822             64.55             5.926             63.53
-  107.9             5.642             61.37             5.677             60.58
-  127.9             5.451             59.35             5.506             58.42
-  147.9             5.304             56.96             5.368             56.42
-  167.9             5.169             54.49             5.209             54.11
-  187.9             5.044             52.53             5.085             52.12
-  194.6             4.997             50.49             4.936             51.06
+$ comtrader impedance --loop ab --mho 76.01 --secondary --v f1.VAY,VBY,VCY --i f1.IAW,IBW,ICW --at 0.2995
+f1 mab: 1.932 ohm secondary (t=0.2995)
+$ comtrader impedance --loop ab --mho 76.01 --secondary --v f2.VAY,VBY,VCY --i f2.IAW,IBW,ICW --at 0.29818
+f2 mab: 1.907 ohm secondary (t=0.29818)
 ```
 
-During the fault the impedance does not stand still: it falls from 6.2 Ω
-to 5.0 Ω in 150 ms, and its angle from 63° to 51°. Zone 1 picks up
-when it crosses 5 Ω. At each trip:
+What held zone 1 for 75 ms was not the measured distance but the
+direction: the element is supervised by the directional elements, and
+none of them read forward from 90 ms to 298 ms. The memory of the
+polarizing voltage changes when m enters zone 1 (without memory it is
+sooner, with one that never fades, later), but in every case well
+before the trip. The three poles are open 120.0 ms after each trip.
 
-```
-$ comtrader impedance --loop ab --v f1.VAY,VBY,VCY --i f1.IAW,IBW,ICW --at 0.2995
-f1 Zab: 3.111 +3.899j ohm = 4.988 ohm @ 51.41 deg (t=0.2995)
-$ comtrader impedance --loop ab --v f2.VAY,VBY,VCY --i f2.IAW,IBW,ICW --at 0.29818
-f2 Zab: 3.07 +3.874j ohm = 4.943 ohm @ 51.61 deg (t=0.29818)
-```
+## The two records side by side
 
-4.99 Ω at 51.4° and 4.94 Ω at 51.6°: the relay trips at the same point of
-the R-X plane both times, within 1 %. That point is the edge of its
-zone 1 on this path, measured twice from the records alone, without its
-settings.
+![](out/two_records.png)
 
-<img src="out/two_records_rx.png" width="330">
-
-On the R-X plane (`fig_rx.json`, the series `Zab_X` drawn against
-`Zab_R`), the two records follow one path, from two cycles after the
-fault (scattered while the filter settles) to the breaker opening.
-Where the loop current falls under 2 % of its largest, after the
-breaker opens, `impedance` gives no value.
+Aligned on the wave, the two records are one: the currents lie on each
+other, and the m of the second (crosses) follows the first (circles)
+through the whole fault, out of the reverse zone and into zone 1, to the
+trip. The elements of both, in pairs, pick up within a sample or two of
+each other; the summary on top gives each record's trip, its m at the
+trip, and when its breaker opened.
 
 ## Files
 
@@ -170,7 +215,7 @@ breaker opens, `impedance` gives no value.
 |---|---|
 | `sel421_ab_1705.cfg`, `.dat` | the first record (COMTRADE 1999, binary) |
 | `sel421_ab_1752.cfg`, `.dat` | the second, 47 minutes later |
-| `fig_time.json` | the figure in time: currents, \|Zab\|, the elements of both |
-| `fig_rx.json` | the figure on the R-X plane |
+| `report.json` | the report page of one record (`plot --record`) |
+| `fig_compare.json` | the two records side by side |
 | `run.sh` | every step, from `comtrader init` to the figures |
 | `out/` | the figures, as PNG and PDF |

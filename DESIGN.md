@@ -410,6 +410,17 @@ read-only y aceptan `--save` (§10).
   ohmios primarios, filtro coseno (o Fourier). `--at t` da un valor; si no, una serie cada
   `--stride` ciclos, `<P>_R, <P>_X, <P>_mag, <P>_ang` (P = `Zab`), para el tiempo o el plano R–X.
   Sin valor donde la corriente del lazo cae bajo el 2 % de su máximo (interruptor abierto).
+  `--mho ANG` da en su lugar la distancia `m` de un elemento mho (como la compara un SEL con
+  sus alcances): m = Re(V·conj(Vp)) / Re(1∠ANG·I·conj(Vp)), Vp = memoria de V1 girada al
+  lazo (constante `--memory`, 16 ciclos por defecto); m > 0 adelante, m < 0 atrás. Una serie,
+  `m<LAZO>` (mAB). `--secondary` pasa a ohmios secundarios con las razones del cfg. Los m que
+  el relé guarda (en su .CEV) no vienen en el COMTRADE: estos se calculan.
+- `plot`, página de reporte (2026-12-09): `"facts"` = bloque "CLAVE : valor" en columnas bajo
+  la cabecera, medido de los registros (fasor de un ciclo, muestra de una serie, primer
+  flanco de un binario, en un instante o en el primer flanco de otro binario); `"spans": true`
+  en un eje digital escribe a la derecha los intervalos activos de cada fila (":102-220");
+  `"bands"` con `"label"` nombra el alcance a la derecha del eje; `--record REC` dice de qué
+  registro son los canales sin registro, así un spec dibuja cualquier registro.
 
 **Tier 3 — diferido a externo / [fase futura]:** THD/armónicos completos, características
 de zona (mho, cuadrilateral) sobre el plano R–X, cálculos específicos de relé.

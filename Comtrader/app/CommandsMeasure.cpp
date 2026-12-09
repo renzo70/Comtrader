@@ -1,6 +1,7 @@
 #include "app/Commands.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <complex>
 #include <cstring>
@@ -63,12 +64,15 @@ Json writeDerivedColumn(const fs::path& record_dir, const std::string& name,
 
     double mn = std::numeric_limits<double>::max(), mx = std::numeric_limits<double>::lowest();
     double sum = 0, amax = 0;
+    std::size_t finite = 0;
     for (double v : values) {
         out.write(reinterpret_cast<const char*>(&v), sizeof(double));
+        if (!std::isfinite(v)) continue;  // a gap: not part of the stats
         mn = std::min(mn, v);
         mx = std::max(mx, v);
         sum += v;
         amax = std::max(amax, std::abs(v));
+        ++finite;
     }
     const std::size_t n = values.size();
 
@@ -82,9 +86,9 @@ Json writeDerivedColumn(const fs::path& record_dir, const std::string& name,
     entry.put("producer", producer);
     if (!from.empty()) entry.put("derived_from", toArray(from));
     Json stats = Json::object();
-    stats.put("min", n ? mn : 0.0);
-    stats.put("max", n ? mx : 0.0);
-    stats.put("mean", n ? sum / n : 0.0);
+    stats.put("min", finite ? mn : 0.0);
+    stats.put("max", finite ? mx : 0.0);
+    stats.put("mean", finite ? sum / static_cast<double>(finite) : 0.0);
     stats.put("abs_max", amax);
     entry.put("stats", stats);
     return entry;
@@ -612,6 +616,17 @@ double unitPrefix(const std::string& unit) {
 // value; otherwise a series every --stride cycles, written as derived signals
 // <P>_R, <P>_X (ohms), <P>_mag and <P>_ang, to plot over time or on the R-X
 // plane (spec "x": {"column": "<P>_R"}).
+//
+// --mho ANG: instead of the ratio, the distance m that a mho element measures
+// along the line angle ANG (degrees), polarized by the positive-sequence
+// voltage with memory, the quantity an SEL relay compares with its reaches:
+//   m = Re(V conj(Vp)) / Re(1/ANG * I conj(Vp)),
+// V and I those of the loop, Vp the memory of V1 turned to the loop (V1mem for
+// ag, a^2 V1mem for bg, (1-a^2) V1mem for ab, ...). The memory follows V1 with
+// the time constant --memory (seconds, default 16 cycles). m > 0 is a fault in
+// front, m < 0 one behind; the element of a zone picks up for 0 < m < reach.
+// One series, <P> (default m<LOOP>: mAB, mAG). --secondary gives secondary
+// ohms (the ratios of the channels in the cfg), the unit of relay settings.
 int impedance(const Args& args) {
     const bool json = args.json();
     std::optional<Project> project = Project::discover();
@@ -632,7 +647,7 @@ int impedance(const Args& args) {
         if (vrefs.size() != 3 || irefs.size() != 3) {
             return cli::emit(cli::fail("usage: impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC "
                                        "[--k0 MAG,DEG] [--at t] [--filter cosine|fourier] "
-                                       "[--stride cyc] [--as P]", "impedance"), json);
+                                       "[--mho ANG [--memory TAU]] [--secondary] [--stride cyc] [--as P]", "impedance"), json);
         }
         Complex k0(0.0, 0.0);
         if (const std::string k = args.value("--k0", ""); !k.empty()) {
@@ -647,6 +662,10 @@ int impedance(const Args& args) {
         const measure::PhasorFilter filter =
             filter_arg == "fourier" ? measure::PhasorFilter::Fourier : measure::PhasorFilter::Cosine;
         const std::string at = args.value("--at", "");
+        const std::string mho_arg = args.value("--mho", "");
+        const bool mho = !mho_arg.empty();
+        const double mho_ang = mho ? std::stod(mho_arg) * kPi / 180.0 : 0.0;
+        const bool secondary = args.has("--secondary");
         const double stride_cyc = std::stod(args.value("--stride", "0.25"));
 
         // the six phasor series, on one grid, in volts and amperes (peak)
@@ -656,6 +675,7 @@ int impedance(const Args& args) {
         std::vector<double> times;
         double dt = 0.0;
         std::vector<std::string> from;
+        double vratio = 1.0, iratio = 1.0;  // primary/secondary of the channels
         for (int k = 0; k < 6; ++k) {
             const ChannelRef cr = parseRef(*project, k < 3 ? vrefs[k] : irefs[k - 3]);
             if (record.empty()) record = cr.record;
@@ -672,6 +692,12 @@ int impedance(const Args& args) {
             const measure::PhasorSeries ps =
                 measure::phasorSeries(col.values, col.sample_rate, f0, col.start, i0, i1, filter, stride);
             const double scale = unitPrefix(col.unit);
+            if (const Json* ch = meta.getValue("analog") ? meta.getValue("analog")->getValue(cr.channel) : nullptr) {
+                if (const Json* ct = ch->getValue("comtrade")) {
+                    const double pr = ct->getDouble("primary", 1.0), se = ct->getDouble("secondary", 1.0);
+                    if (pr > 0 && se > 0) (k < 3 ? vratio : iratio) = pr / se;
+                }
+            }
             for (std::size_t j = 0; j < ps.re.size(); ++j) ph[k].emplace_back(ps.re[j] * scale, ps.im[j] * scale);
             if (k == 0) {
                 times = ps.t;
@@ -684,6 +710,22 @@ int impedance(const Args& args) {
         if (n == 0) return cli::emit(cli::fail("window too short for a 1-cycle phasor", "impedance"), json);
 
         const auto [p, q] = lit->second;
+        const double zscale = secondary ? iratio / vratio : 1.0;  // primary -> secondary ohms
+        const Complex a = std::polar(1.0, 2.0 * kPi / 3.0);
+        // the memory of V1, and its turn to this loop
+        std::vector<Complex> vpol(n);
+        if (mho) {
+            const double tau = args.has("--memory") ? std::stod(args.value("--memory", "0"))
+                                                    : 16.0 / f0;
+            const double alpha = tau > 0 ? 1.0 - std::exp(-dt / tau) : 1.0;
+            const Complex turn[3] = {Complex(1.0, 0.0), a * a, a};  // a, b, c
+            Complex mem;
+            for (std::size_t j = 0; j < n; ++j) {
+                const Complex v1 = (ph[0][j] + a * ph[1][j] + a * a * ph[2][j]) / 3.0;
+                mem = j == 0 ? v1 : mem + alpha * (v1 - mem);
+                vpol[j] = q >= 0 ? mem * (turn[p] - turn[q]) : mem * turn[p];
+            }
+        }
         std::vector<Complex> z(n);
         std::vector<Complex> iloop(n);
         double imax = 0.0;
@@ -696,7 +738,13 @@ int impedance(const Args& args) {
                 v = ph[p][j];
                 i = ph[3 + p][j] + k0 * (ph[3][j] + ph[4][j] + ph[5][j]);
             }
-            z[j] = v / i;
+            if (mho) {
+                // m along the line angle; kept as a real number in z
+                const Complex c = std::conj(vpol[j]);
+                z[j] = Complex((v * c).real() / (std::polar(1.0, mho_ang) * i * c).real() * zscale, 0.0);
+            } else {
+                z[j] = v / i * zscale;
+            }
             iloop[j] = i;
             imax = std::max(imax, std::abs(i));
         }
@@ -711,6 +759,17 @@ int impedance(const Args& args) {
             for (std::size_t j = 1; j < n; ++j)
                 if (std::abs(times[j] - t) < std::abs(times[best] - t)) best = j;
             const Complex zz = z[best];
+            if (mho) {
+                Json r = cli::ok();
+                r.put("record", record); r.put("loop", loop); r.put("t", times[best]);
+                r.put("m", zz.real());
+                if (json) return cli::emit(r, true);
+                char b[160];
+                std::snprintf(b, sizeof b, "%s m%s: %.4g ohm%s (t=%g)\n", record.c_str(), loop.c_str(),
+                              zz.real(), secondary ? " secondary" : "", times[best]);
+                std::cout << b;
+                return 0;
+            }
             Json r = cli::ok();
             r.put("record", record);
             r.put("loop", loop);
@@ -728,7 +787,12 @@ int impedance(const Args& args) {
             return 0;
         }
 
-        const std::string prefix = args.value("--as", "Z" + loop);
+        std::string upper = loop;
+        for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        const std::string prefix = args.value("--as", mho ? "m" + upper : "Z" + loop);
+        std::vector<std::string> names;
+        if (mho) names = {prefix};
+        else names = {prefix + "_R", prefix + "_X", prefix + "_mag", prefix + "_ang"};
         std::vector<double> R(n), X(n), M(n), A(n);
         for (std::size_t j = 0; j < n; ++j) {
             R[j] = z[j].real(); X[j] = z[j].imag();
@@ -737,25 +801,30 @@ int impedance(const Args& args) {
         const fs::path record_dir = project->signalsDir() / record;
         Json meta = metaFromStore(*project, record);
         Json derived = meta.contains("derived") ? *meta.getValue("derived") : Json::object();
-        const std::string producer = "comtrader impedance --loop " + loop;
+        const std::string producer = "comtrader impedance --loop " + loop + (mho ? " --mho " + mho_arg : "");
         const double t0 = times.front() - recordOffset(*project, record), fs_out = 1.0 / dt;  // own time
-        derived.put(prefix + "_R", writeDerivedColumn(record_dir, prefix + "_R", R, t0, fs_out, "ohm", from, producer));
-        derived.put(prefix + "_X", writeDerivedColumn(record_dir, prefix + "_X", X, t0, fs_out, "ohm", from, producer));
-        derived.put(prefix + "_mag", writeDerivedColumn(record_dir, prefix + "_mag", M, t0, fs_out, "ohm", from, producer));
-        derived.put(prefix + "_ang", writeDerivedColumn(record_dir, prefix + "_ang", A, t0, fs_out, "deg", from, producer));
+        if (mho) {
+            derived.put(prefix, writeDerivedColumn(record_dir, prefix, R, t0, fs_out, "ohm", from, producer));
+        } else {
+            derived.put(prefix + "_R", writeDerivedColumn(record_dir, prefix + "_R", R, t0, fs_out, "ohm", from, producer));
+            derived.put(prefix + "_X", writeDerivedColumn(record_dir, prefix + "_X", X, t0, fs_out, "ohm", from, producer));
+            derived.put(prefix + "_mag", writeDerivedColumn(record_dir, prefix + "_mag", M, t0, fs_out, "ohm", from, producer));
+            derived.put(prefix + "_ang", writeDerivedColumn(record_dir, prefix + "_ang", A, t0, fs_out, "deg", from, producer));
+        }
         meta.put("derived", derived);
         writeFile(record_dir / "meta.json", meta.dump());
 
         Json& session = project->session();
         Json selection = session.contains("selection") ? *session.getValue("selection") : Json::object();
         std::vector<std::string> derived_sel = selection.getStringArray("derived");
-        for (const char* suf : {"_R", "_X", "_mag", "_ang"}) {
-            const std::string qn = qualify(record, prefix + suf);
+        for (const std::string& nm : names) {
+            const std::string qn = qualify(record, nm);
             if (std::find(derived_sel.begin(), derived_sel.end(), qn) == derived_sel.end()) derived_sel.push_back(qn);
         }
         selection.put("derived", toArray(derived_sel));
         session.put("selection", selection);
-        project->appendHistory("impedance --loop " + loop + " --v " + args.value("--v", "") +
+        project->appendHistory("impedance --loop " + loop + (mho ? " --mho " + mho_arg : "") +
+                               (secondary ? " --secondary" : "") + " --v " + args.value("--v", "") +
                                " --i " + args.value("--i", ""));
         project->save();
 
@@ -763,10 +832,11 @@ int impedance(const Args& args) {
         r.put("record", record);
         r.put("loop", loop);
         r.put("points", static_cast<double>(n));
-        r.put("series", toArray({prefix + "_R", prefix + "_X", prefix + "_mag", prefix + "_ang"}));
+        r.put("series", toArray(names));
         if (json) return cli::emit(r, true);
-        std::cout << "impedance " << record << " Z" << loop << ": " << n << " points -> " << prefix
-                  << "_R," << prefix << "_X," << prefix << "_mag," << prefix << "_ang (ohm, deg)\n";
+        std::cout << "impedance " << record << (mho ? " m" : " Z") << loop << ": " << n << " points -> ";
+        for (std::size_t k = 0; k < names.size(); ++k) std::cout << (k ? "," : "") << names[k];
+        std::cout << (mho ? " (ohm" : " (ohm, deg") << (secondary ? ", secondary)\n" : ")\n");
         return 0;
     } catch (const std::exception& ex) {
         return cli::emit(cli::fail(ex.what(), "impedance"), json);

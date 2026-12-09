@@ -1,0 +1,429 @@
+{
+ "title": "",
+ "page": {
+  "width": 560,
+  "height": 920
+ },
+ "facts": {
+  "columns": 4,
+  "items": [
+   {
+    "k": "IA pre",
+    "phasor": "IAW",
+    "at": 0.07,
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "IB pre",
+    "phasor": "IBW",
+    "at": 0.07,
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "IC pre",
+    "phasor": "ICW",
+    "at": 0.07,
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "VA pre",
+    "phasor": "VAY",
+    "at": 0.07,
+    "fmt": "%.1f",
+    "unit": "kV"
+   },
+   {
+    "k": "VB pre",
+    "phasor": "VBY",
+    "at": 0.07,
+    "fmt": "%.1f",
+    "unit": "kV"
+   },
+   {
+    "k": "VC pre",
+    "phasor": "VCY",
+    "at": 0.07,
+    "fmt": "%.1f",
+    "unit": "kV"
+   },
+   {
+    "k": "IA trip",
+    "phasor": "IAW",
+    "at": "TRIP",
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "IB trip",
+    "phasor": "IBW",
+    "at": "TRIP",
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "IC trip",
+    "phasor": "ICW",
+    "at": "TRIP",
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "VA trip",
+    "phasor": "VAY",
+    "at": "TRIP",
+    "fmt": "%.1f",
+    "unit": "kV"
+   },
+   {
+    "k": "VB trip",
+    "phasor": "VBY",
+    "at": "TRIP",
+    "fmt": "%.1f",
+    "unit": "kV"
+   },
+   {
+    "k": "VC trip",
+    "phasor": "VCY",
+    "at": "TRIP",
+    "fmt": "%.1f",
+    "unit": "kV"
+   },
+   {
+    "k": "I0 trip",
+    "sample": "I0m",
+    "at": "TRIP",
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "V2 trip",
+    "sample": "V2m",
+    "at": "TRIP",
+    "fmt": "%.1f",
+    "unit": "kV"
+   },
+   {
+    "k": "mAB trip",
+    "sample": "mAB",
+    "at": "TRIP",
+    "fmt": "%.2f",
+    "unit": "Ω"
+   },
+   {
+    "k": "mBC trip",
+    "sample": "mBC",
+    "at": "TRIP",
+    "fmt": "%.1f",
+    "unit": "Ω"
+   },
+   {
+    "k": "mCA trip",
+    "sample": "mCA",
+    "at": "TRIP",
+    "fmt": "%.0f",
+    "unit": "Ω"
+   },
+   {
+    "k": "32QR",
+    "first": "32QR",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "Z3P",
+    "first": "Z3P",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "Z1P",
+    "first": "Z1P",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "TRIP",
+    "first": "TRIP",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "3PO",
+    "first": "3PO",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "FIDEN",
+    "first": "FIDEN",
+    "fmt": "%.1f",
+    "unit": "ms"
+   }
+  ]
+ },
+ "x": {
+  "unit": "ms",
+  "ref": "start"
+ },
+ "axes": [
+  {
+   "type": "analog",
+   "ylabel": "v/kV",
+   "height": 0.9,
+   "signals": [
+    {
+     "ref": "VAY",
+     "label": "VA",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "VBY",
+     "label": "VB",
+     "color": "#1F4E9A"
+    },
+    {
+     "ref": "VCY",
+     "label": "VC",
+     "color": "#222222"
+    }
+   ]
+  },
+  {
+   "type": "analog",
+   "ylabel": "i/kA",
+   "scale": 0.001,
+   "height": 0.9,
+   "signals": [
+    {
+     "ref": "IAW",
+     "label": "IA",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "IBW",
+     "label": "IB",
+     "color": "#1F4E9A"
+    },
+    {
+     "ref": "ICW",
+     "label": "IC",
+     "color": "#222222"
+    }
+   ]
+  },
+  {
+   "type": "analog",
+   "ylabel": "|V|/kV",
+   "ystep": 50,
+   "height": 0.6,
+   "signals": [
+    {
+     "ref": "V1m",
+     "label": "V1",
+     "color": "#1F4E9A"
+    },
+    {
+     "ref": "V2m",
+     "label": "V2",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "V0m",
+     "label": "V0",
+     "color": "#777777"
+    }
+   ]
+  },
+  {
+   "type": "analog",
+   "ylabel": "|I|/kA",
+   "scale": 0.001,
+   "ystep": 0.5,
+   "height": 0.6,
+   "signals": [
+    {
+     "ref": "I1m",
+     "label": "I1",
+     "color": "#1F4E9A"
+    },
+    {
+     "ref": "I2m",
+     "label": "I2",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "I0m",
+     "label": "I0",
+     "color": "#777777"
+    }
+   ]
+  },
+  {
+   "type": "analog",
+   "ylabel": "m/Ω",
+   "yscale": "asinh",
+   "asinh_k": 1.0,
+   "ylim": [
+    -1000,
+    1000
+   ],
+   "height": 1.6,
+   "bands": [
+    {
+     "from": 0,
+     "to": 4.58,
+     "color": "#82C79B",
+     "alpha": 0.25,
+     "label": "Z2 4.58"
+    },
+    {
+     "from": 0,
+     "to": 3.12,
+     "color": "#1E8449",
+     "alpha": 0.25,
+     "label": "Z1 3.12"
+    },
+    {
+     "from": -1.25,
+     "to": 0,
+     "color": "#E0B77A",
+     "alpha": 0.4,
+     "label": "Z3 -1.25"
+    }
+   ],
+   "signals": [
+    {
+     "ref": "mAB",
+     "label": "mAB",
+     "color": "#222222",
+     "marker": "circle"
+    },
+    {
+     "ref": "mBC",
+     "label": "mBC",
+     "color": "#C0392B",
+     "marker": "cross"
+    },
+    {
+     "ref": "mCA",
+     "label": "mCA",
+     "color": "#1F4E9A",
+     "marker": "plus"
+    }
+   ]
+  },
+  {
+   "type": "digital",
+   "height": 2.6,
+   "spans": true,
+   "signals": [
+    {
+     "ref": "TRIP",
+     "label": "TRIP",
+     "color": "#C0392B",
+     "mark": "first"
+    },
+    {
+     "ref": "Z1P",
+     "label": "Z1P",
+     "color": "#1F4E9A"
+    },
+    {
+     "ref": "Z2P",
+     "label": "Z2P",
+     "color": "#222222"
+    },
+    {
+     "ref": "Z3P",
+     "label": "Z3P",
+     "color": "#7D3C98"
+    },
+    {
+     "ref": "M1P",
+     "label": "M1P",
+     "color": "#B9770E"
+    },
+    {
+     "ref": "KEY",
+     "label": "KEY",
+     "color": "#1E8449"
+    },
+    {
+     "ref": "F32P",
+     "label": "F32P",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "R32P",
+     "label": "R32P",
+     "color": "#A04000"
+    },
+    {
+     "ref": "32QF",
+     "label": "32QF",
+     "color": "#117A65"
+    },
+    {
+     "ref": "32QR",
+     "label": "32QR",
+     "color": "#6C3483",
+     "mark": "first"
+    },
+    {
+     "ref": "HSDQF",
+     "label": "HSDQF",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "HSDQR",
+     "label": "HSDQR",
+     "color": "#1F4E9A"
+    },
+    {
+     "ref": "27AWI",
+     "label": "27AWI",
+     "color": "#222222"
+    },
+    {
+     "ref": "27BWI",
+     "label": "27BWI",
+     "color": "#7D3C98"
+    },
+    {
+     "ref": "FIDEN",
+     "label": "FIDEN",
+     "color": "#B9770E"
+    },
+    {
+     "ref": "TPA",
+     "label": "TPA",
+     "color": "#1E8449"
+    },
+    {
+     "ref": "TPB",
+     "label": "TPB",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "TPC",
+     "label": "TPC",
+     "color": "#A04000"
+    },
+    {
+     "ref": "3PO",
+     "label": "3PO",
+     "color": "#117A65",
+     "mark": "first"
+    },
+    {
+     "ref": "52AAL1",
+     "label": "52AAL1",
+     "color": "#6C3483"
+    }
+   ]
+  }
+ ]
+}

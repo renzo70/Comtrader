@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <map>
 #include <stdexcept>
+#include <cmath>
 #include <string>
 #include <variant>
 #include <vector>
@@ -153,6 +154,8 @@ public:
             return std::get<bool>(value_) ? "true" : "false";
         }
         if (std::holds_alternative<double>(value_)) {
+            // JSON has no NaN or infinity: an undefined number is null
+            if (!std::isfinite(std::get<double>(value_))) return "null";
             std::string out = std::to_string(std::get<double>(value_));
             while (out.size() > 1 && out.back() == '0') {
                 out.pop_back();

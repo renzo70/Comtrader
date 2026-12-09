@@ -16,6 +16,7 @@
 
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
+#include "measure/Measure.hpp"
 #include "store/Store.hpp"
 
 #ifdef COMTRADER_HAS_PLOT
@@ -152,7 +153,10 @@ struct LTrace { std::string label; RGB color; double width; std::string dash; st
 struct LDig { std::string label; RGB color; int initial = 0; std::vector<std::pair<double, int>> trans; double d0 = 0, d1 = 0; bool mark = false;
     // which changes it marks: "all" (true), "first" (the first change in the
     // window), "rise" or "fall" (only those edges)
-    std::string markMode = "all"; };
+    std::string markMode = "all";
+    // "spans": the intervals it is active within the window, in the units of
+    // the x axis (":102-220:315-320"), written right of its row
+    std::string spans; };
 
 struct LAxis {
     std::string type, ylabel, title;
@@ -166,11 +170,12 @@ struct LAxis {
     bool asinh = false; double asinh_k = 1.0;
     // "bands": [{from, to, color, alpha}] -- horizontal shaded stripes behind the
     // traces (the reach of a protection zone, say), in data units.
-    struct Band { double lo, hi; RGB color; double alpha; };
+    struct Band { double lo, hi; RGB color; double alpha; std::string label; };
     std::vector<Band> bands;
     // "bar": the height of the bars of a digital strip, as a part of a row
     // (default: half, with a floor)
     double bar = 0.0;
+    bool spans = false;  // "spans": true -- each row's active intervals, right of the box
     double height = 1.0;
     bool has_rect = false; double rect[4] = {0, 0, 0, 0};  // [left, top, width, height] in points
     std::vector<LTrace> analog;
@@ -204,6 +209,12 @@ int plot(const Args& args) {
         return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "plot"), json);
     }
     try {
+        // --record REC: the record a channel without one ("IAW", not "f1.IAW")
+        // belongs to, for this plot only -- one spec draws any record
+        if (const std::string rec = args.value("--record", ""); !rec.empty()) {
+            if (!hasRecord(*project, rec)) throw std::runtime_error("no record named " + rec);
+            project->session().put("active", rec);  // in memory: the session is not saved
+        }
         std::map<std::string, Json> meta_cache;
         auto metaOf = [&](const std::string& rec) -> const Json& {
             if (meta_cache.find(rec) == meta_cache.end()) meta_cache[rec] = metaFromStore(*project, rec);
@@ -336,6 +347,7 @@ int plot(const Args& args) {
                 ax.has_ylim = true; ax.ymin = yl[0]; ax.ymax = yl[1];
             }
             ax.bar = aj.getDouble("bar", 0.0);
+            ax.spans = aj.getBool("spans", false);
             if (aj.getString("yscale", "") == "asinh") {
                 ax.asinh = true;
                 ax.asinh_k = aj.getDouble("asinh_k", 1.0);
@@ -347,6 +359,7 @@ int plot(const Args& args) {
                     band.lo = b.getDouble("from", 0.0); band.hi = b.getDouble("to", 0.0);
                     band.color = parseColor(b.getString("color", ""), RGB{0.8, 0.8, 0.8});
                     band.alpha = b.getDouble("alpha", 0.3);
+                    band.label = b.getString("label", "");
                     ax.bands.push_back(band);
                 }
             }
@@ -496,6 +509,75 @@ int plot(const Args& args) {
             px0 = whas ? ws : dmin; px1 = whas ? we : dmax;
         }
         if (px1 <= px0) { px0 = dmin; px1 = dmax; }
+
+        // "facts": {"columns": 4, "items": [...]} -- a block of "KEY : value"
+        // under the header, the summary an event report opens with. An item
+        // gives its value as text ("value"), or measures it from the records:
+        //   "phasor": REC.CH   the RMS of one cycle ending at "at" (",angle": true adds the angle)
+        //   "sample": REC.CH   the value of a column (a derived series) at "at"
+        //   "first":  REC.CH   when a digital channel first goes to 1, on the x axis
+        // "at" is a time in project seconds, or REC.CH: when that digital channel
+        // first goes to 1. "fmt" (printf, default %.4g), "gain" and "unit" shape it.
+        struct Fact { std::string k, v; };
+        std::vector<Fact> facts;
+        int factCols = 4;
+        if (const Json* fj = spec.getValue("facts"); fj && fj->isObject()) {
+            factCols = std::max(1, static_cast<int>(fj->getDouble("columns", 4.0)));
+            auto firstRise = [&](const std::string& ref) {
+                const ChannelRef r = parseRef(*project, ref);
+                const Json dig = store::allDigitals(project->signalsDir() / r.record);
+                const Json* d = dig.getValue(r.channel);
+                if (d == nullptr) throw std::runtime_error("facts: unknown digital channel " + ref);
+                if (const Json* tr = d->getValue("transitions"); tr && tr->isArray())
+                    for (const Json& q : tr->arrayItems())
+                        if (q.isArray() && q.arrayItems().size() >= 2 && q.arrayItems()[1].asDouble(0.0) != 0.0)
+                            return q.arrayItems()[0].asDouble(0.0) + recordOffset(*project, r.record);
+                throw std::runtime_error("facts: " + ref + " never goes to 1");
+            };
+            if (const Json* items = fj->getValue("items"); items && items->isArray()) {
+                for (const Json& it : items->arrayItems()) {
+                    Fact f;
+                    f.k = it.getString("k", "");
+                    const std::string fmt = it.getString("fmt", "%.4g");
+                    const double gain = it.getDouble("gain", 1.0);
+                    auto num = [&](double v) {
+                        char b[64]; std::snprintf(b, sizeof b, fmt.c_str(), v * gain);
+                        return std::string(b);
+                    };
+                    double at = 0.0;
+                    if (const Json* aj = it.getValue("at")) at = aj->isString() ? firstRise(it.getString("at", "")) : aj->asDouble(0.0);
+                    if (it.contains("value")) {
+                        f.v = it.getString("value", "");
+                    } else if (const std::string ref = it.getString("first", ""); !ref.empty()) {
+                        f.v = num((firstRise(ref) - tref) * scale);
+                    } else if (const std::string ref = it.getString("phasor", ""); !ref.empty()) {
+                        const ChannelRef r = parseRef(*project, ref);
+                        const store::Column col = readColumnProj(*project, r.record, metaOf(r.record), r.channel);
+                        const double f0 = fundamentalHz("", metaOf(r.record));
+                        const std::size_t N = static_cast<std::size_t>(std::lround(col.sample_rate / f0));
+                        const double pos = (at - col.start) * col.sample_rate;
+                        const std::size_t i1 = static_cast<std::size_t>(std::clamp(std::lround(pos) + 1, 0L,
+                                                   static_cast<long>(col.values.size())));
+                        if (i1 < N) throw std::runtime_error("facts: no whole cycle before " + std::to_string(at) + " in " + ref);
+                        const measure::PhasorResult ph = measure::phasor(col.values, col.sample_rate, f0, i1 - N, i1);
+                        f.v = num(ph.rms);
+                        if (it.getBool("angle", false)) {
+                            char b[32]; std::snprintf(b, sizeof b, " \xe2\x88\xa0%.1f", ph.angle_deg);
+                            f.v += b;
+                        }
+                    } else if (const std::string ref = it.getString("sample", ""); !ref.empty()) {
+                        const ChannelRef r = parseRef(*project, ref);
+                        const store::Column col = readColumnProj(*project, r.record, metaOf(r.record), r.channel);
+                        if (col.values.empty()) throw std::runtime_error("facts: " + ref + " is empty");
+                        const long j = std::clamp(std::lround((at - col.start) * col.sample_rate), 0L,
+                                                  static_cast<long>(col.values.size()) - 1);
+                        f.v = num(col.values[static_cast<std::size_t>(j)]);
+                    }
+                    if (const std::string u = it.getString("unit", ""); !u.empty()) f.v += " " + u;
+                    facts.push_back(std::move(f));
+                }
+            }
+        }
         const double xmin = xcol ? px0 : (px0 - tref) * scale, xmax = xcol ? px1 : (px1 - tref) * scale;
         const std::string xlab = xcol ? x_label : "t/" + x_unit;
         // the abscissa of sample i of a trace, in the units of the x axis
@@ -799,16 +881,50 @@ int plot(const Args& args) {
         // the boxes (they share their edges).
         bool anyRight = false;
         for (const LAxis& ax : axes) anyRight = anyRight || ax.has_right;
-        const double gR = anyRight ? gL : 0.6 * lw, gB = 1.5 * t;
+        // Each digital row's active intervals, as the old event reports print
+        // them: ":102-220:315-320", in the units of the x axis, rounded to what
+        // a sample can tell. They take a gutter on the right.
+        double spanW = 0.0;
+        for (LAxis& ax : axes) {
+            if (ax.type != "digital" || !ax.spans) continue;
+            for (LDig& d : ax.digital) {
+                const double s0 = std::max(d.d0, px0), s1 = std::min(d.d1, px1);
+                auto fmt = [&](double v) {
+                    char b[32]; std::snprintf(b, sizeof b, "%.4g", std::round((v - tref) * scale * 10.0) / 10.0);
+                    return std::string(b);
+                };
+                int state = d.initial; double seg = s0;
+                std::string out;
+                for (const auto& [tt, st] : d.trans) {
+                    if (tt <= s0) { state = st; continue; }
+                    if (tt >= s1) break;
+                    if (state == 0 && st != 0) seg = tt;
+                    else if (state != 0 && st == 0) out += ":" + fmt(seg) + "-" + fmt(tt);
+                    state = st;
+                }
+                if (state != 0) out += ":" + fmt(seg) + "-" + fmt(s1);
+                d.spans = out;
+                useMono(); cr->set_font_size(fDig);
+                Cairo::TextExtents te; cr->get_text_extents(out, te);
+                spanW = std::max(spanW, te.x_advance);
+                useSans();
+            }
+        }
+        const double gR = std::max(anyRight ? gL : 0.6 * lw, spanW > 0 ? spanW + 0.8 * t : 0.0), gB = 1.5 * t;
         const double L = mL + gL, R = mR + gR, B = mB + gB;
-        const double avail = (W - R) - L;
+        // the header and the facts take the page's width, not the boxes'
+        // (a gutter on the right, for the spans of the digital rows, is not theirs)
+        const double hdrR = W - mR - 0.3 * t;
+        const double avail = hdrR - L;
         const bool titleEmpty = title.empty();
         // Does the whole band fit on one line?
         useMono(); cr->set_font_size(fTitle); Cairo::TextExtents tt; cr->get_text_extents(title, tt);
         cr->set_font_size(fHead); Cairo::TextExtents ls, rs;
         cr->get_text_extents(srcLine, ls); cr->get_text_extents(tsLine, rs);
         const bool oneLine = titleEmpty || (ls.width + tt.width + rs.width + 4.0 * t) <= avail;
-        const double gT = showHeader ? (oneLine ? 3.4 * t : 5.0 * t) : 1.3 * t;
+        const int factRows = facts.empty() ? 0 : (static_cast<int>(facts.size()) + factCols - 1) / factCols;
+        const double factLine = 1.25 * fHead, factH = factRows ? factRows * factLine + 0.9 * t : 0.0;
+        const double gT = (showHeader ? (oneLine ? 3.4 * t : 5.0 * t) : 1.3 * t) + factH;
         const double soeBandH = anySoe ? 1.9 * t : 0.0;  // SOE line above the digital strip
         const double Tm = mT + gT;
 
@@ -860,10 +976,10 @@ int plot(const Args& args) {
             cr->set_font_size(pf); cr->set_source_rgb(0.4, 0.4, 0.4);
             Cairo::TextExtents re; cr->get_text_extents(tsLine, re);
             cr->move_to(areaL, by); cr->show_text(srcLine);
-            cr->move_to(areaR - re.width, by); cr->show_text(tsLine);
+            cr->move_to(hdrR - re.width, by); cr->show_text(tsLine);
             if (!titleEmpty) {
                 cr->set_font_size(fTitle); cr->set_source_rgb(0.1, 0.1, 0.1);
-                cr->move_to((areaL + areaR) / 2 - tt.width / 2, by); cr->show_text(title);
+                cr->move_to((areaL + hdrR) / 2 - tt.width / 2, by); cr->show_text(title);
             }
         } else {
             cr->set_source_rgb(0.1, 0.1, 0.1);
@@ -874,7 +990,58 @@ int plot(const Args& args) {
             cr->set_font_size(pf); cr->set_source_rgb(0.4, 0.4, 0.4);
             Cairo::TextExtents re; cr->get_text_extents(tsLine, re);
             cr->move_to(areaL, 4.2 * t); cr->show_text(srcLine);
-            cr->move_to(areaR - re.width, 4.2 * t); cr->show_text(tsLine);
+            cr->move_to(hdrR - re.width, 4.2 * t); cr->show_text(tsLine);
+        }
+        // the facts block: columns of "KEY : value", the keys of a column
+        // padded to its longest, like the summary at the top of an event report
+        if (factRows) {
+            const double y0 = mT + gT - factH + 0.2 * t + fHead;
+            // the lines of each column, keys padded to the column's longest
+            std::vector<std::vector<std::string>> lines(factCols);
+            for (int c = 0; c < factCols; ++c) {
+                std::size_t kw = 0;
+                for (int r = 0; r < factRows; ++r) {
+                    const std::size_t i = static_cast<std::size_t>(c * factRows + r);
+                    if (i < facts.size()) kw = std::max(kw, facts[i].k.size());
+                }
+                for (int r = 0; r < factRows; ++r) {
+                    const std::size_t i = static_cast<std::size_t>(c * factRows + r);
+                    if (i >= facts.size()) break;
+                    std::string line = facts[i].k;
+                    line.resize(kw, ' ');
+                    lines[c].push_back(facts[i].k.empty() && facts[i].v.empty() ? "" : line + " : " + facts[i].v);
+                }
+            }
+            // each column as wide as its longest line; the type shrunk until
+            // they all fit across, with a gap between them
+            auto widths = [&](double fs) {
+                cr->set_font_size(fs);
+                std::vector<double> w(factCols, 0.0);
+                for (int c = 0; c < factCols; ++c)
+                    for (const std::string& l : lines[c]) {
+                        Cairo::TextExtents te; cr->get_text_extents(l, te);
+                        w[c] = std::max(w[c], te.x_advance);
+                    }
+                return w;
+            };
+            double fs = fHead;
+            std::vector<double> w = widths(fs);
+            const double gapMin = 1.5 * t;
+            double total = 0; for (double v : w) total += v;
+            if (total + gapMin * (factCols - 1) > avail && total > 0) {
+                fs *= (avail - gapMin * (factCols - 1)) / total;
+                w = widths(fs); total = 0; for (double v : w) total += v;
+            }
+            const double gap = factCols > 1 ? std::max(gapMin, (avail - total) / (factCols - 1)) : 0.0;
+            double x = areaL;
+            cr->set_font_size(fs); cr->set_source_rgb(0.1, 0.1, 0.1);
+            for (int c = 0; c < factCols; ++c) {
+                for (std::size_t r = 0; r < lines[c].size(); ++r) {
+                    cr->move_to(x, y0 + static_cast<double>(r) * factLine);
+                    cr->show_text(lines[c][r]);
+                }
+                x += w[c] + gap;
+            }
         }
         useSans();
 
@@ -1002,6 +1169,13 @@ int plot(const Args& args) {
                     const double above = (leftState != 0) ? (yc - barH / 2 - 0.15 * t) : (yc - 0.15 * t);
                     const double labY = std::max(above, drawTop + 0.75 * fDig);
                     cr->move_to(ax0 + 0.5 * t, labY); cr->show_text(d.label);
+                    if (!d.spans.empty()) {
+                        useMono(); cr->set_font_size(fDig); cr->set_source_rgb(0.25, 0.25, 0.25);
+                        Cairo::TextExtents se; cr->get_text_extents(d.spans, se);
+                        cr->move_to(ax1 + 0.4 * t, yc - (se.y_bearing + se.height / 2.0));
+                        cr->show_text(d.spans);
+                        useSans();
+                    }
                     // No per-row times: event values live in the landmark band at the
                     // top (durations of interest), drawn once after all axes.
                 }
@@ -1121,6 +1295,33 @@ int plot(const Args& args) {
                     cr->set_source_rgb(0.55, 0.55, 0.55); cr->set_line_width(1.1 * lw);
                     cr->move_to(ax0, yz); cr->line_to(ax1, yz); cr->stroke();
                 }
+                // a band's label, right of the box at its outer edge (the reach
+                // of a zone: its far end), with a short tick
+                {
+                    // labels too close to read apart are pushed apart, from the top
+                    struct BL { double y, ty; const LAxis::Band* b; };
+                    std::vector<BL> bl;
+                    for (const LAxis::Band& b : ax.bands) {
+                        if (b.label.empty()) continue;
+                        const double edge = std::abs(b.hi) >= std::abs(b.lo) ? b.hi : b.lo;
+                        if (edge < ax.ymin || edge > ax.ymax) continue;
+                        bl.push_back({AY(edge), AY(edge), &b});
+                    }
+                    std::sort(bl.begin(), bl.end(), [](const BL& p, const BL& q) { return p.y < q.y; });
+                    const double sep = 1.15 * fDig;
+                    for (std::size_t k = 1; k < bl.size(); ++k) bl[k].ty = std::max(bl[k].ty, bl[k - 1].ty + sep);
+                    useMono(); cr->set_font_size(fDig); cr->set_line_width(lw);
+                    for (const BL& l : bl) {
+                        const RGB& c = l.b->color;
+                        cr->set_source_rgb(0.3 * c.r, 0.3 * c.g, 0.3 * c.b);
+                        cr->move_to(ax1, l.y); cr->line_to(ax1 + 0.4 * t, l.y);
+                        cr->line_to(ax1 + 0.7 * t, l.ty); cr->stroke();
+                        Cairo::TextExtents te; cr->get_text_extents(l.b->label, te);
+                        cr->move_to(ax1 + 0.9 * t, l.ty - (te.y_bearing + te.height / 2.0));
+                        cr->show_text(l.b->label);
+                    }
+                    useSans();
+                }
                 cr->save(); cr->rectangle(ax0, ay0, ax1 - ax0, ay1 - ay0); cr->clip();
                 for (const LAxis::Band& b : ax.bands) {
                     const double ya = AY(std::max(b.lo, ax.ymin)), yb = AY(std::min(b.hi, ax.ymax));
@@ -1150,8 +1351,18 @@ int plot(const Args& args) {
                             if (!std::isfinite(v)) continue;
                             const double x = PX(XOf(t, i));
                             const double y = AY(v);
-                            cr->begin_new_sub_path(); cr->arc(x, y, r, 0.0, 6.283185307179586);
-                            if (t.marker == "dot") cr->fill(); else cr->stroke();
+                            if (t.marker == "plus") {
+                                cr->move_to(x - r, y); cr->line_to(x + r, y);
+                                cr->move_to(x, y - r); cr->line_to(x, y + r);
+                                cr->stroke();
+                            } else if (t.marker == "cross") {
+                                cr->move_to(x - r, y - r); cr->line_to(x + r, y + r);
+                                cr->move_to(x - r, y + r); cr->line_to(x + r, y - r);
+                                cr->stroke();
+                            } else {
+                                cr->begin_new_sub_path(); cr->arc(x, y, r, 0.0, 6.283185307179586);
+                                if (t.marker == "dot") cr->fill(); else cr->stroke();
+                            }
                         }
                         cr->unset_dash();
                         continue;
