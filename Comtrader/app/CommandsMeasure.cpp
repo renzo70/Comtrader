@@ -54,7 +54,8 @@ void resolveRange(const Args& args, const Project& project, const store::Column&
 // on the right grid.
 Json writeDerivedColumn(const fs::path& record_dir, const std::string& name,
                         const std::vector<double>& values, double start, double sample_rate,
-                        const std::string& unit, const std::vector<std::string>& from) {
+                        const std::string& unit, const std::vector<std::string>& from,
+                        const std::string& producer = "comtrader phasor --series") {
     fs::create_directories(record_dir);
     const std::string file = store::sanitizeFilename(name) + ".f64";
     std::ofstream out(record_dir / file, std::ios::binary | std::ios::trunc);
@@ -78,7 +79,7 @@ Json writeDerivedColumn(const fs::path& record_dir, const std::string& name,
     entry.put("unit", unit);
     entry.put("sample_rate", sample_rate);
     entry.put("start", start);
-    entry.put("producer", "comtrader phasor --series");
+    entry.put("producer", producer);
     if (!from.empty()) entry.put("derived_from", toArray(from));
     Json stats = Json::object();
     stats.put("min", n ? mn : 0.0);
@@ -166,7 +167,7 @@ int runPhasorSeries(const Args& args, Project& project) {
         const ChannelRef cr = parseRef(project, ref);
         if (cr.record.empty()) throw std::runtime_error("no active record for: " + ref);
         const Json meta = metaFromStore(project, cr.record);
-        const store::Column col = store::readColumn(project.signalsDir() / cr.record, meta, cr.channel);
+        const store::Column col = readColumnProj(project, cr.record, meta, cr.channel);
         const double f0 = fundamentalHz(args.value("--freq", ""), meta);
         f0_out = f0;
         std::size_t i0 = 0, i1 = col.values.size();
@@ -193,7 +194,9 @@ int runPhasorSeries(const Args& args, Project& project) {
         }
         Json& meta = meta_by_record[record];
         Json derived = meta.contains("derived") ? *meta.getValue("derived") : Json::object();
-        derived.put(name, writeDerivedColumn(record_dir, name, values, start, fs_out, unit, from));
+        // stored in the record's own time: readers add the offset back
+        derived.put(name, writeDerivedColumn(record_dir, name, values,
+                                             start - recordOffset(project, record), fs_out, unit, from));
         meta.put("derived", derived);
         written_by_record[record].push_back(name);
     };
@@ -404,8 +407,8 @@ int compare(const Args& args) {
         Json channels = Json::object();
         bool all_pass = true;
         for (const std::string& ch : chans) {
-            const store::Column ca = store::readColumn(project->signalsDir() / ra, meta_a, ch);
-            const store::Column cb = store::readColumn(project->signalsDir() / rb, meta_b, ch);
+            const store::Column ca = readColumnProj(*project, ra, meta_a, ch);
+            const store::Column cb = readColumnProj(*project, rb, meta_b, ch);
             // 1e-6, not 1e-9: a rate DERIVED from recorded times inherits
             // their storage precision, and a binary pl4 stores times as
             // float32 (~1.2e-7 relative), so the same run read from the
@@ -423,8 +426,27 @@ int compare(const Args& args) {
             }
             std::size_t a0 = 0, a1 = ca.values.size();
             std::size_t b0 = 0, b1 = cb.values.size();
-            resolveRange(args, *project, ca, a0, a1);
-            resolveRange(args, *project, cb, b0, b1);
+            bool has_w = false;
+            double ws = 0, we = 0;
+            if (const std::string w = args.value("--window", ""); !w.empty()) {
+                const std::vector<std::string> parts = splitCsv(w);
+                if (parts.size() >= 2) { has_w = true; ws = std::stod(parts[0]); we = std::stod(parts[1]); }
+            } else {
+                selectionWindow(*project, has_w, ws, we);
+            }
+            if (ca.sample_rate > 0 && cb.sample_rate > 0) {
+                // only the span the two records share in project time: a
+                // window reaching past either one's ends would pair the
+                // samples out of step
+                const double s0 = std::max(ca.start, cb.start);
+                const double s1 = std::min(ca.start + static_cast<double>(ca.values.size()) / ca.sample_rate,
+                                           cb.start + static_cast<double>(cb.values.size()) / cb.sample_rate);
+                if (!has_w) { ws = s0; we = s1; has_w = true; }
+                ws = std::max(ws, s0);
+                we = std::min(we, s1);
+            }
+            rangeIndices(ca, has_w, ws, we, a0, a1);
+            rangeIndices(cb, has_w, ws, we, b0, b1);
             const std::size_t n = std::min(a1 - a0, b1 - b0);
 
             double scale = 0, maxd = 0, sum2 = 0;
@@ -528,8 +550,7 @@ int stats(const Args& args) {
                 cache_meta_by_record[cr.record] = metaFromStore(*project, cr.record);
             }
             const Json& meta = cache_meta_by_record[cr.record];
-            const store::Column col =
-                store::readColumn(project->signalsDir() / cr.record, meta, cr.channel);
+            const store::Column col = readColumnProj(*project, cr.record, meta, cr.channel);
             std::size_t i0 = 0, i1 = col.values.size();
             resolveRange(args, *project, col, i0, i1);
 
@@ -566,6 +587,192 @@ int stats(const Args& args) {
     }
 }
 
+namespace {
+
+// The multiplier of a unit's SI prefix: kV -> 1e3, mA -> 1e-3, V -> 1.
+double unitPrefix(const std::string& unit) {
+    if (unit.size() < 2) return 1.0;
+    switch (unit[0]) {
+        case 'k': return 1e3;
+        case 'M': return 1e6;
+        case 'm': return 1e-3;
+        case 'u': return 1e-6;
+        default: return 1.0;
+    }
+}
+
+}  // namespace
+
+// Apparent impedance of a loop, as a distance relay measures it, from the
+// three voltages and the three currents: phase loops (ab, bc, ca) divide the
+// voltage difference by the current difference, ground loops (ag, bg, cg)
+// divide the phase voltage by Iphase + k0*IR (IR = Ia+Ib+Ic, k0 =
+// (Z0-Z1)/(3 Z1), zero unless --k0 is given). Primary ohms; no value where the
+// loop current is under 2 % of its largest. --at t gives one
+// value; otherwise a series every --stride cycles, written as derived signals
+// <P>_R, <P>_X (ohms), <P>_mag and <P>_ang, to plot over time or on the R-X
+// plane (spec "x": {"column": "<P>_R"}).
+int impedance(const Args& args) {
+    const bool json = args.json();
+    std::optional<Project> project = Project::discover();
+    if (!project) {
+        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "impedance"), json);
+    }
+    try {
+        const std::string loop = args.value("--loop", "");
+        static const std::map<std::string, std::pair<int, int>> kLoops = {
+            {"ab", {0, 1}}, {"bc", {1, 2}}, {"ca", {2, 0}},
+            {"ag", {0, -1}}, {"bg", {1, -1}}, {"cg", {2, -1}}};
+        const auto lit = kLoops.find(loop);
+        if (lit == kLoops.end()) {
+            return cli::emit(cli::fail("--loop must be ab, bc, ca, ag, bg or cg", "impedance"), json);
+        }
+        const std::vector<std::string> vrefs = qualifiedList(*project, args.value("--v", ""));
+        const std::vector<std::string> irefs = qualifiedList(*project, args.value("--i", ""));
+        if (vrefs.size() != 3 || irefs.size() != 3) {
+            return cli::emit(cli::fail("usage: impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC "
+                                       "[--k0 MAG,DEG] [--at t] [--filter cosine|fourier] "
+                                       "[--stride cyc] [--as P]", "impedance"), json);
+        }
+        Complex k0(0.0, 0.0);
+        if (const std::string k = args.value("--k0", ""); !k.empty()) {
+            const std::vector<std::string> parts = splitCsv(k);
+            k0 = std::polar(std::stod(parts.at(0)),
+                            (parts.size() > 1 ? std::stod(parts[1]) : 0.0) * kPi / 180.0);
+        }
+        const std::string filter_arg = args.value("--filter", "cosine");
+        if (filter_arg != "cosine" && filter_arg != "fourier") {
+            return cli::emit(cli::fail("--filter must be cosine|fourier", "impedance"), json);
+        }
+        const measure::PhasorFilter filter =
+            filter_arg == "fourier" ? measure::PhasorFilter::Fourier : measure::PhasorFilter::Cosine;
+        const std::string at = args.value("--at", "");
+        const double stride_cyc = std::stod(args.value("--stride", "0.25"));
+
+        // the six phasor series, on one grid, in volts and amperes (peak)
+        std::string record;
+        double f0 = 50.0;
+        std::vector<std::vector<Complex>> ph(6);
+        std::vector<double> times;
+        double dt = 0.0;
+        std::vector<std::string> from;
+        for (int k = 0; k < 6; ++k) {
+            const ChannelRef cr = parseRef(*project, k < 3 ? vrefs[k] : irefs[k - 3]);
+            if (record.empty()) record = cr.record;
+            if (cr.record != record) throw std::runtime_error("the six channels must be of one record");
+            const Json meta = metaFromStore(*project, cr.record);
+            const store::Column col = readColumnProj(*project, cr.record, meta, cr.channel);
+            f0 = fundamentalHz(args.value("--freq", ""), meta);
+            std::size_t i0 = 0, i1 = col.values.size();
+            resolveRange(args, *project, col, i0, i1);
+            const std::size_t N = static_cast<std::size_t>(std::lround(col.sample_rate / f0));
+            std::size_t stride = at.empty()
+                ? static_cast<std::size_t>(std::lround(stride_cyc * static_cast<double>(N))) : 1;
+            if (stride == 0) stride = 1;
+            const measure::PhasorSeries ps =
+                measure::phasorSeries(col.values, col.sample_rate, f0, col.start, i0, i1, filter, stride);
+            const double scale = unitPrefix(col.unit);
+            for (std::size_t j = 0; j < ps.re.size(); ++j) ph[k].emplace_back(ps.re[j] * scale, ps.im[j] * scale);
+            if (k == 0) {
+                times = ps.t;
+                dt = static_cast<double>(ps.stride) / (static_cast<double>(ps.n_cycle) * f0);
+            }
+            from.push_back(qualify(cr.record, cr.channel));
+        }
+        std::size_t n = times.size();
+        for (const auto& p : ph) n = std::min(n, p.size());
+        if (n == 0) return cli::emit(cli::fail("window too short for a 1-cycle phasor", "impedance"), json);
+
+        const auto [p, q] = lit->second;
+        std::vector<Complex> z(n);
+        std::vector<Complex> iloop(n);
+        double imax = 0.0;
+        for (std::size_t j = 0; j < n; ++j) {
+            Complex v, i;
+            if (q >= 0) {
+                v = ph[p][j] - ph[q][j];
+                i = ph[3 + p][j] - ph[3 + q][j];
+            } else {
+                v = ph[p][j];
+                i = ph[3 + p][j] + k0 * (ph[3][j] + ph[4][j] + ph[5][j]);
+            }
+            z[j] = v / i;
+            iloop[j] = i;
+            imax = std::max(imax, std::abs(i));
+        }
+        // where the loop current is under 2 % of its largest (a breaker open),
+        // the ratio measures nothing: no value there, a gap in a plot
+        for (std::size_t j = 0; j < n; ++j)
+            if (!(std::abs(iloop[j]) >= 0.02 * imax)) z[j] = Complex(std::numeric_limits<double>::quiet_NaN(), 0.0);
+
+        if (!at.empty()) {
+            const double t = std::stod(at);
+            std::size_t best = 0;
+            for (std::size_t j = 1; j < n; ++j)
+                if (std::abs(times[j] - t) < std::abs(times[best] - t)) best = j;
+            const Complex zz = z[best];
+            Json r = cli::ok();
+            r.put("record", record);
+            r.put("loop", loop);
+            r.put("t", times[best]);
+            r.put("r", zz.real());
+            r.put("x", zz.imag());
+            r.put("mag", std::abs(zz));
+            r.put("ang", std::arg(zz) * 180.0 / kPi);
+            if (json) return cli::emit(r, true);
+            char b[160];
+            std::snprintf(b, sizeof b, "%s Z%s: %.4g %+.4gj ohm = %.4g ohm @ %.4g deg (t=%g)\n",
+                          record.c_str(), loop.c_str(), zz.real(), zz.imag(), std::abs(zz),
+                          std::arg(zz) * 180.0 / kPi, times[best]);
+            std::cout << b;
+            return 0;
+        }
+
+        const std::string prefix = args.value("--as", "Z" + loop);
+        std::vector<double> R(n), X(n), M(n), A(n);
+        for (std::size_t j = 0; j < n; ++j) {
+            R[j] = z[j].real(); X[j] = z[j].imag();
+            M[j] = std::abs(z[j]); A[j] = std::arg(z[j]) * 180.0 / kPi;
+        }
+        const fs::path record_dir = project->signalsDir() / record;
+        Json meta = metaFromStore(*project, record);
+        Json derived = meta.contains("derived") ? *meta.getValue("derived") : Json::object();
+        const std::string producer = "comtrader impedance --loop " + loop;
+        const double t0 = times.front() - recordOffset(*project, record), fs_out = 1.0 / dt;  // own time
+        derived.put(prefix + "_R", writeDerivedColumn(record_dir, prefix + "_R", R, t0, fs_out, "ohm", from, producer));
+        derived.put(prefix + "_X", writeDerivedColumn(record_dir, prefix + "_X", X, t0, fs_out, "ohm", from, producer));
+        derived.put(prefix + "_mag", writeDerivedColumn(record_dir, prefix + "_mag", M, t0, fs_out, "ohm", from, producer));
+        derived.put(prefix + "_ang", writeDerivedColumn(record_dir, prefix + "_ang", A, t0, fs_out, "deg", from, producer));
+        meta.put("derived", derived);
+        writeFile(record_dir / "meta.json", meta.dump());
+
+        Json& session = project->session();
+        Json selection = session.contains("selection") ? *session.getValue("selection") : Json::object();
+        std::vector<std::string> derived_sel = selection.getStringArray("derived");
+        for (const char* suf : {"_R", "_X", "_mag", "_ang"}) {
+            const std::string qn = qualify(record, prefix + suf);
+            if (std::find(derived_sel.begin(), derived_sel.end(), qn) == derived_sel.end()) derived_sel.push_back(qn);
+        }
+        selection.put("derived", toArray(derived_sel));
+        session.put("selection", selection);
+        project->appendHistory("impedance --loop " + loop + " --v " + args.value("--v", "") +
+                               " --i " + args.value("--i", ""));
+        project->save();
+
+        Json r = cli::ok();
+        r.put("record", record);
+        r.put("loop", loop);
+        r.put("points", static_cast<double>(n));
+        r.put("series", toArray({prefix + "_R", prefix + "_X", prefix + "_mag", prefix + "_ang"}));
+        if (json) return cli::emit(r, true);
+        std::cout << "impedance " << record << " Z" << loop << ": " << n << " points -> " << prefix
+                  << "_R," << prefix << "_X," << prefix << "_mag," << prefix << "_ang (ohm, deg)\n";
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "impedance"), json);
+    }
+}
+
 int phasor(const Args& args) {
     const bool json = args.json();
     std::optional<Project> project = Project::discover();
@@ -594,8 +801,7 @@ int phasor(const Args& args) {
                 cache[cr.record] = metaFromStore(*project, cr.record);
             }
             const Json& meta = cache[cr.record];
-            const store::Column col =
-                store::readColumn(project->signalsDir() / cr.record, meta, cr.channel);
+            const store::Column col = readColumnProj(*project, cr.record, meta, cr.channel);
 
             const double f0 = fundamentalHz(freq_arg, meta);
             std::size_t i0 = 0, i1 = col.values.size();

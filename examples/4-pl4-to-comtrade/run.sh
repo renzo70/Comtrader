@@ -1,7 +1,7 @@
 #!/bin/sh
 # Convert ATP's binary .pl4 file to COMTRADE, every channel, and check the
 # record read back against the .pl4, sample by sample. The run is the one of
-# ../2-pl4 (the IEEE PSRC 074 system with a phase-a-to-ground fault).
+# ../3-pl4 (the IEEE PSRC 074 system with a phase-a-to-ground fault).
 set -e
 cd "$(dirname "$0")"
 ct=${COMTRADER:-../../build/comtrader}
@@ -9,7 +9,7 @@ rm -rf .comtrader out && mkdir out
 $ct init
 
 # the .pl4 file, every channel
-$ct open ../2-pl4/psrc074.pl4 --as psrc
+$ct open ../3-pl4/psrc074.pl4 --as psrc
 all=$($ct channels psrc | awk '{print $2}' | paste -sd, -)
 $ct select psrc -a "$all"
 

@@ -55,7 +55,7 @@ Complex phasorOf(const Args& args, const Project& project, const std::string& re
                  std::string& unit_out) {
     const ChannelRef cr = parseRef(project, ref);
     const Json meta = metaFromStore(project, cr.record);
-    const store::Column col = store::readColumn(project.signalsDir() / cr.record, meta, cr.channel);
+    const store::Column col = readColumnProj(project, cr.record, meta, cr.channel);
     const double f0 = fundamentalHz(args.value("--freq", ""), meta);
     const int h = harmonicOrder(args.value("--harmonic", ""));
     const auto [i0, i1] = rangeFor(args, project, col, f0);

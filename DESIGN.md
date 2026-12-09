@@ -285,6 +285,12 @@ Modos: **`abs-time`** (timestamps del `.cfg`; relojes GPS/IRIG-B) · **`trigger`
 resamplear para superponer ni para la SOE. Resamplear solo para aritmética elemento-a-elemento
 entre registros de distinta tasa → `resample` **[fase futura]**.
 
+**Mediciones en `t_proj`** (corregido 2026-12-09): `phasor --at`, `sequence`, `power`,
+`impedance`, `stats` y `compare` leen cada columna ya desplazada por el offset de su registro,
+como `plot` y `table`; `--at` y `--window` son el mismo instante en todos los registros. Las
+series derivadas se guardan en el tiempo propio del registro (quien las lee suma el offset).
+`compare` empareja muestras solo en el tramo que los dos registros comparten.
+
 **SOE**: merge-sort de transiciones por `t_proj`. `soe --first`, `--window a,b`, `--ch ...`.
 Lee **todos** los digitales del registro, seleccionados o no (2026-12-09): con cientos de
 canales, elegir antes de ver qué cambió hace perder eventos. `soe --summary` da una línea por
@@ -399,9 +405,14 @@ read-only y aceptan `--save` (§10).
 **Tier 2 — basados en grupo trifásico (alto valor; el agente nombra el grupo):**
 - `sequence` — componentes simétricas `V0/V1/V2` (o `I0/I1/I2`) desde un grupo `--abc`.
 - `power` — `P/Q/S` por fase y trifásica desde fasores de `--v`/`--i`.
+- `impedance` (2026-12-09) — impedancia aparente de un lazo como la mide un elemento de
+  distancia: `--loop ab|bc|ca` (Va−Vb)/(Ia−Ib), `ag|bg|cg` Va/(Ia + k0·IR) con `--k0 MAG,DEG`;
+  ohmios primarios, filtro coseno (o Fourier). `--at t` da un valor; si no, una serie cada
+  `--stride` ciclos, `<P>_R, <P>_X, <P>_mag, <P>_ang` (P = `Zab`), para el tiempo o el plano R–X.
+  Sin valor donde la corriente del lazo cae bajo el 2 % de su máximo (interruptor abierto).
 
-**Tier 3 — diferido a externo / [fase futura]:** impedancia de lazo con factor `k0`
-(distancia), THD/armónicos completos, cálculos específicos de relé.
+**Tier 3 — diferido a externo / [fase futura]:** THD/armónicos completos, características
+de zona (mho, cuadrilateral) sobre el plano R–X, cálculos específicos de relé.
 
 Ejemplo:
 ```
@@ -510,6 +521,9 @@ ls *.cfg | xargs -n1 comtrader info --json
   sus cambios en la ventana; `"first"` solo el primero; `"rise"`/`"fall"` solo esos flancos. Cada
   marca va a la banda sobre las barras (`TRIP↑:0.2`, ms desde el trigger) y traza una línea
   punteada por todos los ejes, cortada donde cruzaría el texto de la banda.
+- **Plano R–X** (`"x": {"column": "Zab_R"}` con `Zab_X`): con `--window` el eje x por columna
+  toma solo las filas de ese intervalo de tiempo (la trayectoria de una impedancia durante la
+  falla). Un valor muy fuera de `ylim` se recorta antes de llegar a Cairo.
 - **Ganancia por señal** (spec, por señal): `"gain": 2000` multiplica esa señal sola, antes de la
   escala del eje: refiere el secundario de un CT o de un CCVT a su primario, sobre la misma traza.
 - **Eje x por columna** (spec `"x": {"column": "hz", "label": "f/Hz"}`): cada traza toma sus
@@ -634,5 +648,5 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   Primer consumidor: `CTP make validate-report` (ATP vs CTP superpuestos por canal).
 - **[fase futura]** `resample` para aritmética inter-registro de distinta tasa.
 - **[fase futura]** `ctplot` standalone sobre la biblioteca de plot.
-- **[fase futura]** Impedancia de lazo con `k0` y armónicos/THD como medidas built-in (§9 Tier 3).
+- **[fase futura]** Armónicos/THD y características de zona como medidas built-in (§9 Tier 3).
 - **[fase futura]** `Pl4Writer`, otros formatos de export.

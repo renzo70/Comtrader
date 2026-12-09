@@ -63,6 +63,8 @@ const std::vector<CommandSpec>& catalog() {
          "comtrader stats REC.CH... [--metric ...] [--save]", true},
         {"phasor", "Fundamental phasor (point) or sliding-phasor time series",
          "comtrader phasor REC.CH... [--at t] [--freq f0] [--harmonic h] [--save] | --series [REC.CH...|--abc A,B,C] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
+        {"impedance", "Apparent impedance of a loop (ab, bc, ca, ag, bg, cg), at t or as a series",
+         "comtrader impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC [--k0 MAG,DEG] [--at t] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
         {"note", "Append a free-text conclusion to findings.jsonl",
          "comtrader note \"text\" [--refs f2,f3]", true},
         {"export", "Export to CSV / PKG / COMTRADE",
@@ -177,6 +179,9 @@ int main(int argc, char** argv) {
     }
     if (command == "compare") {
         return commands::compare(args);
+    }
+    if (command == "impedance") {
+        return commands::impedance(args);
     }
     if (command == "phasor") {
         return commands::phasor(args);

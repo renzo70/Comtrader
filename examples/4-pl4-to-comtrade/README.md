@@ -1,6 +1,6 @@
 # ATP's `.pl4` to COMTRADE
 
-The ATP run of [`../2-pl4`](../2-pl4) (the IEEE PSRC 074 system with a
+The ATP run of [`../3-pl4`](../3-pl4) (the IEEE PSRC 074 system with a
 phase-a-to-ground fault), converted from its binary `.pl4` file to a
 COMTRADE record that any relay test set or analysis tool reads, and checked
 sample by sample.
@@ -13,7 +13,7 @@ sample by sample.
 
 ```
 $ comtrader init
-$ comtrader open ../2-pl4/psrc074.pl4 --as psrc
+$ comtrader open ../3-pl4/psrc074.pl4 --as psrc
 $ comtrader select psrc -a V_BUS3A,V_BUS3B,...      # every channel
 $ comtrader export --comtrade out/psrc074 --freq 60
 wrote out/psrc074.cfg + out/psrc074.dat (16 analog, 0 digital, float32)

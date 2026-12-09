@@ -204,6 +204,16 @@ inline double recordOffset(const app::Project& project, const std::string& recor
     return 0.0;
 }
 
+// A column read in project time: its start moved by the record's alignment
+// offset, so --at, --window and the times reported mean the same instant in
+// every record. (Derived series are stored in the record's own time.)
+inline store::Column readColumnProj(const app::Project& project, const std::string& record,
+                                    const Json& meta, const std::string& channel) {
+    store::Column col = store::readColumn(project.signalsDir() / record, meta, channel);
+    col.start += recordOffset(project, record);
+    return col;
+}
+
 // Names of all registered records.
 inline std::vector<std::string> recordNames(const app::Project& project) {
     std::vector<std::string> names;

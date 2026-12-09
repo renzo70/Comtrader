@@ -307,12 +307,60 @@ private:
                     char esc = text_[pos_++];
                     if (esc == 'n') out += '\n';
                     else if (esc == 't') out += '\t';
+                    else if (esc == 'r') out += '\r';
+                    else if (esc == 'b') out += '\b';
+                    else if (esc == 'f') out += '\f';
+                    else if (esc == 'u') appendUtf8(out, parseCodePoint());
                     else out += esc;
                 } else {
                     out += c;
                 }
             }
             throw std::runtime_error("unterminated JSON string");
+        }
+
+        // \uXXXX, and a surrogate pair \uD83D\uDE00 as one code point
+        unsigned parseHex4() {
+            if (pos_ + 4 > text_.size()) throw std::runtime_error("short JSON \\u escape");
+            unsigned v = 0;
+            for (int k = 0; k < 4; ++k) {
+                const char h = text_[pos_++];
+                v <<= 4;
+                if (h >= '0' && h <= '9') v |= static_cast<unsigned>(h - '0');
+                else if (h >= 'a' && h <= 'f') v |= static_cast<unsigned>(h - 'a' + 10);
+                else if (h >= 'A' && h <= 'F') v |= static_cast<unsigned>(h - 'A' + 10);
+                else throw std::runtime_error("bad JSON \\u escape");
+            }
+            return v;
+        }
+
+        unsigned parseCodePoint() {
+            unsigned cp = parseHex4();
+            if (cp >= 0xD800 && cp <= 0xDBFF && pos_ + 6 <= text_.size() &&
+                text_[pos_] == '\\' && text_[pos_ + 1] == 'u') {
+                pos_ += 2;
+                const unsigned lo = parseHex4();
+                if (lo >= 0xDC00 && lo <= 0xDFFF) cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+            }
+            return cp;
+        }
+
+        static void appendUtf8(std::string& out, unsigned cp) {
+            if (cp < 0x80) {
+                out += static_cast<char>(cp);
+            } else if (cp < 0x800) {
+                out += static_cast<char>(0xC0 | (cp >> 6));
+                out += static_cast<char>(0x80 | (cp & 0x3F));
+            } else if (cp < 0x10000) {
+                out += static_cast<char>(0xE0 | (cp >> 12));
+                out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                out += static_cast<char>(0x80 | (cp & 0x3F));
+            } else {
+                out += static_cast<char>(0xF0 | (cp >> 18));
+                out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+                out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                out += static_cast<char>(0x80 | (cp & 0x3F));
+            }
         }
 
         Json parseNumber() {

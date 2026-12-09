@@ -449,7 +449,17 @@ int plot(const Args& args) {
                         t.xv = xc.values;
                         if (x_label.empty()) x_label = x_ref_ch + (xc.unit.empty() ? "" : "/" + xc.unit);
                         t.i1 = std::min(t.i1, t.xv.size());
-                        for (std::size_t i = 0; i < t.i1; ++i)
+                        // a time window still applies: it picks the rows (an
+                        // impedance's path on the R-X plane over [a,b] only)
+                        if (const std::string w = args.value("--window", ""); !w.empty()) {
+                            const std::vector<std::string> wp = splitCsv(w);
+                            if (wp.size() >= 2 && t.col.sample_rate > 0) {
+                                std::size_t a = 0, b = t.i1;
+                                rangeIndices(t.col, true, std::stod(wp[0]), std::stod(wp[1]), a, b);
+                                t.i0 = a; t.i1 = std::min(b, t.i1);
+                            }
+                        }
+                        for (std::size_t i = t.i0; i < t.i1; ++i)
                             if (std::isfinite(t.xv[i])) { dmin = std::min(dmin, t.xv[i]); dmax = std::max(dmax, t.xv[i]); }
                     } else if (t.col.sample_rate > 0 && t.i1 > 0) {
                         const double step = 1.0 / t.col.sample_rate;
@@ -999,7 +1009,14 @@ int plot(const Args& args) {
                 // Data fills the box below the reserved title/legend line.
                 auto FY = [&](double v) { return ax.asinh ? std::asinh(v / ax.asinh_k) : v; };
                 const double fy0 = FY(ax.ymin), fy1 = FY(ax.ymax);
-                auto AY = [&](double v) { return ay1 - (FY(v) - fy0) / (fy1 - fy0) * (ay1 - drawTop); };
+                // clipped a few axis heights past the box: a value far outside
+                // ylim (a ratio whose divisor falls to zero) would otherwise
+                // overflow Cairo's fixed-point coordinates and erase the trace
+                auto AY = [&](double v) {
+                    const double y = ay1 - (FY(v) - fy0) / (fy1 - fy0) * (ay1 - drawTop);
+                    const double span = 4.0 * (ay1 - drawTop);
+                    return std::clamp(y, drawTop - span, ay1 + span);
+                };
                 // With two scales, each one's numbers and unit take the colour of
                 // the first trace that reads on it: the scale says whose it is.
                 RGB colL{0.2, 0.2, 0.2}, colR{0.2, 0.2, 0.2};

@@ -97,4 +97,4 @@ psrc.V_L3RVTA: abs_max=89.15036 V
 | `run.sh` | every step, from `comtrader init` to the figure |
 | `out/` | the figure, as PNG and PDF |
 
-[`../3-pl4-to-comtrade`](../3-pl4-to-comtrade) converts this run to COMTRADE.
+[`../4-pl4-to-comtrade`](../4-pl4-to-comtrade) converts this run to COMTRADE.
