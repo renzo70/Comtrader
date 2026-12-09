@@ -9,3 +9,5 @@
 *.pl4 binary
 *.f32 binary
 *.f64 binary
+*.cff -text
+*.CFF -text

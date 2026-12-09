@@ -5,7 +5,7 @@ disturbance, whether a relay or a recorder wrote them or a simulation
 produced them, brought into one project, measured, compared, concluded
 on, and drawn.
 
-**Every record, one model.** COMTRADE (IEEE C37.111, 1999 and 2013), the
+**Every record, one model.** COMTRADE (IEEE C37.111, 1991, 1999 and 2013, also the 2013 single `.cff` file), the
 SEL compressed event report (`.CEV`, with the relay's own summary,
 quantities and settings), ATP `.pl4` files (binary and ASCII), and the
 per-channel store written by the CTP transients program are read into one
@@ -35,9 +35,9 @@ does.
 
 **Written from the ground up, on two libraries.** Comtrader is plain
 C++20 and its standard library, plus Cairo (through cairomm) and FreeType
-to draw. Everything else is its own code, about 10,400 lines: the COMTRADE
-reader and writer, the `.CEV` and `.pl4` readers, the JSON it keeps its state in, the
-phasor filters, sequence components, power and impedance, the zip of a store, the
+to draw. Everything else is its own code, about 11,100 lines: the COMTRADE
+reader and writer (also the 2013 single `.cff`), the `.CEV` and `.pl4` readers, the JSON it keeps its state in, the
+phasor filters, sequence components, power and impedance, fault location, the alignment of records by the fault itself, the zip of a store, the
 command line, and the whole plot: axes, ticks, legends, digital bars and
 the band of events. There is no plotting library, no JSON library, no
 numerical library and no Boost. Without Cairo everything but `plot`
@@ -104,16 +104,19 @@ record carries over (`r.VA,VB,VC`).
 
 ```
 comtrader init
-comtrader open relay.cfg --as r       # or relay.cev, run.pl4, a store
+comtrader open relay.cfg --as r       # or relay.cff, relay.cev, run.pl4, a store
 comtrader channels r
 comtrader select r -a VA,VB,VC,IA,IB,IC -d TRIP
 comtrader phasor r.VA --at 0.1 --harmonic 2
 comtrader sequence --abc r.VA,VB,VC --at 0.1
 comtrader impedance --loop ab --v r.VA,VB,VC --i r.IA,IB,IC --at 0.1
 comtrader impedance --loop ab --mho 76 --secondary --v r.VA,VB,VC --i r.IA,IB,IC
+comtrader align --by onset --ch r.IN,s.IN   # two ends, two clocks: the fault sets t = 0
+comtrader locate --loop cg --v r.VA,VB,VC --i r.IA,IB,IC --z1 47.6,84 --z0 113,77 \
+    --length 97 --at 0.045 --remote-v s.VA,VB,VC --remote-i s.IA,IB,IC
 comtrader soe r --summary
 comtrader compare r s --rtol 1e-6
-comtrader export --comtrade out/r --rev 2013
+comtrader export --comtrade out/r --rev 2013   # or --cff out/r.cff
 comtrader plot --spec fig.json -o fig.pdf
 ```
 

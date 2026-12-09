@@ -190,7 +190,7 @@ int align(const Args& args) {
                           << best_tau * 1e3 << " ms, correlation " << best << '\n';
             }
             alignment.put("wave", fits);
-            mode = alignment.getString("mode", "none") == "onset" ? "onset+wave" : "wave";
+            mode = alignment.getString("mode", "none").rfind("onset", 0) == 0 ? "onset+wave" : "wave";
             history = "align --by wave --ch " + args.value("--ch", "");
         } else if (by == "abs-time" || by == "trigger") {
             const std::vector<std::string> records = recordNames(*project);

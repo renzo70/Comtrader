@@ -493,7 +493,9 @@ int plot(const Args& args) {
         const double off_ref = recordOffset(*project, ref_record);
         const double trig = triggerOffset(metaOf(ref_record), trig_ok) + off_ref;
         const bool use_trig = (x_ref == "trigger") && trig_ok;
-        const double tref = xcol ? 0.0 : use_trig ? trig : dmin;
+        // "ref": "zero" -- project time 0 itself (after align --by onset, the
+        // fault inception of every record)
+        const double tref = xcol ? 0.0 : x_ref == "zero" ? 0.0 : use_trig ? trig : dmin;
         double px0, px1;
         if (has_xlim && xcol) { px0 = xlim[0]; px1 = xlim[1]; }
         else if (xcol) { px0 = dmin; px1 = dmax; }
@@ -562,6 +564,31 @@ int plot(const Args& args) {
                         if (v == nullptr) throw std::runtime_error("facts: no " + ref + " in the record's meta");
                         if (v->isString()) {
                             Json holder = Json::object();  // Json has no plain string getter
+                            holder.put("s", *v);
+                            f.v = holder.getString("s", "");
+                        } else {
+                            f.v = num(v->asDouble(0.0));
+                        }
+                    } else if (const std::string file = it.getString("json", ""); !file.empty()) {
+                        // "json": FILE, "path": "a.b.2.c": a value a command wrote
+                        // (locate --json > F), so a result shows without copying it
+                        const Json doc = Json::parseObject(readFile(file));
+                        const Json* v = &doc;
+                        std::string path = it.getString("path", "");
+                        while (v != nullptr && !path.empty()) {
+                            const std::size_t d = path.find('.');
+                            const std::string key = path.substr(0, d);
+                            if (v->isArray()) {
+                                const std::size_t k = static_cast<std::size_t>(std::stoul(key));
+                                v = k < v->arrayItems().size() ? &v->arrayItems()[k] : nullptr;
+                            } else {
+                                v = v->getValue(key);
+                            }
+                            path = d == std::string::npos ? "" : path.substr(d + 1);
+                        }
+                        if (v == nullptr) throw std::runtime_error("facts: no " + it.getString("path", "") + " in " + file);
+                        if (v->isString()) {
+                            Json holder = Json::object();
                             holder.put("s", *v);
                             f.v = holder.getString("s", "");
                         } else {
@@ -784,7 +811,7 @@ int plot(const Args& args) {
         if (!datName.empty()) srcLine += (srcLine.empty() ? "" : "  \xc2\xb7  ") + datName;
         std::string ts = t0_iso.empty() ? std::string("n/a") : t0_iso;  // trim to ms
         if (const auto dot = ts.find('.'); dot != std::string::npos && ts.size() > dot + 4) ts = ts.substr(0, dot + 4);
-        const std::string tsLine = ts + (use_trig ? "  (trigger)" : "  (start)");
+        const std::string tsLine = ts + (x_ref == "zero" ? "  (t = 0)" : use_trig ? "  (trigger)" : "  (start)");
 
         // Header band is optional: a paper figure usually carries the provenance in
         // the LaTeX caption instead, so the user can suppress it entirely.
