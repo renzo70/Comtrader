@@ -425,6 +425,13 @@ read-only y aceptan `--save` (§10).
   que REF (dos registros de un relé).
 - El marco de los fasores gira con el tiempo del proyecto, no con las muestras del registro:
   dos registros alineados dan fasores comparables (antes sólo dentro de un registro).
+- `intervals REC.CH --above X [--as NAME]` (2026-12-09): dónde fluye una corriente; cada tramo
+  empieza y termina en el cruce por cero (o donde pasa la mitad del nivel, si llega antes:
+  el cebado de un arco). Con `--as` queda como digital del registro en
+  `derived_digital.json`, que `allDigitals` junta con los registrados (soe, table, plot).
+- `align` dice qué leía cada reloj en t = 0 y su error contra el primer registro del último
+  `--by onset`. `info` muestra el HDR de un .cff. `locate --ratios CTR,PTR`: Z en ohm
+  secundarios. Facts: `"first"` con `"after"` y `"edge": "fall"`.
 - `locate` (2026-12-09): un extremo (reactancia, Takagi, polarizado por I2 o I0) y dos
   extremos (secuencia negativa por módulos, sin sincronismo; y sincronizado, con registros
   alineados). Z1/Z0 de toda la línea en ohm primarios.

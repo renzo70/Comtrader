@@ -72,7 +72,25 @@ Json reshapeDigital(const std::string& digital_json) {
 
 }  // namespace
 
+namespace {
+Json recordedDigitals(const fs::path& record_dir);
+}
+
+// The record's own digitals, and those derived from its analogs
+// (derived_digital.json, written by `intervals --as`).
 Json allDigitals(const fs::path& record_dir) {
+    Json all = recordedDigitals(record_dir);
+    const fs::path dp = record_dir / "derived_digital.json";
+    if (fs::exists(dp)) {
+        std::ifstream di(dp);
+        const Json d = Json::parseObject(std::string(std::istreambuf_iterator<char>(di), {}));
+        for (const auto& [name, e] : d.objectItems()) all.put(name, e);
+    }
+    return all;
+}
+
+namespace {
+Json recordedDigitals(const fs::path& record_dir) {
     const fs::path meta_path = record_dir / "meta.json";
     if (!fs::exists(meta_path)) return Json::object();
     std::ifstream mi(meta_path);
@@ -114,6 +132,8 @@ Json allDigitals(const fs::path& record_dir) {
     co << c.dump();
     return channels;
 }
+
+}  // namespace
 
 MaterializeResult materialize(const fs::path& record_dir, const Json& meta,
                               const std::string& cfg, const std::string& dat,

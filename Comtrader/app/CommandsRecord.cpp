@@ -372,6 +372,18 @@ int info(const Args& args) {
                 return cli::emit(response, true);
             }
             printInfo(s, std::cout);
+            // the header a .cff carries (HDR): free text from whoever wrote the record
+            if (const Json* src = meta.getValue("source"); src && project) {
+                const fs::path hdr = project->signalsDir() / meta.getString("record", "") / src->getString("hdr", "");
+                if (!src->getString("hdr", "").empty() && fs::exists(hdr)) {
+                    std::cout << "header:\n";
+                    std::istringstream in(readFile(hdr));
+                    for (std::string line; std::getline(in, line);) {
+                        if (!line.empty() && line.back() == '\r') line.pop_back();
+                        std::cout << "  " << line << '\n';
+                    }
+                }
+            }
             return 0;
         }
 

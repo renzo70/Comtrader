@@ -66,9 +66,11 @@ const std::vector<CommandSpec>& catalog() {
          "comtrader phasor REC.CH... [--at t] [--freq f0] [--harmonic h] [--save] | --series [REC.CH...|--abc A,B,C] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
         {"impedance", "Apparent impedance of a loop (ab, bc, ca, ag, bg, cg), at t or as a series",
          "comtrader impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC [--k0 MAG,DEG] [--mho ANG [--memory TAU]] [--secondary] [--at t] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
+        {"intervals", "Where a current flows and where not: pole closes and clears, dead times",
+         "comtrader intervals REC.CH[,CH...] [--above LEVEL] [--as NAME]", true},
         {"locate", "Fault location from one end (reactance, Takagi, I2/I0) or both (negative sequence)",
          "comtrader locate --loop ag|..|ab --v REC.VA,VB,VC --i REC.IA,IB,IC --z1 MAG,DEG [--z0 MAG,DEG] --at t\n"
-         "                 [--length KM] [--prefault t] [--remote-v REC.VA,VB,VC --remote-i REC.IA,IB,IC [--remote-at t]]", true},
+         "                 [--length KM] [--ratios CTR,PTR] [--prefault t] [--remote-v REC.VA,VB,VC --remote-i REC.IA,IB,IC [--remote-at t]]", true},
         {"note", "Append a free-text conclusion to findings.jsonl",
          "comtrader note \"text\" [--refs f2,f3]", true},
         {"export", "Export to CSV / PKG / COMTRADE",
@@ -187,6 +189,9 @@ int main(int argc, char** argv) {
     }
     if (command == "impedance") {
         return commands::impedance(args);
+    }
+    if (command == "intervals") {
+        return commands::intervals(args);
     }
     if (command == "locate") {
         return commands::locate(args);

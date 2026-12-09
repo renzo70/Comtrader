@@ -105,7 +105,8 @@ Complex seq(const Complex& a, const Complex& b, const Complex& c, int k) {
 //   no synchronization, no fault resistance, no zero-sequence data
 //   synchronized: m = Re[(V2A - V2B + Z1 I2B) / (Z1 (I2A + I2B))], which
 //   holds only when the records are aligned (align --by onset)
-// Z1, Z0: the whole line, primary ohms, MAG,DEG; --length gives km.
+// Z1, Z0: the whole line, primary ohms, MAG,DEG (secondary with --ratios
+// CTR,PTR); --length gives km.
 int locate(const Args& args) {
     const bool json = args.json();
     std::optional<Project> project = Project::discover();
@@ -119,13 +120,21 @@ int locate(const Args& args) {
         const auto lit = kLoops.find(loop);
         const std::string usage =
             "usage: locate --loop ag|bg|cg|ab|bc|ca --v REC.VA,VB,VC --i REC.IA,IB,IC --z1 MAG,DEG --z0 MAG,DEG "
-            "--at t [--length KM] [--prefault t] [--remote-v REC.VA,VB,VC --remote-i REC.IA,IB,IC]";
+            "--at t [--length KM] [--ratios CTR,PTR] [--prefault t] [--remote-v REC.VA,VB,VC --remote-i REC.IA,IB,IC]";
         if (lit == kLoops.end() || args.value("--v", "").empty() || args.value("--i", "").empty() ||
             args.value("--z1", "").empty() || args.value("--at", "").empty()) {
             return cli::emit(cli::fail(usage, "locate"), json);
         }
-        const Complex z1 = polarArg(args.value("--z1", ""), "--z1");
-        const Complex z0 = args.value("--z0", "").empty() ? z1 : polarArg(args.value("--z0", ""), "--z0");
+        // --ratios CTR,PTR: Z1 and Z0 as a relay's settings give them, in
+        // secondary ohms; primary = secondary * PTR / CTR
+        double zk = 1.0;
+        if (const std::string r = args.value("--ratios", ""); !r.empty()) {
+            const std::vector<std::string> p = splitCsv(r);
+            if (p.size() != 2) throw std::runtime_error("--ratios needs CTR,PTR");
+            zk = std::stod(p[1]) / std::stod(p[0]);
+        }
+        const Complex z1 = zk * polarArg(args.value("--z1", ""), "--z1");
+        const Complex z0 = args.value("--z0", "").empty() ? z1 : zk * polarArg(args.value("--z0", ""), "--z0");
         const double length = std::stod(args.value("--length", "0"));
         const double t = std::stod(args.value("--at", ""));
         const std::string pre = args.value("--prefault", "");

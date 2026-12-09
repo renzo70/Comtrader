@@ -525,17 +525,23 @@ int plot(const Args& args) {
         int factCols = 4;
         if (const Json* fj = spec.getValue("facts"); fj && fj->isObject()) {
             factCols = std::max(1, static_cast<int>(fj->getDouble("columns", 4.0)));
-            auto firstRise = [&](const std::string& ref) {
+            // the first edge of a digital (a rise, or a fall with fall=true)
+            // after the project time `after`
+            auto firstEdge = [&](const std::string& ref, double after, bool fall) {
                 const ChannelRef r = parseRef(*project, ref);
                 const Json dig = store::allDigitals(project->signalsDir() / r.record);
                 const Json* d = dig.getValue(r.channel);
                 if (d == nullptr) throw std::runtime_error("facts: unknown digital channel " + ref);
+                const double off = recordOffset(*project, r.record);
                 if (const Json* tr = d->getValue("transitions"); tr && tr->isArray())
                     for (const Json& q : tr->arrayItems())
-                        if (q.isArray() && q.arrayItems().size() >= 2 && q.arrayItems()[1].asDouble(0.0) != 0.0)
-                            return q.arrayItems()[0].asDouble(0.0) + recordOffset(*project, r.record);
-                throw std::runtime_error("facts: " + ref + " never goes to 1");
+                        if (q.isArray() && q.arrayItems().size() >= 2 &&
+                            (q.arrayItems()[1].asDouble(0.0) != 0.0) != fall &&
+                            q.arrayItems()[0].asDouble(0.0) + off > after)
+                            return q.arrayItems()[0].asDouble(0.0) + off;
+                throw std::runtime_error("facts: " + ref + (fall ? " never goes to 0" : " never goes to 1"));
             };
+            auto firstRise = [&](const std::string& ref) { return firstEdge(ref, -1e300, false); };
             if (const Json* items = fj->getValue("items"); items && items->isArray()) {
                 for (const Json& it : items->arrayItems()) {
                     Fact f;
@@ -595,7 +601,10 @@ int plot(const Args& args) {
                             f.v = num(v->asDouble(0.0));
                         }
                     } else if (const std::string ref = it.getString("first", ""); !ref.empty()) {
-                        f.v = num((firstRise(ref) - tref) * scale);
+                        // "after": t (project seconds), "edge": "fall": the first
+                        // edge of that kind after t (a reclose, a second clearing)
+                        const double after = it.contains("after") ? it.getDouble("after", 0.0) : -1e300;
+                        f.v = num((firstEdge(ref, after, it.getString("edge", "rise") == "fall") - tref) * scale);
                     } else if (const std::string ref = it.getString("phasor", ""); !ref.empty()) {
                         const ChannelRef r = parseRef(*project, ref);
                         const store::Column col = readColumnProj(*project, r.record, metaOf(r.record), r.channel);

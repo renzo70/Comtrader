@@ -1,6 +1,7 @@
 #include "app/Commands.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <exception>
 #include <iostream>
 #include <limits>
@@ -117,6 +118,7 @@ int align(const Args& args) {
                 onsets.put(cr.record, o);
             }
             alignment.put("onsets", onsets);
+            alignment.put("clock_reference", parseRef(*project, refs.front()).record);
             mode = "onset";
             history = "align --by onset --ch " + args.value("--ch", "");
         } else if (by == "wave") {
@@ -239,8 +241,38 @@ int align(const Args& args) {
             return cli::emit(response, true);
         }
         std::cout << "alignment: " << mode << '\n';
+        // what each record's clock read at t = 0, and how far from the first
+        // record named in --ch (the reference): the clocks' errors, measured
+        // the clocks are compared with the first record of the last --by onset
+        std::string ref_rec = alignment.getString("clock_reference", "");
+        if (const std::vector<std::string> c = splitCsv(args.value("--ch", "")); ref_rec.empty() && !c.empty())
+            ref_rec = parseRef(*project, c.front()).record;
+        auto clockAt0 = [&](const std::string& rec, double off) {
+            const Json meta = metaFromStore(*project, rec);
+            const Json* ts = meta.getValue("timestamps");
+            const double first = ts ? parseTimestamp(ts->getString("first_sample", "")) : 0.0;
+            return first > 0 ? first - off : 0.0;
+        };
+        const double ref_clock = ref_rec.empty() || !offsets.contains(ref_rec)
+                                     ? 0.0 : clockAt0(ref_rec, offsets.getValue(ref_rec)->asDouble(0.0));
         for (const auto& [rec, off] : offsets.objectItems()) {
-            std::cout << "  " << rec << ": " << off.asDouble() << " s\n";
+            std::cout << "  " << rec << ": " << off.asDouble() << " s";
+            if (mode != "manual" && mode != "trigger" && mode != "abs-time") {
+                const double c = clockAt0(rec, off.asDouble());
+                if (c > 0) {
+                    std::cout << "; its clock at t = 0: " << isoFromEpoch(c);
+                    if (ref_clock > 0 && rec != ref_rec) {
+                        char b[64];
+                        const double d = c - ref_clock;
+                        if (std::abs(d) >= 86400.0)
+                            std::snprintf(b, sizeof b, " (%+.1f days from %s)", d / 86400.0, ref_rec.c_str());
+                        else
+                            std::snprintf(b, sizeof b, " (%+.4f s from %s)", d, ref_rec.c_str());
+                        std::cout << b;
+                    }
+                }
+            }
+            std::cout << '\n';
         }
         return 0;
     } catch (const std::exception& ex) {
