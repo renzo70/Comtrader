@@ -40,7 +40,7 @@ output with one script (`run.sh`), and keeps that output beside it.
 
 | | |
 |---|---|
-| [**1. A COMTRADE record**](examples/1-comtrade): a phase-a-to-ground fault recorded by a SEL-421, read and measured. Comtrader's cosine-filter phasors give the values the relay reported (1733 A and 63.32 kV against 1732 A and 63.32 kV), and the figure lines up the waveforms with the relay's elements. | ![](examples/1-comtrade/out/sel421_ag_fault.png) |
+| [**1. A COMTRADE record**](examples/1-comtrade): a phase-a-to-ground fault recorded by a SEL-421, read and measured. Comtrader's cosine-filter phasors give the values the relay reported (1733 A and 63.32 kV against 1732 A and 63.32 kV), and its sequence of events, twelve of its 360 digital channels from fault identification to the three poles open, lines up with the waveforms. | ![](examples/1-comtrade/out/sel421_ag_fault.png) |
 | [**2. An ATP `.pl4` file**](examples/2-pl4): the IEEE PSRC 074 system with a ground fault, read from ATP's binary `.pl4` file and measured: the CT and CCVT secondaries against their primaries, and what reaches the relay in sequence components. | ![](examples/2-pl4/out/psrc074.png) |
 | [**3. From `.pl4` to COMTRADE**](examples/3-pl4-to-comtrade): the same run converted to a COMTRADE record and checked: all 16 channels identical to the `.pl4`, sample by sample. | |
 

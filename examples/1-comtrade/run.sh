@@ -10,7 +10,7 @@ rm -rf .comtrader out && mkdir out
 $ct init
 $ct open sel421_ag_fault.cfg --as sel
 $ct info sel
-$ct select sel -a IAW,IBW,ICW,VAY,VBY,VCY -d 32GF,Z1G,TRIP,52AA1
+$ct select sel -a IAW,IBW,ICW,VAY,VBY,VCY -d FIDEN,FSA,32GF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO
 
 # phasors before the fault (one cycle, full DFT)
 $ct phasor sel.IAW,VAY --at 0.06

@@ -49,27 +49,71 @@ ms→trig  sel.IAW_mag [A]  sel.VAY_mag [kV]
 One cycle after the fault the filter settles at 1733–1741 A and 63.32–63.39 kV:
 the relay's 1732 A and 63.32 kV.
 
-## The elements, in order
+## The sequence of events
+
+Besides its 14 analog channels the record carries 360 digital ones: the
+relay's Relay Word bits (its elements, logic and contacts), each 0 or 1 at
+every sample. `soe` (sequence of events) lists every change of state of the
+selected digital channels, in time order, with the time from the start of
+the record. It is the relay's own account of what it decided and when. For
+twelve of them:
 
 ```
+$ comtrader select sel -d FIDEN,FSA,32GF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO
 $ comtrader soe sel
-0.0995  sel.32GF -> 1        forward ground direction
-0.102   sel.TRIP -> 1        trip
-0.102   sel.Z1G -> 1         zone 1, ground
-0.192   sel.52AA1 -> 0       breaker pole a open
-...                          (32GF and Z1G drop out and chatter once)
-0.342   sel.TRIP -> 0
+0.097  sel.FIDEN -> 1
+0.0995  sel.32GF -> 1
+0.102  sel.Z1G -> 1
+0.102  sel.TRIP -> 1
+0.102  sel.OUT101 -> 1
+0.102  sel.FSA -> 1
+0.102  sel.KEY -> 1
+0.188  sel.IN101 -> 0
+0.192  sel.52AA1 -> 0
+0.192  sel.52AB1 -> 0
+0.192  sel.52AC1 -> 0
+0.207  sel.32GF -> 0
+...
+0.2245  sel.3PO -> 1
+0.342  sel.OUT101 -> 0
+0.342  sel.TRIP -> 0
 ```
 
-The trigger is the trip (0.102 s from the start of the record): in the
-figure the time is counted from it, and the breaker's auxiliary contact
-reports the pole open 90 ms later.
+Read in order, with the time from the trip (the record's trigger), as the
+figure gives it:
+
+| ms | channel | what it is |
+|---:|---|---|
+| −4.8 | FIDEN ↑ | fault identification logic picks up |
+| −2.3 | 32GF ↑ | ground directional element: the fault is forward |
+| 0.2 | Z1G ↑ | zone 1 ground distance element |
+| 0.2 | FSA ↑ | the fault is identified as phase a to ground |
+| 0.2 | TRIP ↑ | trip; the output contact OUT101 closes with it |
+| 0.2 | KEY ↑ | permissive signal keyed to the remote end |
+| 86.2 | IN101 ↓ | a control input, wired at the station, drops |
+| 90.2 | 52A a, b, c ↓ | the breaker's auxiliary contacts: all three poles open |
+| 122.7 | 3PO ↑ | the relay declares the three poles open |
+| 240.2 | TRIP ↓ | the trip resets (after the window of the figure) |
+
+From the trigger to the breaker open, 90 ms: 4.5 cycles. After the poles
+open, 32GF, Z1G and KEY drop out, chatter once at 107.7 ms, and drop out
+for good at 110.2 ms.
+
+`soe --window a,b` keeps the events in a window, `--first` only the
+first, `--ch` some of the channels. With every digital channel selected
+the record holds 109 changes.
+
+In the figure, each digital channel is a bar while it is 1. The line
+above the bars is the same sequence of events: the channels marked in
+`fig.json` (`"mark": "first"`, their first change in the window) with the
+direction of the change and the time from the trigger in ms, and a dashed
+line through every axis at each one.
 
 ## Files
 
 | file | what it is |
 |---|---|
 | `sel421_ag_fault.cfg`, `.dat` | the record (COMTRADE 1999, binary) |
-| `fig.json` | the figure: axes, channels, colours |
+| `fig.json` | the figure: axes, channels, colours, which changes are marked |
 | `run.sh` | every step, from `comtrader init` to the figure |
 | `out/` | the figure, as PNG and PDF |

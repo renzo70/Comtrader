@@ -500,6 +500,10 @@ ls *.cfg | xargs -n1 comtrader info --json
   todos los ejes en x (unidades del eje x mostrado) y su rótulo girado sobre el primer eje, en una banda reservada.
 - **Marcas del eje y** (spec, por eje): `"scale"` multiplica lo mostrado (V → pu) y las marcas se
   eligen redondas en esa unidad; `"ystep"` fija su separación en la misma unidad (0,5 pu).
+- **Marcas de la secuencia de eventos** (spec, por señal digital): `"mark": true` marca todos
+  sus cambios en la ventana; `"first"` solo el primero; `"rise"`/`"fall"` solo esos flancos. Cada
+  marca va a la banda sobre las barras (`TRIP↑:0.2`, ms desde el trigger) y traza una línea
+  punteada por todos los ejes, cortada donde cruzaría el texto de la banda.
 - **Ganancia por señal** (spec, por señal): `"gain": 2000` multiplica esa señal sola, antes de la
   escala del eje: refiere el secundario de un CT o de un CCVT a su primario, sobre la misma traza.
 - **Eje x por columna** (spec `"x": {"column": "hz", "label": "f/Hz"}`): cada traza toma sus

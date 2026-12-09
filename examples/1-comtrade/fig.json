@@ -2,7 +2,7 @@
  "header": false,
  "page": {
   "width": 520,
-  "height": 400
+  "height": 560
  },
  "axes": [
   {
@@ -56,31 +56,79 @@
   },
   {
    "type": "digital",
-   "height": 0.6,
+   "height": 1.5,
    "signals": [
+    {
+     "ref": "sel.FIDEN",
+     "label": "FIDEN",
+     "color": "#7D3C98",
+     "mark": "first"
+    },
+    {
+     "ref": "sel.FSA",
+     "label": "FSA",
+     "color": "#7D3C98",
+     "mark": false
+    },
     {
      "ref": "sel.32GF",
      "label": "32GF",
      "color": "#7D3C98",
-     "mark": false
+     "mark": "first"
     },
     {
      "ref": "sel.Z1G",
      "label": "Z1G",
      "color": "#B9770E",
-     "mark": false
+     "mark": "first"
     },
     {
      "ref": "sel.TRIP",
      "label": "TRIP",
-     "color": "#444444",
-     "mark": true
+     "color": "#333333",
+     "mark": "first"
+    },
+    {
+     "ref": "sel.OUT101",
+     "label": "OUT101",
+     "color": "#333333",
+     "mark": false
+    },
+    {
+     "ref": "sel.KEY",
+     "label": "KEY",
+     "color": "#1F618D",
+     "mark": "first"
+    },
+    {
+     "ref": "sel.IN101",
+     "label": "IN101",
+     "color": "#555555",
+     "mark": "first"
     },
     {
      "ref": "sel.52AA1",
      "label": "52A a",
      "color": "#C0392B",
-     "mark": true
+     "mark": "first"
+    },
+    {
+     "ref": "sel.52AB1",
+     "label": "52A b",
+     "color": "#2E86C1",
+     "mark": false
+    },
+    {
+     "ref": "sel.52AC1",
+     "label": "52A c",
+     "color": "#239B56",
+     "mark": false
+    },
+    {
+     "ref": "sel.3PO",
+     "label": "3PO",
+     "color": "#333333",
+     "mark": "first"
     }
    ]
   }

@@ -149,7 +149,10 @@ struct LTrace { std::string label; RGB color; double width; std::string dash; st
                 std::vector<double> xv;
               };
 // A resolved digital trace (transition times in project time).
-struct LDig { std::string label; RGB color; int initial = 0; std::vector<std::pair<double, int>> trans; double d0 = 0, d1 = 0; bool mark = false; };
+struct LDig { std::string label; RGB color; int initial = 0; std::vector<std::pair<double, int>> trans; double d0 = 0, d1 = 0; bool mark = false;
+    // which changes it marks: "all" (true), "first" (the first change in the
+    // window), "rise" or "fall" (only those edges)
+    std::string markMode = "all"; };
 
 struct LAxis {
     std::string type, ylabel, title;
@@ -391,6 +394,12 @@ int plot(const Args& args) {
                     LDig d;
                     d.label = label; d.color = col;
                     d.mark = sj.getBool("mark", false);
+                    if (const std::string m = sj.getString("mark", ""); !m.empty()) {
+                        if (m != "all" && m != "first" && m != "rise" && m != "fall")
+                            throw std::runtime_error("\"mark\" is true, false, \"first\", \"rise\" or \"fall\" (" + label + ")");
+                        d.mark = true;
+                        d.markMode = m;
+                    }
                     for (const std::string& m : soeList) if (m == ch || m == ref || refIs(*project, m, rec, ch)) { d.mark = true; break; }
                     d.initial = static_cast<int>(s->getDouble("initial", 0.0));
                     if (const Json* tr = s->getValue("transitions"); tr && tr->isArray()) {
@@ -528,7 +537,7 @@ int plot(const Args& args) {
 
         // Sequence of events (SOE): the binaries listed in --soe (or spec
         // "mark": true) contribute ALL their in-window transitions (rising and
-        // falling). Events at the same instant group together; each instant gets
+        // falling); "mark": "first" only the first, "rise"/"fall" only those edges. Events at the same instant group together; each instant gets
         // one index, one dashed reference line, and one entry in a single
         // horizontal SOE line above the digital strip. Times are shown relative to
         // the reference (--ref-mark CH, else the trigger) so they stay meaningful
@@ -558,8 +567,12 @@ int plot(const Args& args) {
                         if (tt <= px0) { state = st; continue; }
                         if (tt >= px1) break;
                         const int edge = (state == 0 && st != 0) ? +1 : (state != 0 && st == 0) ? -1 : 0;
-                        if (edge != 0) evts.push_back({tt, d.label, d.color, edge});
                         state = st;
+                        if (edge == 0) continue;
+                        if (d.markMode == "rise" && edge < 0) continue;
+                        if (d.markMode == "fall" && edge > 0) continue;
+                        evts.push_back({tt, d.label, d.color, edge});
+                        if (d.markMode == "first") break;
                     }
                 }
         std::sort(evts.begin(), evts.end(), [](const SoeEvt& a, const SoeEvt& b) { return a.t < b.t; });
@@ -1275,14 +1288,6 @@ int plot(const Args& args) {
                 cr->set_source_rgba(0.30, 0.30, 0.30, 0.85); cr->set_line_width(1.1 * lw);
                 cr->move_to(x, areaTop); cr->line_to(x, areaBot); cr->stroke();
             }
-            // One dashed line per distinct instant.
-            for (const Instant& in : instants) {
-                const double x = Xg(in.t);
-                cr->set_source_rgba(0.30, 0.30, 0.30, 0.6); cr->set_line_width(0.8 * lw);
-                cr->set_dash(std::vector<double>{3.0 * lw, 3.0 * lw}, 0.0);
-                cr->move_to(x, areaTop); cr->line_to(x, areaBot); cr->stroke();
-                cr->unset_dash();
-            }
             auto arrow = [](int e) { return e > 0 ? "\xe2\x86\x91" : "\xe2\x86\x93"; };  // up / down
             auto relStr = [&](double tproj) {
                 double v = (tproj - T0) * scale;
@@ -1296,7 +1301,20 @@ int plot(const Args& args) {
                 flat += evts[i].sig + arrow(evts[i].edge) + ":" + relStr(evts[i].t);
             }
             useSans();
-            cr->set_font_size(fitSize(flat, fLab, areaR - areaL));
+            const double fSoe = fitSize(flat, fLab, areaR - areaL);
+            cr->set_font_size(fSoe);
+            // One dashed line per distinct instant, broken where it would
+            // cross the band's text.
+            const double gapTop = soeBandY - 1.05 * fSoe, gapBot = soeBandY + 0.40 * fSoe;
+            for (const Instant& in : instants) {
+                const double x = Xg(in.t);
+                cr->set_source_rgba(0.30, 0.30, 0.30, 0.6); cr->set_line_width(0.8 * lw);
+                cr->set_dash(std::vector<double>{3.0 * lw, 3.0 * lw}, 0.0);
+                cr->move_to(x, areaTop); cr->line_to(x, gapTop);
+                cr->move_to(x, gapBot); cr->line_to(x, areaBot);
+                cr->stroke();
+                cr->unset_dash();
+            }
             double sx = areaL;
             auto tok = [&](const std::string& s, RGB c) {
                 Cairo::TextExtents te; cr->get_text_extents(s, te);
