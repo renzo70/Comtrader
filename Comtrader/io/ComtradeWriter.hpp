@@ -41,6 +41,11 @@ struct WriteRecord {
 void writeComtrade(const std::string& prefix, const WriteRecord& record,
                    const std::string& dat_format, std::string& cfg_out, std::string& dat_out);
 
+// Write one C37.111-2013 combined file (.cff): CFG, INF, HDR and the samples
+// in binary (float32 or int16), in that order. `hdr` is free text.
+void writeCff(const std::string& path, const WriteRecord& record, const std::string& dat_format,
+              const std::string& hdr);
+
 }  // namespace io
 
 #endif  // COMTRADER_IO_COMTRADEWRITER_HPP

@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -54,7 +55,9 @@ std::vector<int> reconstruct(const Json& sig, long n, double step) {
     std::size_t tp = 0;
     for (long i = 0; i < n; ++i) {
         const double t = i * step;
-        while (tp < trs.size() && trs[tp].t <= t + 1e-9) { cur = trs[tp].s; ++tp; }
+        // a transition belongs to its nearest sample: a time a hair late must
+        // not move it one sample on, nor swallow a one-sample pulse
+        while (tp < trs.size() && trs[tp].t <= t + 0.5 * step) { cur = trs[tp].s; ++tp; }
         states[i] = cur;
     }
     return states;
@@ -168,8 +171,12 @@ int exportCmd(const Args& args) {
         return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "export"), json);
     }
     try {
-        const std::string record = activeRecord(*project);
+        // the record named, else the active one
+        const std::vector<std::string> pos = args.positionals(
+            {"--comtrade", "--cff", "--csv", "--pkg", "--rev", "--dat", "--freq", "--hdr"});
+        const std::string record = pos.empty() ? activeRecord(*project) : pos.front();
         if (record.empty()) return cli::emit(cli::fail("no active record", "export"), json);
+        if (!hasRecord(*project, record)) return cli::emit(cli::fail("record not found: " + record, "export"), json);
         const Json meta = metaFromStore(*project, record);
         const fs::path store_dir = project->signalsDir() / record;
 
@@ -188,6 +195,27 @@ int exportCmd(const Args& args) {
             if (json) return cli::emit(response, true);
             std::cout << "wrote " << cfg_out << " + " << dat_out << " (" << rec.analog.size()
                       << " analog, " << rec.digital.size() << " digital, " << dat << ")\n";
+            return 0;
+        }
+
+        if (const std::string file = args.value("--cff", ""); !file.empty()) {
+            const std::string dat = args.value("--dat", "float32");
+            const io::WriteRecord rec = gather(*project, record, meta, "2013", args.value("--freq", ""));
+            std::string hdr;
+            if (const std::string h = args.value("--hdr", ""); !h.empty()) {
+                std::ifstream in(h, std::ios::binary);
+                if (!in.is_open()) return cli::emit(cli::fail("cannot read " + h, "export"), json);
+                hdr.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            }
+            io::writeCff(file, rec, dat, hdr);
+            Json response = cli::ok();
+            response.put("cff", file);
+            response.put("analog", static_cast<double>(rec.analog.size()));
+            response.put("digital", static_cast<double>(rec.digital.size()));
+            response.put("format", dat);
+            if (json) return cli::emit(response, true);
+            std::cout << "wrote " << file << " (" << rec.analog.size() << " analog, " << rec.digital.size()
+                      << " digital, " << dat << ")\n";
             return 0;
         }
 

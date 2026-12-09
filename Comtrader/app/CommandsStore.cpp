@@ -103,9 +103,9 @@ int select(const Args& args) {
     }
 
     try {
-        const std::vector<std::string> analog =
+        std::vector<std::string> analog =
             splitCsv(args.value("-a", args.value("--analog", "")));
-        const std::vector<std::string> digital =
+        std::vector<std::string> digital =
             splitCsv(args.value("-d", args.value("--digital", "")));
         if (analog.empty() && digital.empty()) {
             return cli::emit(cli::fail("nothing to select: use -a and/or -d", "select"), json);
@@ -133,6 +133,24 @@ int select(const Args& args) {
         const Json* meta_analog = meta.getValue("analog");
         const Json* meta_digital_channels =
             meta.getValue("digital") ? meta.getValue("digital")->getValue("channels") : nullptr;
+        // "all": every channel of the catalog, in the record's own order
+        auto everyChannel = [](const Json* catalog, const char* index_key) {
+            std::vector<std::pair<double, std::string>> order;
+            if (catalog != nullptr) {
+                for (const auto& [name, e] : catalog->objectItems()) {
+                    const Json* c = e.getValue("comtrade");
+                    const double idx = c ? c->getDouble(index_key, 0.0) : 0.0;
+                    order.emplace_back(idx, name);
+                }
+            }
+            std::stable_sort(order.begin(), order.end(),
+                             [](const auto& x, const auto& y) { return x.first < y.first; });
+            std::vector<std::string> names;
+            for (auto& o : order) names.push_back(o.second);
+            return names;
+        };
+        if (analog.size() == 1 && analog.front() == "all") analog = everyChannel(meta_analog, "an");
+        if (digital.size() == 1 && digital.front() == "all") digital = everyChannel(meta_digital_channels, "dn");
         for (const auto& ch : analog) {
             if (meta_analog == nullptr || !meta_analog->contains(ch)) {
                 return cli::emit(cli::fail("unknown analog channel: " + ch, "select"), json);

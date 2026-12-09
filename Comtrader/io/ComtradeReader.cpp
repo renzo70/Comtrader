@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -75,6 +78,73 @@ RecordPaths ComtradeReader::resolve(const std::string& input) {
     paths.stem = stem;
     paths.cfg = cfg;
     paths.dat = findSibling(stem, ".dat");
+    return paths;
+}
+
+bool ComtradeReader::isCff(const std::string& path) {
+    return lower(fs::path(path).extension().string()) == ".cff";
+}
+
+RecordPaths ComtradeReader::splitCff(const std::string& path, const std::string& out_stem) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) throw std::runtime_error("cannot read " + path);
+    const std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string mark = "--- file type:";
+    auto startsHere = [&](std::size_t pos) {
+        if (all.compare(pos, mark.size(), mark) == 0) return true;
+        std::string head = all.substr(pos, mark.size());  // the case is not fixed
+        return lower(head) == mark;
+    };
+    // next section line at or after `from`, at the start of a line
+    auto nextMark = [&](std::size_t from) {
+        for (std::size_t p = from; p < all.size(); ) {
+            if (startsHere(p)) return p;
+            const std::size_t nl = all.find('\n', p);
+            if (nl == std::string::npos) break;
+            p = nl + 1;
+        }
+        return std::string::npos;
+    };
+    RecordPaths paths;
+    paths.stem = out_stem;
+    std::size_t pos = nextMark(0);
+    if (pos == std::string::npos) throw std::runtime_error(path + ": no '--- file type:' section");
+    bool have_cfg = false, have_dat = false;
+    while (pos != std::string::npos && pos < all.size()) {
+        const std::size_t nl = all.find('\n', pos);
+        std::string head = all.substr(pos, (nl == std::string::npos ? all.size() : nl) - pos);
+        while (!head.empty() && (head.back() == '\r' || head.back() == ' ')) head.pop_back();
+        const std::string h = lower(head);
+        const std::size_t body = nl == std::string::npos ? all.size() : nl + 1;
+        std::size_t end;
+        std::string kind;
+        if (h.find("dat") != std::string::npos && h.find("ascii") == std::string::npos) {
+            // binary samples: the header gives the byte count, the bytes may hold anything
+            const std::size_t colon = h.rfind(':');
+            long count = -1;
+            if (colon != std::string::npos && colon > mark.size()) count = std::atol(h.c_str() + colon + 1);
+            if (count < 0) throw std::runtime_error(path + ": a binary DAT section without its byte count");
+            end = std::min(all.size(), body + static_cast<std::size_t>(count));
+            kind = "dat";
+        } else {
+            end = nextMark(body);
+            if (end == std::string::npos) end = all.size();
+            kind = h.find("cfg") != std::string::npos ? "cfg"
+                 : h.find("inf") != std::string::npos ? "inf"
+                 : h.find("hdr") != std::string::npos ? "hdr"
+                 : h.find("dat") != std::string::npos ? "dat" : "";
+        }
+        if (!kind.empty() && (end > body || kind == "cfg" || kind == "dat")) {
+            const std::string file = out_stem + "." + kind;
+            std::ofstream out(file, std::ios::binary);
+            out.write(all.data() + body, static_cast<std::streamsize>(end - body));
+            if (kind == "cfg") { paths.cfg = file; have_cfg = true; }
+            if (kind == "dat") { paths.dat = file; have_dat = true; }
+        }
+        pos = end < all.size() ? nextMark(end) : std::string::npos;
+    }
+    if (!have_cfg) throw std::runtime_error(path + ": no CFG section");
+    if (!have_dat) throw std::runtime_error(path + ": no DAT section");
     return paths;
 }
 

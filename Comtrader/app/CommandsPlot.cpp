@@ -773,8 +773,12 @@ int plot(const Args& args) {
         std::string cfgName, datName;
         if (const Json* src = metaOf(ref_record).getValue("source")) {
             cfgName = fs::path(src->getString("cfg", "")).filename().string();
-            if (cfgName.empty()) cfgName = fs::path(src->getString("file", "")).filename().string();  // a .CEV
-            datName = fs::path(src->getString("dat", "")).filename().string();
+            if (const std::string cff = src->getString("cff", ""); !cff.empty()) {
+                cfgName = fs::path(cff).filename().string();
+                src = nullptr;  // one file: no separate .dat to name
+            }
+            if (src && cfgName.empty()) cfgName = fs::path(src->getString("file", "")).filename().string();  // a .CEV
+            if (src) datName = fs::path(src->getString("dat", "")).filename().string();
         }
         std::string srcLine = cfgName;
         if (!datName.empty()) srcLine += (srcLine.empty() ? "" : "  \xc2\xb7  ") + datName;

@@ -157,14 +157,15 @@ public:
         if (std::holds_alternative<double>(value_)) {
             // JSON has no NaN or infinity: an undefined number is null
             if (!std::isfinite(std::get<double>(value_))) return "null";
-            std::string out = std::to_string(std::get<double>(value_));
-            while (out.size() > 1 && out.back() == '0') {
-                out.pop_back();
+            // the shortest text that reads back as the same double: a scale
+            // factor of 0.00883883476 must not come back as 0.008839
+            const double v = std::get<double>(value_);
+            char b[32];
+            for (int p = 1; p <= 17; ++p) {
+                std::snprintf(b, sizeof b, "%.*g", p, v);
+                if (std::strtod(b, nullptr) == v) break;
             }
-            if (!out.empty() && out.back() == '.') {
-                out.pop_back();
-            }
-            return out;
+            return b;
         }
         if (std::holds_alternative<std::string>(value_)) {
             return quote(std::get<std::string>(value_));

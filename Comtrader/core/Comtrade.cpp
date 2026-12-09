@@ -1203,6 +1203,13 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
     const double absolute_end = reference_offset + window_end;
     const bool use_window = window_start != 0.0 || window_end != 0.0;
 
+    // C37.111: with one nonzero sample rate the time of sample n is n/samp,
+    // the .dat stamp only backs it up. A recorder may truncate its stamps
+    // (347 us for 347.2): read from them, the digitals drift off the analogs.
+    const bool by_rate = nrates == 1 && samp > 0;
+    auto sampleTime = [&](int index, double stamp) {
+        return by_rate ? index / samp : stamp * 1e-6 * timemult;
+    };
     auto in_window = [&](double now_time) {
         if (!use_window) {
             return true;
@@ -1210,6 +1217,10 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
         return now_time >= absolute_start && now_time <= absolute_end;
     };
 
+    // the text between the .dat and the store keeps every digit: at the
+    // stream's 6 a value lost float32 precision and a transition its sample
+    analog_output.precision(17);
+    digital_output.precision(17);
     analog_output << "sample,time,relative_time";
     for (const auto& name : analog_names) {
         analog_output << ',' << name;
@@ -1286,7 +1297,7 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
                 getline(ss, token, ',');
                 const int sample_number = stoi(token);
                 getline(ss, token, ',');
-                const double now_time = stod(token) * 1e-6 * timemult;
+                const double now_time = sampleTime(sample, stod(token));
 
                 vector<double> analog_values(A, 0.0);
                 for (int j = 0; j < A; ++j) {
@@ -1317,7 +1328,7 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
                 if (!fileDAT) {
                     break;
                 }
-                const double now_time = ibuff * 1e-6 * timemult;
+                const double now_time = sampleTime(sample, ibuff);
 
                 vector<double> analog_values(A, 0.0);
                 for (int j = 0; j < A; ++j) {

@@ -25,6 +25,13 @@ public:
 
     // Build the meta.json model for `record_name` from the given .cfg/stem.
     static Json readMeta(const std::string& input, const std::string& record_name);
+
+    // A C37.111-2013 combined file (.cff)?
+    static bool isCff(const std::string& path);
+
+    // Split a .cff into <out_stem>.cfg/.dat (and .hdr/.inf when not empty);
+    // returns the file set of the parts.
+    static RecordPaths splitCff(const std::string& path, const std::string& out_stem);
 };
 
 }  // namespace io

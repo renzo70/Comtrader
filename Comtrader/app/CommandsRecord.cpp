@@ -283,6 +283,24 @@ int open(const Args& args) {
                 opened_path = file;
                 if (const double bad = meta.getValue("source")->getDouble("checksum_errors", 0.0); bad > 0)
                     std::cerr << "warning: " << file << ": " << bad << " lines fail their checksum\n";
+            } else if (ComtradeReader::isCff(file)) {
+                // a 2013 combined file: its sections go into the store as cfg/dat/hdr
+                alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;
+                const fs::path record_dir = project->signalsDir() / alias;
+                fs::create_directories(record_dir);
+                const RecordPaths paths = ComtradeReader::splitCff(file, (record_dir / "source").string());
+                meta = ComtradeReader::readMeta(paths.cfg, alias);
+                if (const Json* s = meta.getValue("source")) {
+                    Json src = *s;
+                    src.put("cff", file);
+                    if (fs::exists(record_dir / "source.hdr")) src.put("hdr", "source.hdr");
+                    meta.put("source", src);
+                }
+                entry.put("stem", paths.stem);
+                entry.put("cfg", paths.cfg);
+                entry.put("dat", paths.dat);
+                entry.put("cff", file);
+                opened_path = file;
             } else if (io::Pl4Reader::matches(file)) {
                 // pl4 is a single-file record (no siblings)
                 alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;

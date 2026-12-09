@@ -14,19 +14,20 @@ using namespace std;
 class cfg_analog {
 
 private:
-    int An;
+    int An = 0;
     string ch_id;
     string ph;
     string ccbm;
     string uu;
-    double a;
-    double b;
-    double skew;
-    double min;
-    double max;
-    double primary;
-    double secondary;
-    char PS;
+    double a = 1.0;
+    double b = 0.0;
+    double skew = 0.0;
+    double min = 0.0;
+    double max = 0.0;
+    // a 1991 line has no ratio and no P/S: 1:1, unknown
+    double primary = 1.0;
+    double secondary = 1.0;
+    char PS = '\0';
 //	vector<int> values;
 
 public:

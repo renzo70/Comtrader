@@ -415,6 +415,16 @@ read-only y aceptan `--save` (§10).
   lazo (constante `--memory`, 16 ciclos por defecto); m > 0 adelante, m < 0 atrás. Una serie,
   `m<LAZO>` (mAB). `--secondary` pasa a ohmios secundarios con las razones del cfg. Los m que
   el relé guarda (en su .CEV) no vienen en el COMTRADE: estos se calculan.
+- CFF (2026-12-09): `export [REC] --cff X.cff [--dat int16|float32] [--hdr TEXTO]` escribe
+  el archivo único de C37.111-2013 (secciones CFG, INF, HDR, `DAT BINARY|FLOAT32: n`);
+  `open X.cff` lo parte en `source.cfg/.dat/.hdr` dentro del store y lo lee como COMTRADE.
+  `select -a all -d all` toma todo el catálogo en el orden del registro.
+- Tiempo de una muestra (2026-12-09): con una sola tasa no nula, la muestra n está en n/samp
+  (C37.111); el sello del .dat queda de respaldo. Un registrador que trunca sus sellos
+  (347 µs por 347,2) corría los digitales hasta 2,4 muestras respecto de los analógicos.
+  El texto .dat→store y meta.json guardan todos los dígitos (antes 6: un float32 perdía
+  precisión, un factor `a` de 0,00883883 volvía como 0,008839 y una transición caía una
+  muestra tarde).
 - Fechas de un cfg (2026-12-09): COMTRADE 1991 escribe `mm/dd/yy`, 1999/2013 `dd/mm/yyyy`.
   `open` guarda `timestamps.first_sample/trigger` siempre como `dd/mm/yyyy` (decide la
   revisión, salvo que un campo > 12 diga cuál es el mes; año de dos dígitos: 19yy desde 70,

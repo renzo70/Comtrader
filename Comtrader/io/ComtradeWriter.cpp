@@ -2,6 +2,8 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <iterator>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -82,6 +84,8 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
     // "\r\n", so the bytes are the same whatever system writes them
     std::ofstream cfg(cfg_out, std::ios::binary);
     if (!cfg.is_open()) throw std::runtime_error("cannot write " + cfg_out);
+    // a and b scale every int16 sample: 6 digits would move the values
+    cfg.precision(12);
     cfg << record.station << "," << record.device << "," << record.revision << EOL;
     cfg << (A + D) << "," << A << "A," << D << "D" << EOL;
     for (std::size_t k = 0; k < A; ++k) {
@@ -93,7 +97,9 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
             << (ch.unit.empty() ? c.getString("uu", "") : ch.unit) << ","
             << s.a << "," << s.b << "," << c.getDouble("skew", 0.0) << ","
             << s.rmin << "," << s.rmax << ","
-            << c.getDouble("primary", 1.0) << "," << c.getDouble("secondary", 1.0) << ","
+            // a 1991 cfg has no ratio: 1:1, never 0
+            << (c.getDouble("primary", 1.0) > 0 ? c.getDouble("primary", 1.0) : 1.0) << ","
+            << (c.getDouble("secondary", 1.0) > 0 ? c.getDouble("secondary", 1.0) : 1.0) << ","
             << (c.getString("ps", "P").empty() ? "P" : c.getString("ps", "P")) << EOL;
     }
     for (std::size_t k = 0; k < D; ++k) {
@@ -103,6 +109,9 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
             << c.getString("ph", "") << "," << c.getString("ccbm", "") << ","
             << static_cast<int>(c.getDouble("y", 0.0)) << EOL;
     }
+    // the rates to a float's 7 digits: a .pl4 step of 1e-5 in float32 is not
+    // a rate of 100000.0025 Hz
+    cfg.precision(7);
     cfg << record.line_frequency << EOL;
     cfg << 1 << EOL;  // nrates
     cfg << record.sample_rate << "," << N << EOL;
@@ -114,6 +123,12 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
                                    : record.trigger) << EOL;
     cfg << (is_ascii ? "ASCII" : is_float ? "FLOAT32" : "BINARY") << EOL;
     cfg << 1 << EOL;  // timemult
+    if (record.revision == "2013") {
+        // time_code,local_code: the stamps' offset from UTC, unknown here;
+        // tmq_code,leapsec: no time quality reported, no leap second
+        cfg << "0,0" << EOL;
+        cfg << "0,0" << EOL;
+    }
     cfg.close();
 
     // --- .dat ---
@@ -168,6 +183,41 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
             put<uint16_t>(dat, value);
         }
     }
+}
+
+void writeCff(const std::string& path, const WriteRecord& record, const std::string& dat_format,
+              const std::string& hdr) {
+    if (dat_format == "ascii") throw std::runtime_error("a .cff here carries binary samples: --dat float32 or int16");
+    WriteRecord rec = record;
+    rec.revision = "2013";  // CFF exists from C37.111-2013 on
+    const std::string tmp = path + ".part";
+    std::string cfg_path, dat_path;
+    writeComtrade(tmp, rec, dat_format, cfg_path, dat_path);
+    auto slurp = [](const std::string& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const std::string cfg = slurp(cfg_path), dat = slurp(dat_path);
+    std::remove(cfg_path.c_str());
+    std::remove(dat_path.c_str());
+
+    std::ofstream out(path, std::ios::binary);
+    if (!out.is_open()) throw std::runtime_error("cannot write " + path);
+    out << "--- file type: CFG ---" << EOL << cfg;
+    out << "--- file type: INF ---" << EOL;
+    out << "--- file type: HDR ---" << EOL;
+    if (!hdr.empty()) {
+        // the header text with CR LF line ends, whatever the source used
+        std::string line;
+        for (char c : hdr) {
+            if (c == '\r') continue;
+            if (c == '\n') { out << line << EOL; line.clear(); } else line += c;
+        }
+        if (!line.empty()) out << line << EOL;
+    }
+    out << "--- file type: DAT " << (dat_format == "float32" ? "FLOAT32" : "BINARY") << ": "
+        << dat.size() << " ---" << EOL;
+    out.write(dat.data(), static_cast<std::streamsize>(dat.size()));
 }
 
 }  // namespace io
