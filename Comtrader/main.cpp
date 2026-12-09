@@ -56,7 +56,7 @@ const std::vector<CommandSpec>& catalog() {
         {"timing", "Digital timing summary (first change, active time)",
          "comtrader timing [REC] [--ch ...] [--json]", true},
         {"soe", "Time-ordered sequence of events",
-         "comtrader soe [REC] [--first] [--limit N] [--window a,b] [--ch ...]", true},
+         "comtrader soe [REC] [--summary] [--first] [--limit N] [--window a,b] [--ch ...]", true},
         {"compare", "Numeric comparison of two records with a verdict",
          "comtrader compare RECA RECB [--ch A,B|all] [--window a,b] [--rtol R] [--atol A] [--save]", true},
         {"stats", "Scalar measurements of analog signals",

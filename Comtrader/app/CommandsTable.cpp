@@ -128,8 +128,7 @@ int table(const Args& args) {
         std::map<std::string, Json> digital_cache;
         auto digitalOf = [&](const std::string& record) -> const Json& {
             if (digital_cache.find(record) == digital_cache.end()) {
-                const fs::path path = project->signalsDir() / record / "digital.json";
-                digital_cache[record] = fs::exists(path) ? Json::parseObject(readFile(path)) : Json::object();
+                digital_cache[record] = store::allDigitals(project->signalsDir() / record);
             }
             return digital_cache[record];
         };

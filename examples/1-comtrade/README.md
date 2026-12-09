@@ -53,30 +53,43 @@ the relay's 1732 A and 63.32 kV.
 
 Besides its 14 analog channels the record carries 360 digital ones: the
 relay's Relay Word bits (its elements, logic and contacts), each 0 or 1 at
-every sample. `soe` (sequence of events) lists every change of state of the
-selected digital channels, in time order, with the time from the start of
-the record. It is the relay's own account of what it decided and when. For
-twelve of them:
+every sample. `soe` (sequence of events) lists their changes of state in
+time order, with the time from the start of the record: the relay's own
+account of what it decided and when. It reads every digital channel of the
+record; nothing has to be selected first.
+
+`--summary` gives one line per channel that changes, in the order of its
+first change, so none is missed: 50 of the 360 change, 109 times in all.
 
 ```
-$ comtrader select sel -d FIDEN,FSA,32GF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO
-$ comtrader soe sel
+$ comtrader soe sel --summary
+first     changes  state  channel
+0.097           2  0 -> 0  sel.FIDEN
+0.0995          4  0 -> 0  sel.32GF
+0.102           2  0 -> 0  sel.TPB1
+...
+0.102           2  0 -> 0  sel.TRIP
+...
+0.192           1  1 -> 0  sel.52AA1
+...
+0.2245          1  0 -> 1  sel.3PO
+0.2245          1  0 -> 1  sel.LOPHC
+0.4245          1  0 -> 1  sel.SOTFE
+50 channels change, 109 changes
+```
+
+`state` is the channel's state at the start and at the end of the record:
+`0 -> 0` and 2 changes is a pulse; 4 changes, a pulse that chattered.
+From that list, twelve tell the story, and `--ch` gives every change of
+those:
+
+```
+$ comtrader soe sel --ch FIDEN,FSA,32GF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO
 0.097  sel.FIDEN -> 1
 0.0995  sel.32GF -> 1
 0.102  sel.Z1G -> 1
 0.102  sel.TRIP -> 1
-0.102  sel.OUT101 -> 1
-0.102  sel.FSA -> 1
-0.102  sel.KEY -> 1
-0.188  sel.IN101 -> 0
-0.192  sel.52AA1 -> 0
-0.192  sel.52AB1 -> 0
-0.192  sel.52AC1 -> 0
-0.207  sel.32GF -> 0
 ...
-0.2245  sel.3PO -> 1
-0.342  sel.OUT101 -> 0
-0.342  sel.TRIP -> 0
 ```
 
 Read in order, with the time from the trip (the record's trigger), as the
@@ -100,8 +113,8 @@ open, 32GF, Z1G and KEY drop out, chatter once at 107.7 ms, and drop out
 for good at 110.2 ms.
 
 `soe --window a,b` keeps the events in a window, `--first` only the
-first, `--ch` some of the channels. With every digital channel selected
-the record holds 109 changes.
+first. `events` and `timing` take any digital channel the same way, and
+so does the figure: it names its twelve in `fig.json`.
 
 In the figure, each digital channel is a bar while it is 1. The line
 above the bars is the same sequence of events: the channels marked in

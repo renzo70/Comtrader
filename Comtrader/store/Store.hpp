@@ -42,6 +42,12 @@ MaterializeResult materialize(const fs::path& record_dir, const Json& meta,
                               const std::vector<std::string>& digital_ids,
                               const std::string& dtype);
 
+// Every digital channel of a record, {NAME:{initial,transitions}} as in
+// digital.json, whatever was selected: read from a COMTRADE source (and kept
+// in record_dir/digital_all.json, renewed when the .dat changes), or the
+// store's own digital.json. Empty for a record without digitals.
+Json allDigitals(const fs::path& record_dir);
+
 // Same contract for a pl4 record (io::Pl4Reader source; analog only).
 MaterializeResult materializePl4(const fs::path& record_dir, const Json& meta,
                                  const std::string& pl4,

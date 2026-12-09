@@ -92,7 +92,7 @@ comtrader channels r
 comtrader select r -a VA,VB,VC,IA,IB,IC -d TRIP
 comtrader phasor r.VA --at 0.1 --harmonic 2
 comtrader sequence --abc r.VA,VB,VC --at 0.1
-comtrader soe r
+comtrader soe r --summary
 comtrader compare r s --rtol 1e-6
 comtrader export --comtrade out/r --rev 2013
 comtrader plot --spec fig.json -o fig.pdf

@@ -386,11 +386,9 @@ int plot(const Args& args) {
                 const std::string label = sj.getString("label", ref);
                 ++ci;
                 if (ax.type == "digital" || !channelIsAnalog(metaOf(rec), ch)) {
-                    const fs::path dp = project->signalsDir() / rec / "digital.json";
-                    if (!fs::exists(dp)) continue;
-                    const Json dig = Json::parseObject(readFile(dp));
+                    const Json dig = store::allDigitals(project->signalsDir() / rec);
                     const Json* s = dig.getValue(ch);
-                    if (s == nullptr) continue;
+                    if (s == nullptr) throw std::runtime_error("unknown digital channel: " + ref);
                     LDig d;
                     d.label = label; d.color = col;
                     d.mark = sj.getBool("mark", false);

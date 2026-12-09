@@ -2,13 +2,16 @@
 
 #include <algorithm>
 #include <exception>
+#include <cstdio>
 #include <iostream>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
+#include "store/Store.hpp"
 
 namespace commands {
 
@@ -20,11 +23,10 @@ using namespace cmdutil;
 namespace {
 
 Json readDigital(const Project& project, const std::string& record) {
-    const fs::path path = project.signalsDir() / record / "digital.json";
-    if (!fs::exists(path)) {
-        throw std::runtime_error("no digitals materialized for " + record + " (select -d ...)");
-    }
-    return Json::parseObject(readFile(path));
+    // every digital channel of the record, selected or not
+    const Json all = store::allDigitals(project.signalsDir() / record);
+    if (all.objectItems().empty()) throw std::runtime_error(record + " has no digital channels");
+    return all;
 }
 
 // Resolve the target record: positional override, else the active record.
@@ -183,9 +185,9 @@ int soe(const Args& args) {
         struct Event { double t; std::string record; std::string channel; int state; };
         std::vector<Event> all;
         for (const std::string& record : records) {
-            const fs::path dpath = project->signalsDir() / record / "digital.json";
-            if (!fs::exists(dpath)) continue;  // record has no materialized digitals
-            const Json digital = Json::parseObject(readFile(dpath));
+            // every digital channel of the record, selected or not: the
+            // ones that never change give no event
+            const Json digital = store::allDigitals(project->signalsDir() / record);
             const double offset = recordOffset(*project, record);
             for (const auto& [name, sig] : digital.objectItems()) {
                 if (!wanted.empty() && wanted.count(name) == 0) continue;
@@ -206,6 +208,47 @@ int soe(const Args& args) {
         if (args.has("--first")) limit = std::min<std::size_t>(limit, 1);
         if (const std::string l = args.value("--limit", ""); !l.empty()) {
             limit = std::min<std::size_t>(limit, static_cast<std::size_t>(std::stoul(l)));
+        }
+
+        // --summary: one line per channel that changes -- its first change,
+        // how many, and its state before and after -- in the order of the
+        // first change. The list to choose from without missing anything.
+        if (args.has("--summary")) {
+            struct Row { double first; std::string record, channel; int from, to, n; };
+            std::vector<Row> rows;
+            std::map<std::pair<std::string, std::string>, std::size_t> at;
+            for (const Event& e : all) {
+                const auto key = std::make_pair(e.record, e.channel);
+                if (auto it = at.find(key); it == at.end()) {
+                    at[key] = rows.size();
+                    rows.push_back({e.t, e.record, e.channel, e.state ? 0 : 1, e.state, 1});
+                } else {
+                    rows[it->second].to = e.state;
+                    ++rows[it->second].n;
+                }
+            }
+            Json arr = Json::array();
+            for (const Row& r : rows) {
+                Json o = Json::object();
+                o.put("record", r.record);
+                o.put("channel", r.channel);
+                o.put("first", r.first);
+                o.put("changes", static_cast<double>(r.n));
+                o.put("initial", static_cast<double>(r.from));
+                o.put("final", static_cast<double>(r.to));
+                arr.push(o);
+            }
+            Json response = cli::ok();
+            response.put("channels", arr);
+            if (json) return cli::emit(response, true);
+            std::cout << "first     changes  state  channel\n";
+            for (const Row& r : rows) {
+                char b[64];
+                std::snprintf(b, sizeof b, "%-9g %7d  %d -> %d  ", r.first, r.n, r.from, r.to);
+                std::cout << b << r.record << '.' << r.channel << '\n';
+            }
+            std::cout << rows.size() << " channels change, " << all.size() << " changes\n";
+            return 0;
         }
 
         Json events_arr = Json::array();

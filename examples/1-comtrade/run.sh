@@ -10,7 +10,7 @@ rm -rf .comtrader out && mkdir out
 $ct init
 $ct open sel421_ag_fault.cfg --as sel
 $ct info sel
-$ct select sel -a IAW,IBW,ICW,VAY,VBY,VCY -d FIDEN,FSA,32GF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO
+$ct select sel -a IAW,IBW,ICW,VAY,VBY,VCY
 
 # phasors before the fault (one cycle, full DFT)
 $ct phasor sel.IAW,VAY --at 0.06
@@ -20,8 +20,10 @@ $ct phasor sel.IAW,VAY --at 0.06
 $ct phasor --series sel.IAW,VAY --filter cosine --stride 0.25
 $ct table sel.IAW_mag,VAY_mag --window 0.1,0.16 --dt 0.005 --transpose
 
-# the elements, in order
-$ct soe sel
+# the sequence of events: first which of the 360 digital channels change,
+# then, for the twelve drawn, every change in order
+$ct soe sel --summary
+$ct soe sel --ch FIDEN,FSA,32GF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO
 
 # the figure, 40 ms before the trigger to 160 ms after
 $ct plot --spec fig.json --window 0.06,0.26 -o out/sel421_ag_fault.png

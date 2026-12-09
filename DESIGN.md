@@ -286,6 +286,12 @@ resamplear para superponer ni para la SOE. Resamplear solo para aritmética elem
 entre registros de distinta tasa → `resample` **[fase futura]**.
 
 **SOE**: merge-sort de transiciones por `t_proj`. `soe --first`, `--window a,b`, `--ch ...`.
+Lee **todos** los digitales del registro, seleccionados o no (2026-12-09): con cientos de
+canales, elegir antes de ver qué cambió hace perder eventos. `soe --summary` da una línea por
+canal que cambia (primer cambio, cuántos, estado inicial → final), en orden del primer cambio.
+`events`, `timing`, `table` y `plot` toman cualquier digital igual. Para un COMTRADE se leen del
+`.dat` una vez y quedan en `signals/<rec>/digital_all.json` (se renueva si el `.dat` cambia);
+un store ya trae su `digital.json` completo. `select -d` queda para lo que se exporta.
 
 **[abierto]** Alcance de eventos SOE: por ahora cambios digitales; umbrales analógicos y
 anotaciones manuales quedan como extensión.
@@ -317,7 +323,7 @@ comtrader status                                 # records, alineación, selecci
 comtrader info [REC]                              # cabecera del registro
 comtrader channels [REC] [analog|digital]        # catálogo de canales
 comtrader events [--ch ...]                       # transiciones digitales (por registro)
-comtrader soe [--first] [--limit N] [--window a,b] [--ch ...]   # secuencia fusionada y ordenada
+comtrader soe [--summary] [--first] [--limit N] [--window a,b] [--ch ...]   # secuencia fusionada y ordenada
 ```
 
 ### Herramientas de medición (built-in) — ver §9

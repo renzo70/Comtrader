@@ -72,6 +72,49 @@ Json reshapeDigital(const std::string& digital_json) {
 
 }  // namespace
 
+Json allDigitals(const fs::path& record_dir) {
+    const fs::path meta_path = record_dir / "meta.json";
+    if (!fs::exists(meta_path)) return Json::object();
+    std::ifstream mi(meta_path);
+    const Json meta = Json::parseObject(std::string(std::istreambuf_iterator<char>(mi), {}));
+    const Json* source = meta.getValue("source");
+    const std::string format = source ? source->getString("format", "comtrade") : "comtrade";
+    if (format == "pl4") return Json::object();
+    if (format != "comtrade") {  // a store: its digital.json holds them all
+        const fs::path dp = record_dir / "digital.json";
+        if (!fs::exists(dp)) return Json::object();
+        std::ifstream di(dp);
+        return Json::parseObject(std::string(std::istreambuf_iterator<char>(di), {}));
+    }
+    const std::string cfg = source->getString("cfg", ""), dat = source->getString("dat", "");
+    std::error_code ec;
+    const auto size = fs::file_size(dat, ec);
+    const auto mtime = fs::last_write_time(dat, ec).time_since_epoch().count();
+    const std::string stamp = dat + "|" + std::to_string(size) + "|" + std::to_string(mtime);
+    const fs::path cache = record_dir / "digital_all.json";
+    if (fs::exists(cache)) {
+        std::ifstream ci(cache);
+        const Json c = Json::parseObject(std::string(std::istreambuf_iterator<char>(ci), {}));
+        if (c.getString("stamp", "") == stamp)
+            if (const Json* ch = c.getValue("channels")) return *ch;
+    }
+    Comtrade comtrade(cfg, dat);
+    comtrade.read_cfg();
+    if (comtrade.getDigitalChannelCount() == 0) return Json::object();
+    // digitals only: name one analog (an empty list would mean all of them)
+    std::vector<std::string> one;
+    if (comtrade.getAnalogChannelCount() > 0) one.push_back(comtrade.getAnalogChannelIds().front());
+    std::ostringstream analog_csv, digital_json;
+    comtrade.exportSignals(analog_csv, digital_json, one, {}, "start", 0.0, 0.0);
+    const Json channels = reshapeDigital(digital_json.str());
+    Json c = Json::object();
+    c.put("stamp", stamp);
+    c.put("channels", channels);
+    std::ofstream co(cache, std::ios::trunc);
+    co << c.dump();
+    return channels;
+}
+
 MaterializeResult materialize(const fs::path& record_dir, const Json& meta,
                               const std::string& cfg, const std::string& dat,
                               const std::vector<std::string>& analog_ids,
