@@ -46,7 +46,8 @@ const std::vector<CommandSpec>& catalog() {
         {"import", "Register an externally produced derived signal",
          "comtrader import REC FILE --as NAME --expr E --from A,B --unit U", true},
         {"align", "Align records onto a common project time base",
-         "comtrader align --by abs-time|trigger | --set REC --offset O", true},
+         "comtrader align --by abs-time|trigger | --by onset --ch REC.CH,...\n"
+         "                | --by wave --ch REF.CH,REC.CH,... [--window a,b] | --set REC --offset O|--clock REF", true},
         {"sequence", "Symmetrical components from a 3-phase group",
          "comtrader sequence --abc A,B,C [--at t] [--freq f0] [--harmonic h] [--save]", true},
         {"power", "Active/reactive/apparent power from V and I phasors",
@@ -65,6 +66,9 @@ const std::vector<CommandSpec>& catalog() {
          "comtrader phasor REC.CH... [--at t] [--freq f0] [--harmonic h] [--save] | --series [REC.CH...|--abc A,B,C] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
         {"impedance", "Apparent impedance of a loop (ab, bc, ca, ag, bg, cg), at t or as a series",
          "comtrader impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC [--k0 MAG,DEG] [--mho ANG [--memory TAU]] [--secondary] [--at t] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
+        {"locate", "Fault location from one end (reactance, Takagi, I2/I0) or both (negative sequence)",
+         "comtrader locate --loop ag|..|ab --v REC.VA,VB,VC --i REC.IA,IB,IC --z1 MAG,DEG [--z0 MAG,DEG] --at t\n"
+         "                 [--length KM] [--prefault t] [--remote-v REC.VA,VB,VC --remote-i REC.IA,IB,IC [--remote-at t]]", true},
         {"note", "Append a free-text conclusion to findings.jsonl",
          "comtrader note \"text\" [--refs f2,f3]", true},
         {"export", "Export to CSV / PKG / COMTRADE",
@@ -183,6 +187,9 @@ int main(int argc, char** argv) {
     }
     if (command == "impedance") {
         return commands::impedance(args);
+    }
+    if (command == "locate") {
+        return commands::locate(args);
     }
     if (command == "phasor") {
         return commands::phasor(args);

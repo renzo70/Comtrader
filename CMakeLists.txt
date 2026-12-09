@@ -21,6 +21,7 @@ add_executable(comtrader
         Comtrader/app/CommandsStore.cpp
         Comtrader/app/CommandsDerive.cpp
         Comtrader/app/CommandsMeasure.cpp
+        Comtrader/app/CommandsLocate.cpp
         Comtrader/app/CommandsQuery.cpp
         Comtrader/app/CommandsAlign.cpp
         Comtrader/app/CommandsAnalysis.cpp

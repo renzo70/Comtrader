@@ -415,6 +415,19 @@ read-only y aceptan `--save` (§10).
   lazo (constante `--memory`, 16 ciclos por defecto); m > 0 adelante, m < 0 atrás. Una serie,
   `m<LAZO>` (mAB). `--secondary` pasa a ohmios secundarios con las razones del cfg. Los m que
   el relé guarda (en su .CEV) no vienen en el COMTRADE: estos se calculan.
+- Alinear registros de equipos y relojes distintos (2026-12-09):
+  `align --by onset --ch REC.CH,...` pone en t = 0 el primer instante en que x(n) − x(n−ciclo)
+  sale del ruido previo y se queda afuera (tres muestras sobre 4× el ruido del primer ciclo);
+  sin un ciclo limpio previo usa el nivel de la señal (sirve para una corriente residual).
+  Con la corriente residual ambos extremos ven el mismo comienzo aunque la falla empiece chica.
+  `align --by wave --ch REF.CH,REC.CH,...` afina cada registro por correlación con REF
+  (misma magnitud, misma barra) dentro de ±½ ciclo. `align --set REC --clock REF`: mismo reloj
+  que REF (dos registros de un relé).
+- El marco de los fasores gira con el tiempo del proyecto, no con las muestras del registro:
+  dos registros alineados dan fasores comparables (antes sólo dentro de un registro).
+- `locate` (2026-12-09): un extremo (reactancia, Takagi, polarizado por I2 o I0) y dos
+  extremos (secuencia negativa por módulos, sin sincronismo; y sincronizado, con registros
+  alineados). Z1/Z0 de toda la línea en ohm primarios.
 - CFF (2026-12-09): `export [REC] --cff X.cff [--dat int16|float32] [--hdr TEXTO]` escribe
   el archivo único de C37.111-2013 (secciones CFG, INF, HDR, `DAT BINARY|FLOAT32: n`);
   `open X.cff` lo parte en `source.cfg/.dat/.hdr` dentro del store y lo lee como COMTRADE.

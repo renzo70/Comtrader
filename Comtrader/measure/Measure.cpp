@@ -169,7 +169,9 @@ PhasorSeries phasorSeries(const std::vector<double>& values, double sample_rate,
         }
         const double mag = std::sqrt(Xre * Xre + Xq * Xq);
         const double psi = std::atan2(Xq, Xre);                 // instantaneous phase at m
-        const double theta = 2.0 * kPi * f0 * static_cast<double>(m) / sample_rate;
+        // the f0 frame turns with project time, not with this record's samples:
+        // two aligned records then give phasors that can be compared or added
+        const double theta = 2.0 * kPi * f0 * (start + static_cast<double>(m) / sample_rate);
         const double angle = psi - theta;                        // demodulate to f0 frame
         series.t.push_back(start + static_cast<double>(m) * step);
         series.re.push_back(mag * std::cos(angle));

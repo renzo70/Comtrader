@@ -23,6 +23,7 @@ int stats(const cli::Args& args);
 int compare(const cli::Args& args);
 int phasor(const cli::Args& args);
 int impedance(const cli::Args& args);
+int locate(const cli::Args& args);
 int note(const cli::Args& args);
 int events(const cli::Args& args);
 int timing(const cli::Args& args);
