@@ -29,6 +29,16 @@ short process: text for a person, `--json` for a program, errors on stderr,
 exit codes. It composes with the shell (`jq`, `xargs`, globbing) as git
 does.
 
+**Written from the ground up, on two libraries.** Comtrader is plain
+C++20 and its standard library, plus Cairo (through cairomm) and FreeType
+to draw. Everything else is its own code, about 9,400 lines: the COMTRADE
+reader and writer, the `.pl4` reader, the JSON it keeps its state in, the
+phasor filters, sequence components and power, the zip of a store, the
+command line, and the whole plot: axes, ticks, legends, digital bars and
+the band of events. There is no plotting library, no JSON library, no
+numerical library and no Boost. Without Cairo everything but `plot`
+still builds, on the standard library alone.
+
 **Output that leaves the project.** COMTRADE records (2013 or 1999, float32
 or int16) for relay test sets and other tools, CSV, and figures for a paper
 (PDF, PNG, SVG) laid out by a JSON spec.
@@ -48,8 +58,9 @@ output with one script (`run.sh`), and keeps that output beside it.
 
 Comtrader builds and runs on Linux and on Windows, and gives the same
 results on both: the same measurements, and the same COMTRADE files byte
-for byte. It needs a C++20 compiler and CMake; plots also need cairomm and
-FreeType. Without them everything but `plot` still builds. The fonts are
+for byte. It needs a C++20 compiler and CMake, and for plots two libraries:
+Cairo (through its C++ binding, cairomm) and FreeType. Nothing else.
+Without them everything but `plot` still builds. The fonts are
 built into the program, so a figure looks the same on every system.
 
 ### Linux
