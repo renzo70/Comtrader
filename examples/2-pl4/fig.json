@@ -1,0 +1,12 @@
+{"header": false, "page": {"width": 520, "height": 400},
+ "axes": [
+  {"type": "analog", "ylabel": "v/kV", "scale": 1e-3, "signals": [
+     {"ref": "psrc.V_BUS3A", "label": "BUS3 a", "color": "#9AA5B1", "width": 3.0},
+     {"ref": "psrc.V_L3RVTA", "label": "CCVT × 2000", "color": "#C0392B", "gain": 2000}]},
+  {"type": "analog", "ylabel": "i/kA", "scale": 1e-3, "signals": [
+     {"ref": "psrc.I_L3RBKA_L3F7A", "label": "breaker a", "color": "#9AA5B1", "width": 3.0},
+     {"ref": "psrc.I_L3RCTA_GND", "label": "CT × 400", "color": "#2E86C1", "gain": 400}]},
+  {"type": "analog", "ylabel": "i/A", "signals": [
+     {"ref": "psrc.I_L3RCTA_GND", "label": "a", "color": "#C0392B"},
+     {"ref": "psrc.I_L3RCTB_GND", "label": "b", "color": "#2E86C1"},
+     {"ref": "psrc.I_L3RCTC_GND", "label": "c", "color": "#239B56"}]}]}

@@ -28,9 +28,9 @@ std::vector<std::string> selectedFor(const Project& project, const char* key,
                                      const std::string& record) {
     std::vector<std::string> out;
     if (const Json* sel = project.session().getValue("selection")) {
-        const std::string prefix = record + std::string(":");
         for (const auto& q : sel->getStringArray(key)) {
-            if (q.rfind(prefix, 0) == 0) out.push_back(q.substr(prefix.size()));
+            const ChannelRef r = parseRef(project, q);
+            if (r.record == record) out.push_back(r.channel);
         }
     }
     return out;
@@ -62,17 +62,30 @@ std::vector<int> reconstruct(const Json& sig, long n, double step) {
 
 // Gather the active record's selection into a WriteRecord (physical units).
 io::WriteRecord gather(const Project& project, const std::string& record, const Json& meta,
-                       const std::string& revision) {
+                       const std::string& revision, const std::string& freq = "", bool need_freq = true) {
     const fs::path dir = project.signalsDir() / record;
-    const long n = static_cast<long>(meta.getDouble("samples", 0.0));
-    const double rate = meta.getDouble("sample_rate", 0.0);
+    // COMTRADE-born records carry samples/sample_rate at the top; a canonical
+    // store carries its time base under "time" (start/step/samples)
+    long n = static_cast<long>(meta.getDouble("samples", 0.0));
+    double rate = meta.getDouble("sample_rate", 0.0);
+    if (const Json* time = meta.getValue("time")) {
+        if (n == 0) n = static_cast<long>(time->getDouble("samples", 0.0));
+        if (rate == 0.0) {
+            const double st = time->getDouble("step", 0.0);
+            if (st > 0.0) rate = 1.0 / st;
+        }
+    }
     const double step = rate > 0 ? 1.0 / rate : 0.0;
 
     io::WriteRecord rec;
     rec.station = meta.getString("station", "");
     rec.device = meta.getString("device", "");
     rec.revision = revision;
-    rec.line_frequency = meta.getDouble("line_frequency", 50.0);
+    // the system frequency: the record's, else --freq. Never a guess: COMTRADE
+    // writes it in the .cfg and every reader takes it as the fundamental.
+    rec.line_frequency = freq.empty() ? meta.getDouble("line_frequency", 0.0) : std::stod(freq);
+    if (need_freq && !(rec.line_frequency > 0))
+        throw std::runtime_error("the record does not say its frequency: give --freq 50 or 60");
     rec.samples = n;
     rec.sample_rate = rate;
     if (const Json* ts = meta.getValue("timestamps")) {
@@ -163,7 +176,7 @@ int exportCmd(const Args& args) {
         if (const std::string prefix = args.value("--comtrade", ""); !prefix.empty()) {
             const std::string rev = args.value("--rev", "2013");
             const std::string dat = args.value("--dat", "float32");
-            const io::WriteRecord rec = gather(*project, record, meta, rev);
+            const io::WriteRecord rec = gather(*project, record, meta, rev, args.value("--freq", ""));
             std::string cfg_out, dat_out;
             io::writeComtrade(prefix, rec, dat, cfg_out, dat_out);
             Json response = cli::ok();
@@ -179,7 +192,7 @@ int exportCmd(const Args& args) {
         }
 
         if (const std::string dir = args.value("--csv", ""); !dir.empty()) {
-            const io::WriteRecord rec = gather(*project, record, meta, args.value("--rev", "2013"));
+            const io::WriteRecord rec = gather(*project, record, meta, args.value("--rev", "2013"), args.value("--freq", ""), false);
             writeCsvBundle(dir, rec, store_dir, meta);
             Json response = cli::ok();
             response.put("dir", dir);

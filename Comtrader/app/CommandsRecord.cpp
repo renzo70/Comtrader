@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/Helpers.hpp"
 #include "app/Project.hpp"
 #include "io/ComtradeReader.hpp"
 #include "io/Pl4Reader.hpp"
@@ -243,6 +244,7 @@ int open(const Args& args) {
     }
 
     try {
+        if (!as_alias.empty()) cmdutil::checkAlias(as_alias);
         Json opened = Json::array();
         for (const std::string& file : files) {
             std::string alias;
@@ -252,8 +254,8 @@ int open(const Args& args) {
             if (isCanonicalStore(file)) {
                 // native store: adopt it verbatim, no conversion
                 alias = as_alias.empty()
-                            ? (fs::is_directory(file) ? fs::path(file).filename().string()
-                                                      : fs::path(file).stem().string())
+                            ? cmdutil::plainAlias(fs::is_directory(file) ? fs::path(file).filename().string()
+                                                                : fs::path(file).stem().string())
                             : as_alias;
                 const fs::path record_dir = project->signalsDir() / alias;
                 fs::create_directories(record_dir);
@@ -264,7 +266,7 @@ int open(const Args& args) {
                 opened_path = file;
             } else if (io::Pl4Reader::matches(file)) {
                 // pl4 is a single-file record (no siblings)
-                alias = as_alias.empty() ? fs::path(file).stem().string() : as_alias;
+                alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;
                 meta = io::Pl4Reader::readMeta(file, alias);
                 const fs::path p(file);
                 entry.put("stem", (p.parent_path() / p.stem()).string());
@@ -272,7 +274,7 @@ int open(const Args& args) {
                 opened_path = file;
             } else {
                 const RecordPaths paths = ComtradeReader::resolve(file);
-                alias = as_alias.empty() ? fs::path(paths.stem).filename().string() : as_alias;
+                alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(paths.stem).filename().string()) : as_alias;
                 meta = ComtradeReader::readMeta(file, alias);
                 entry.put("stem", paths.stem);
                 entry.put("cfg", paths.cfg);

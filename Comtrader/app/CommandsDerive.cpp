@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "app/Helpers.hpp"
 #include "app/Project.hpp"
 #include "store/Store.hpp"
 
@@ -179,7 +180,7 @@ int import(const Args& args) {
         Json& session = project->session();
         Json selection = session.contains("selection") ? *session.getValue("selection") : Json::object();
         std::vector<std::string> derived_sel = selection.getStringArray("derived");
-        const std::string qualified = record + ":" + name;
+        const std::string qualified = cmdutil::qualify(record, name);
         if (std::find(derived_sel.begin(), derived_sel.end(), qualified) == derived_sel.end()) {
             derived_sel.push_back(qualified);
         }

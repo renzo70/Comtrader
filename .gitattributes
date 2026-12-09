@@ -1,0 +1,8 @@
+# Records are data: keep their bytes (COMTRADE .cfg lines end in CR LF)
+*.cfg -text
+*.CFG -text
+*.dat binary
+*.DAT binary
+*.pl4 binary
+*.f32 binary
+*.f64 binary

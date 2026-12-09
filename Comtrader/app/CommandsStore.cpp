@@ -11,6 +11,7 @@
 #include <system_error>
 #include <vector>
 
+#include "app/Helpers.hpp"
 #include "app/Project.hpp"
 #include "core/Comtrade.hpp"
 #include "io/Pl4Reader.hpp"
@@ -195,8 +196,8 @@ int select(const Args& args) {
         Json& session = project->session();
         Json selection = session.contains("selection") ? *session.getValue("selection") : Json::object();
         std::vector<std::string> qualified_analog, qualified_digital;
-        for (const auto& ch : analog) qualified_analog.push_back(record + ":" + ch);
-        for (const auto& ch : digital) qualified_digital.push_back(record + ":" + ch);
+        for (const auto& ch : analog) qualified_analog.push_back(cmdutil::qualify(record, ch));
+        for (const auto& ch : digital) qualified_digital.push_back(cmdutil::qualify(record, ch));
         selection.put("channels",
                       toArray(mergeUnique(selection.getStringArray("channels"), qualified_analog)));
         selection.put("digital",
@@ -303,9 +304,9 @@ int samples(const Args& args) {
         if (channels.empty()) {
             const Json* selection = project->session().getValue("selection");
             if (selection != nullptr) {
-                const std::string prefix = record + ":";
                 for (const auto& q : selection->getStringArray("channels")) {
-                    if (q.rfind(prefix, 0) == 0) channels.push_back(q.substr(prefix.size()));
+                    const cmdutil::ChannelRef r = cmdutil::parseRef(*project, q);
+                    if (r.record == record) channels.push_back(r.channel);
                 }
             }
         }
@@ -411,7 +412,7 @@ int rm(const Args& args) {
     }
     const std::vector<std::string> pos = args.positionals();
     if (pos.empty()) {
-        return cli::emit(cli::fail("usage: rm ALIAS | REC:CH", "rm"), json);
+        return cli::emit(cli::fail("usage: rm ALIAS | REC.CH", "rm"), json);
     }
     try {
         const std::string target = pos.front();
@@ -429,9 +430,9 @@ int rm(const Args& args) {
             session.put("selection", selection);
         };
 
-        if (target.find(':') != std::string::npos) {
-            // Remove a single signal REC:CH from the selection.
-            removeFromSelection([&](const std::string& q) { return q == target; });
+        if (cmdutil::ChannelRef one; !cmdutil::hasRecord(*project, target) && cmdutil::splitRef(*project, target, one)) {
+            // Remove a single signal REC.CH from the selection.
+            removeFromSelection([&](const std::string& q) { return cmdutil::refIs(*project, q, one.record, one.channel); });
             project->appendHistory("rm " + target);
             project->save();
             return cli::emit([&] { Json r = cli::ok(); r.put("removed", target); return r; }(), json);
@@ -447,7 +448,11 @@ int rm(const Args& args) {
             if (name != target) records_obj.put(name, value);
         }
         session.put("records", records_obj);
-        removeFromSelection([&](const std::string& q) { return q.rfind(target + ":", 0) == 0; });
+        // the record is already out of the session: match its name as a prefix
+        removeFromSelection([&](const std::string& q) {
+            return q.size() > target.size() && q.compare(0, target.size(), target) == 0
+                   && cmdutil::isRefSeparator(q[target.size()]);
+        });
         if (session.getString("active", "") == target) {
             std::string next;
             for (const auto& [name, value] : records_obj.objectItems()) { (void)value; next = name; break; }

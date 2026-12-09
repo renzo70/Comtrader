@@ -8,6 +8,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -20,6 +21,8 @@
 #ifdef COMTRADER_HAS_PLOT
 #include <cairomm/cairomm.h>
 #include <cairo/cairo-ft.h>
+#include <cairo/cairo-pdf.h>
+#include <ctime>
 #include <ft2build.h>
 #include FT_FREETYPE_H
 
@@ -220,14 +223,14 @@ int plot(const Args& args) {
                 }
             }
             if (tokens.empty()) {
-                return cli::emit(cli::fail("no channels given and nothing selected; pass REC:CH... or --spec F", "plot"), json);
+                return cli::emit(cli::fail("no channels given and nothing selected; pass REC.CH... or --spec F", "plot"), json);
             }
             // Auto spec: one analog axis with the analog/derived refs, plus a digital
             // strip axis for any digital refs.
             Json analog_sigs = Json::array(), digital_sigs = Json::array();
             for (const auto& [rec, ch] : expandRefs(*project, tokens)) {
                 Json sig = Json::object();
-                sig.put("ref", rec + ":" + ch);
+                sig.put("ref", qualify(rec, ch));
                 if (channelIsAnalog(metaOf(rec), ch)) analog_sigs.push(sig);
                 else digital_sigs.push(sig);
             }
@@ -297,12 +300,12 @@ int plot(const Args& args) {
         const std::string x_ref = xj.getString("ref", "trigger");
         const std::vector<double> xlim = xj.getDoubleArray("limits");
         const bool has_xlim = xlim.size() >= 2;
-        // "x": {"column": "CH" | "REC:CH", "label": "f/Hz"} -- a column against another:
+        // "x": {"column": "CH" | "REC.CH", "label": "f/Hz"} -- a column against another:
         // every trace takes its abscissae from the column CH of its own record (a
         // table written by a solver: a frequency scan, a study's runs). Then x is
         // in that column's units and there is no time reference.
         std::string x_ref_ch = xj.getString("column", "");
-        if (const auto c = x_ref_ch.find(':'); c != std::string::npos) x_ref_ch = x_ref_ch.substr(c + 1);
+        if (ChannelRef xr; splitRef(*project, x_ref_ch, xr)) x_ref_ch = xr.channel;
         // "x": {"cdf": true} -- the distribution of each column instead: its values
         // sorted along x, and on y the share of rows at or below each one (the
         // runs of a study: how often a peak reaches a value)
@@ -310,7 +313,7 @@ int plot(const Args& args) {
         const bool xcol = !x_ref_ch.empty() || xcdf;
         std::string x_label = xj.getString("label", "");
 
-        // Digitals named here (--soe CH or REC:CH, comma-separated) are tracked in
+        // Digitals named here (--soe CH or REC.CH, comma-separated) are tracked in
         // the sequence of events; a spec signal can set "mark": true instead.
         const std::vector<std::string> soeList = splitCsv(args.value("--soe", ""));
 
@@ -371,9 +374,9 @@ int plot(const Args& args) {
             int ci = 0;
             for (const Json& sj : sigs->arrayItems()) {
                 const std::string ref = sj.getString("ref", "");
-                const auto pos = ref.find(':');
-                if (pos == std::string::npos) continue;
-                const std::string rec = ref.substr(0, pos), ch = ref.substr(pos + 1);
+                if (ref.empty()) continue;
+                const ChannelRef cref = parseRef(*project, ref);
+                const std::string rec = cref.record, ch = cref.channel;
                 if (ref_record.empty()) ref_record = rec;
                 const double offset = recordOffset(*project, rec);
                 const RGB col = parseColor(sj.getString("color", ""), kPalette[ci % kPalette.size()]);
@@ -388,7 +391,7 @@ int plot(const Args& args) {
                     LDig d;
                     d.label = label; d.color = col;
                     d.mark = sj.getBool("mark", false);
-                    for (const std::string& m : soeList) if (m == ch || m == ref) { d.mark = true; break; }
+                    for (const std::string& m : soeList) if (m == ch || m == ref || refIs(*project, m, rec, ch)) { d.mark = true; break; }
                     d.initial = static_cast<int>(s->getDouble("initial", 0.0));
                     if (const Json* tr = s->getValue("transitions"); tr && tr->isArray()) {
                         for (const Json& p : tr->arrayItems())
@@ -397,9 +400,14 @@ int plot(const Args& args) {
                                                      static_cast<int>(p.arrayItems()[1].asDouble(0.0)));
                     }
                     std::sort(d.trans.begin(), d.trans.end());
-                    double start = offset;
-                    if (const Json* tm = metaOf(rec).getValue("time")) start += tm->getDouble("start", 0.0);
-                    d.d0 = start; d.d1 = start + metaOf(rec).getDouble("duration", 0.0);
+                    double start = offset, duration = metaOf(rec).getDouble("duration", 0.0);
+                    if (const Json* tm = metaOf(rec).getValue("time")) {
+                        start += tm->getDouble("start", 0.0);
+                        // a canonical store gives its span as samples x step
+                        if (duration == 0.0)
+                            duration = (tm->getDouble("samples", 1.0) - 1.0) * tm->getDouble("step", 0.0);
+                    }
+                    d.d0 = start; d.d1 = start + duration;
                     dmin = std::min(dmin, d.d0); dmax = std::max(dmax, d.d1);
                     ax.digital.push_back(std::move(d));
                 } else {
@@ -413,6 +421,10 @@ int plot(const Args& args) {
                     t.right = ax.has_right && sj.getBool("right", false);
                     t.col = store::readColumn(project->signalsDir() / rec, metaOf(rec), ch);
                     t.col.start += offset;
+                    // "gain": a factor on this signal alone, as a ratio refers an
+                    // instrument transformer's secondary to its primary
+                    if (const double g = sj.getDouble("gain", 1.0); g != 1.0)
+                        for (double& v : t.col.values) v *= g;
                     t.i0 = 0; t.i1 = t.col.values.size();
                     if (xcdf) {
                         std::vector<double> v;
@@ -522,9 +534,9 @@ int plot(const Args& args) {
         // the reference (--ref-mark CH, else the trigger) so they stay meaningful
         // across multiple aligned records. Clean (nothing drawn) when no --soe.
         const double meps = std::max(1e-9, (px1 - px0) * 1e-5);
-        auto tagOf = [](const std::string& s) {
-            const auto p = s.rfind(':');
-            return p == std::string::npos ? s : s.substr(p + 1);
+        auto tagOf = [&](const std::string& s) {
+            ChannelRef r;
+            return splitRef(*project, s, r) ? r.channel : s;
         };
         auto firstAssert = [&](const LDig& d) -> double {
             int state = d.initial;
@@ -597,7 +609,20 @@ int plot(const Args& args) {
         Cairo::RefPtr<Cairo::ImageSurface> image;
         if (png) { image = Cairo::ImageSurface::create(Cairo::FORMAT_ARGB32, (int)(W * pngScale), (int)(H * pngScale)); surface = image; }
         else if (ext == ".svg") surface = Cairo::SvgSurface::create(out, W, H);
-        else surface = Cairo::PdfSurface::create(out, W, H);
+        else {
+            surface = Cairo::PdfSurface::create(out, W, H);
+            // The PDF carries its creation date, so the same figure differs
+            // run to run. SOURCE_DATE_EPOCH (the reproducible-builds
+            // convention) fixes it: the same data then give the same bytes.
+            if (const char* sde = std::getenv("SOURCE_DATE_EPOCH")) {
+                const std::time_t t = static_cast<std::time_t>(std::strtoll(sde, nullptr, 10));
+                if (const std::tm* u = std::gmtime(&t)) {
+                    char iso[32];
+                    std::strftime(iso, sizeof iso, "%Y-%m-%dT%H:%M:%SZ", u);
+                    cairo_pdf_surface_set_metadata(surface->cobj(), CAIRO_PDF_METADATA_CREATE_DATE, iso);
+                }
+            }
+        }
         auto cr = Cairo::Context::create(surface);
         if (png) cr->scale(pngScale, pngScale);  // draw in points; pixels follow
         cr->set_source_rgb(1, 1, 1);
@@ -768,7 +793,7 @@ int plot(const Args& args) {
 
         // Stacked layout: axes with an explicit rect use it; the rest share the
         // remaining vertical space split by their height weights.
-        // "xmarks": [{"at": x, "label": "Gurupi"}] -- a thin vertical line through
+        // "xmarks": [{"at": x, "label": "BUS3"}] -- a thin vertical line through
         // every axis at x (in the units shown on the x axis), its label rotated
         // above the first axis, in a band reserved for the longest one
         struct XMark { double at; std::string label; };
@@ -861,7 +886,7 @@ int plot(const Args& args) {
                 Cairo::TextExtents te; cr->get_text_extents(m.label, te);
                 cr->save();
                 cr->move_to(x + 0.35 * te.height, ay0 - 0.3 * t);
-                cr->rotate(-M_PI / 2.0);
+                cr->rotate(-std::numbers::pi / 2.0);
                 cr->set_source_rgb(0.2, 0.2, 0.2); cr->show_text(m.label);
                 cr->restore();
             }
@@ -1055,7 +1080,7 @@ int plot(const Args& args) {
                         // geometry no longer depends on how many digits a value has.
                         cr->save();
                         cr->translate(ax0 - 0.35 * t, y + te.width / 2);
-                        cr->rotate(-M_PI / 2);
+                        cr->rotate(-std::numbers::pi / 2);
                         cr->move_to(0, 0); cr->show_text(s);
                         cr->restore();
                     }

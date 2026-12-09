@@ -46,7 +46,8 @@ cfg_analog::cfg_analog(string line, string rev_year) {
     max=stod(token);
     //cout<<max<<endl;
 
-    if(rev_year=="1999"){
+    // 1999 and 2013 carry primary, secondary and P/S; the 1991 line does not
+    if(rev_year!="1991"){
         getline(ss,token,',');
         primary=stod(token);
         //cout<<primary<<endl;

@@ -18,7 +18,8 @@ cfg_digital::cfg_digital(string line, string rev_year) {
     ch_id=token;
     //cout<<ch_id<<endl;
 
-    if(rev_year=="1999"){
+    // 1999 and 2013 carry ph and ccbm; only the 1991 line (no year) lacks them
+    if(rev_year!="1991"){
         getline(ss,token,',');
         ph=token;
         //cout<<ph<<endl;

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,22 +67,80 @@ inline Json metaFromStore(const app::Project& project, const std::string& record
     return Json::parseObject(readFile(path));
 }
 
-// A channel reference "REC:CH", or "CH" against the active record.
+// A channel reference "REC.CH": the record, a dot, the channel (r.VA), as in
+// object.member paths. The old "REC:CH" is still read. The channel's own
+// name may hold dots and colons (V:B1.a), so what is before the first
+// separator is a record only if a record of that name exists; a name that is a
+// prefix of another (relay, relay2) is resolved by the longest match.
 struct ChannelRef {
     std::string record;
     std::string channel;
 };
 
-inline ChannelRef parseRef(const app::Project& project, const std::string& token) {
-    const auto pos = token.find(':');
-    // a channel's own name may have a ':' (CTP's V:BUS.a): what is before it
-    // is a record only if there is one of that name
-    if (pos != std::string::npos
-        && (fs::exists(project.signalsDir() / token.substr(0, pos) / "meta.json")
-            || activeRecord(project).empty())) {
-        return {token.substr(0, pos), token.substr(pos + 1)};
+// The canonical way to write a reference.
+inline std::string qualify(const std::string& record, const std::string& channel) {
+    return record + "." + channel;
+}
+
+inline bool isRefSeparator(char c) { return c == '.' || c == ':'; }
+
+// A record alias: no '.' or ':' (they separate the record from the channel), not
+// empty. Throws with the reason.
+inline void checkAlias(const std::string& alias) {
+    if (alias.empty()) throw std::runtime_error("empty record alias");
+    if (alias.find_first_of(".:,") != std::string::npos)
+        throw std::runtime_error("record alias '" + alias
+                                 + "' has '.', ':' or ',': a reference REC.CH needs a plain alias (use _)");
+}
+
+// A default alias from a file name: the same, with '.', ':' and ',' turned to '_'.
+inline std::string plainAlias(std::string name) {
+    for (char& c : name) if (c == '.' || c == ':' || c == ',') c = '_';
+    return name;
+}
+
+// Split "REC.CH" (or "REC:CH") when REC names a record of the project; ok=false
+// when no record matches.
+inline bool splitRef(const app::Project& project, const std::string& token, ChannelRef& out) {
+    std::size_t best = std::string::npos;
+    auto consider = [&](const std::string& name) {
+        if (name.size() < token.size() && isRefSeparator(token[name.size()])
+            && token.compare(0, name.size(), name) == 0
+            && (best == std::string::npos || name.size() > best))
+            best = name.size();
+    };
+    if (const Json* records = project.session().getValue("records")) {
+        for (const auto& [name, value] : records->objectItems()) { (void)value; consider(name); }
     }
-    return {activeRecord(project), token};
+    // a record in the store that the session does not list (yet)
+    for (std::size_t i = 0; i < token.size(); ++i) {
+        if (isRefSeparator(token[i]) && (best == std::string::npos || i > best)
+            && fs::exists(project.signalsDir() / token.substr(0, i) / "meta.json"))
+            best = i;
+    }
+    if (best == std::string::npos) return false;
+    out = {token.substr(0, best), token.substr(best + 1)};
+    return true;
+}
+
+// "REC.CH", or "CH" against the active record. With no active record, what is
+// before the first separator is taken as the record (and fails later by name).
+inline ChannelRef parseRef(const app::Project& project, const std::string& token) {
+    ChannelRef r;
+    if (splitRef(project, token, r)) return r;
+    const std::string active = activeRecord(project);
+    if (active.empty()) {
+        const auto pos = token.find_first_of(".:");
+        if (pos != std::string::npos) return {token.substr(0, pos), token.substr(pos + 1)};
+    }
+    return {active, token};
+}
+
+// Is `token` (REC.CH, REC:CH or a bare CH) this channel of this record?
+inline bool refIs(const app::Project& project, const std::string& token,
+                  const std::string& record, const std::string& channel) {
+    const ChannelRef r = parseRef(project, token);
+    return r.record == record && r.channel == channel;
 }
 
 // The fundamental, Hz: --freq, or the record's own. Never a guess: a 60 Hz
@@ -158,23 +217,34 @@ inline std::vector<std::string> recordNames(const app::Project& project) {
 }
 
 // Expand tokens into (record, channel) pairs. Comma-separated pieces each carry
-// an optional "REC:" prefix; a bare channel inherits the most recent record in the
-// token (so "REC:A,B" and "relayA:V1m,relayB:V1m" both work), else the active one.
+// an optional "REC." prefix; a bare channel inherits the most recent record in the
+// token (so "REC.A,B" and "relayA.V1m,relayB.V1m" both work), else the active one.
 inline std::vector<std::pair<std::string, std::string>> expandRefs(
     const app::Project& project, const std::vector<std::string>& tokens) {
     std::vector<std::pair<std::string, std::string>> out;
     for (const std::string& token : tokens) {
         std::string current = activeRecord(project);
         for (const std::string& piece : splitCsv(token)) {
-            const auto pos = piece.find(':');
-            if (pos != std::string::npos) {
-                current = piece.substr(0, pos);
-                out.emplace_back(current, piece.substr(pos + 1));
+            ChannelRef r;
+            if (splitRef(project, piece, r)) {
+                current = r.record;
+                out.emplace_back(r.record, r.channel);
+            } else if (current.empty()) {
+                const ChannelRef p = parseRef(project, piece);
+                current = p.record;
+                out.emplace_back(p.record, p.channel);
             } else {
                 out.emplace_back(current, piece);
             }
         }
     }
+    return out;
+}
+
+// A list "REC.A,B,C" as fully qualified references (REC.A, REC.B, REC.C).
+inline std::vector<std::string> qualifiedList(const app::Project& project, const std::string& token) {
+    std::vector<std::string> out;
+    for (const auto& [rec, ch] : expandRefs(project, {token})) out.push_back(qualify(rec, ch));
     return out;
 }
 

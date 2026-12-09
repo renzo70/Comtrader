@@ -27,6 +27,8 @@ void minmax(const std::vector<double>& v, double& mn, double& mx) {
     if (v.empty()) { mn = 0; mx = 0; }
 }
 
+constexpr const char* EOL = "\r\n";
+
 template <typename T>
 void put(std::ofstream& out, T value) {
     out.write(reinterpret_cast<const char*>(&value), sizeof(T));
@@ -76,10 +78,12 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
 
     // --- .cfg ---
     cfg_out = prefix + ".cfg";
-    std::ofstream cfg(cfg_out);
+    // C37.111 ends every line with CR LF: binary mode and an explicit
+    // "\r\n", so the bytes are the same whatever system writes them
+    std::ofstream cfg(cfg_out, std::ios::binary);
     if (!cfg.is_open()) throw std::runtime_error("cannot write " + cfg_out);
-    cfg << record.station << "," << record.device << "," << record.revision << "\n";
-    cfg << (A + D) << "," << A << "A," << D << "D\n";
+    cfg << record.station << "," << record.device << "," << record.revision << EOL;
+    cfg << (A + D) << "," << A << "A," << D << "D" << EOL;
     for (std::size_t k = 0; k < A; ++k) {
         const WriteChannel& ch = record.analog[k];
         const Json& c = ch.comtrade;
@@ -90,29 +94,33 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
             << s.a << "," << s.b << "," << c.getDouble("skew", 0.0) << ","
             << s.rmin << "," << s.rmax << ","
             << c.getDouble("primary", 1.0) << "," << c.getDouble("secondary", 1.0) << ","
-            << (c.getString("ps", "P").empty() ? "P" : c.getString("ps", "P")) << "\n";
+            << (c.getString("ps", "P").empty() ? "P" : c.getString("ps", "P")) << EOL;
     }
     for (std::size_t k = 0; k < D; ++k) {
         const WriteDigital& d = record.digital[k];
         const Json& c = d.comtrade;
-        cfg << (A + k + 1) << "," << d.name << ","
+        cfg << (k + 1) << "," << d.name << ","  // Dn counts the status channels from 1
             << c.getString("ph", "") << "," << c.getString("ccbm", "") << ","
-            << static_cast<int>(c.getDouble("y", 0.0)) << "\n";
+            << static_cast<int>(c.getDouble("y", 0.0)) << EOL;
     }
-    cfg << record.line_frequency << "\n";
-    cfg << 1 << "\n";  // nrates
-    cfg << record.sample_rate << "," << N << "\n";
-    cfg << record.first_sample << "\n";
-    cfg << record.trigger << "\n";
-    cfg << (is_ascii ? "ASCII" : is_float ? "FLOAT32" : "BINARY") << "\n";
-    cfg << 1 << "\n";  // timemult
+    cfg << record.line_frequency << EOL;
+    cfg << 1 << EOL;  // nrates
+    cfg << record.sample_rate << "," << N << EOL;
+    // a simulation has no wall clock: the .cfg still needs both dates, so
+    // write the epoch (dd/mm/yyyy,hh:mm:ss.ssssss), which reads as "no date"
+    const std::string no_date = "01/01/1970,00:00:00.000000";
+    cfg << (record.first_sample.empty() ? no_date : record.first_sample) << EOL;
+    cfg << (record.trigger.empty() ? (record.first_sample.empty() ? no_date : record.first_sample)
+                                   : record.trigger) << EOL;
+    cfg << (is_ascii ? "ASCII" : is_float ? "FLOAT32" : "BINARY") << EOL;
+    cfg << 1 << EOL;  // timemult
     cfg.close();
 
     // --- .dat ---
     dat_out = prefix + ".dat";
     const std::size_t words = (D + 15) / 16;
     if (is_ascii) {
-        std::ofstream dat(dat_out);
+        std::ofstream dat(dat_out, std::ios::binary);
         if (!dat.is_open()) throw std::runtime_error("cannot write " + dat_out);
         for (long i = 0; i < N; ++i) {
             const long t_us = std::lround(i * step * 1e6);
@@ -127,7 +135,7 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
                                    ? record.digital[k].states[i] : 0;
                 dat << "," << st;
             }
-            dat << "\n";
+            dat << EOL;
         }
         return;
     }

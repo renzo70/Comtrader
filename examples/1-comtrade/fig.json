@@ -1,0 +1,88 @@
+{
+ "header": false,
+ "page": {
+  "width": 520,
+  "height": 400
+ },
+ "axes": [
+  {
+   "type": "analog",
+   "ylabel": "v/kV",
+   "signals": [
+    {
+     "ref": "sel.VAY",
+     "label": "a",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "sel.VBY",
+     "label": "b",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "sel.VCY",
+     "label": "c",
+     "color": "#239B56"
+    }
+   ]
+  },
+  {
+   "type": "analog",
+   "ylabel": "i/kA",
+   "scale": 0.001,
+   "signals": [
+    {
+     "ref": "sel.IAW",
+     "label": "a",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "sel.IBW",
+     "label": "b",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "sel.ICW",
+     "label": "c",
+     "color": "#239B56"
+    },
+    {
+     "ref": "sel.IAW_mag",
+     "label": "|Ia| cosine",
+     "color": "#555555",
+     "dash": "dashed"
+    }
+   ]
+  },
+  {
+   "type": "digital",
+   "height": 0.6,
+   "signals": [
+    {
+     "ref": "sel.32GF",
+     "label": "32GF",
+     "color": "#7D3C98",
+     "mark": false
+    },
+    {
+     "ref": "sel.Z1G",
+     "label": "Z1G",
+     "color": "#B9770E",
+     "mark": false
+    },
+    {
+     "ref": "sel.TRIP",
+     "label": "TRIP",
+     "color": "#444444",
+     "mark": true
+    },
+    {
+     "ref": "sel.52AA1",
+     "label": "52A a",
+     "color": "#C0392B",
+     "mark": true
+    }
+   ]
+  }
+ ]
+}

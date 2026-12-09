@@ -1,34 +1,100 @@
 # Comtrader
 
-A command-line workbench for power-system waveform records: COMTRADE files
-(IEEE C37.111, 1999 and 2013), ATP `.pl4` files, and the per-channel store
-written by the CTP transients program. It reads records, measures them,
-compares them, and draws figures ready for a paper.
+The workspace where a power-system transient is studied: the records of a
+disturbance, whether a relay or a recorder wrote them or a simulation
+produced them, brought into one project, measured, compared, concluded
+on, and drawn.
 
-A Comtrader project is kept like a git repository: `comtrader init` creates
-a `.comtrader/` folder, each command records what it did, and the samples
-are never copied into the project.
+**Every record, one model.** COMTRADE (IEEE C37.111, 1999 and 2013), ATP
+`.pl4` files (binary and ASCII), and the per-channel store written by the
+CTP transients program are read into one canonical store, one file per
+channel, in physical units. Everything else works on that store, whatever
+the record came from.
+
+**A study, not a viewer.** A project holds as many records as the event
+needs: from both ends of a line, or a field record beside its simulation.
+On them Comtrader measures what protection work asks for: phasors with
+the full-cycle or the cosine filter, harmonics, sequence components,
+power, peaks and RMS, digital timing and the sequence of events. It also
+compares two records sample by sample, with a verdict.
+
+**Kept like a git repository.** `comtrader init` creates a `.comtrader/`
+folder, each command records what it did in its history, and the records
+themselves are never modified. Conclusions go to
+`findings.jsonl`, each with its evidence and its source. A person returning
+tomorrow, or an agent starting fresh, reads what was found and how.
+
+**Made to be driven by a person or by a program.** Each command is one
+short process: text for a person, `--json` for a program, errors on stderr,
+exit codes. It composes with the shell (`jq`, `xargs`, globbing) as git
+does.
+
+**Output that leaves the project.** COMTRADE records (2013 or 1999, float32
+or int16) for relay test sets and other tools, CSV, and figures for a paper
+(PDF, PNG, SVG) laid out by a JSON spec.
+
+## Examples
+
+Each example in [examples/](examples) runs from the record to the final
+output with one script (`run.sh`), and keeps that output beside it.
+
+| | |
+|---|---|
+| [**1. A COMTRADE record**](examples/1-comtrade): a phase-a-to-ground fault recorded by a SEL-421, read and measured. Comtrader's cosine-filter phasors give the values the relay reported (1733 A and 63.32 kV against 1732 A and 63.32 kV), and the figure lines up the waveforms with the relay's elements. | ![](examples/1-comtrade/out/sel421_ag_fault.png) |
+| [**2. An ATP `.pl4` file**](examples/2-pl4): the IEEE PSRC 074 system with a ground fault, read from ATP's binary `.pl4` file and measured: the CT and CCVT secondaries against their primaries, and what reaches the relay in sequence components. | ![](examples/2-pl4/out/psrc074.png) |
+| [**3. From `.pl4` to COMTRADE**](examples/3-pl4-to-comtrade): the same run converted to a COMTRADE record and checked: all 16 channels identical to the `.pl4`, sample by sample. | |
 
 ## Build
 
-C++20, CMake, and cairomm with FreeType for plots (without them, everything
-but `plot` still builds).
+Comtrader builds and runs on Linux and on Windows, and gives the same
+results on both: the same measurements, and the same COMTRADE files byte
+for byte. It needs a C++20 compiler and CMake; plots also need cairomm and
+FreeType. Without them everything but `plot` still builds. The fonts are
+built into the program, so a figure looks the same on every system.
+
+### Linux
+
+Debian or Ubuntu:
 
 ```
-cmake -S . -B build
+sudo apt install build-essential cmake pkg-config libcairomm-1.16-dev libfreetype-dev
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
+On Fedora the packages are `gcc-c++ cmake cairomm1.16-devel freetype-devel`.
+The program is `build/comtrader`.
+
+### Windows
+
+With [MSYS2](https://www.msys2.org), in its UCRT64 terminal:
+
+```
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
+    mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf \
+    mingw-w64-ucrt-x86_64-cairomm-1.16 mingw-w64-ucrt-x86_64-freetype
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+The program is `build/comtrader.exe`. The examples' `run.sh` scripts run
+in that same terminal.
+
 ## Use
+
+A channel is named by its record and its name, `r.VA`; in a list, the
+record carries over (`r.VA,VB,VC`).
 
 ```
 comtrader init
 comtrader open relay.cfg --as r
 comtrader channels r
-comtrader phasor r:VA --at 0.1 --harmonic 2
-comtrader sequence --abc r:VA,r:VB,r:VC --at 0.1
+comtrader select r -a VA,VB,VC,IA,IB,IC -d TRIP
+comtrader phasor r.VA --at 0.1 --harmonic 2
+comtrader sequence --abc r.VA,VB,VC --at 0.1
+comtrader soe r
 comtrader compare r s --rtol 1e-6
-comtrader plot r:VA,VB,VC r:IA,IB,IC -o fig.pdf
+comtrader export --comtrade out/r --rev 2013
 comtrader plot --spec fig.json -o fig.pdf
 ```
 

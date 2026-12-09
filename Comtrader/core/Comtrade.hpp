@@ -85,8 +85,10 @@ private:
     int endsamp;
     string Time1;
     string TimeTrigger;
-    int ft; // 0 binary, 1 ascii
-    double timemult;
+    int ft = -1; // 0 BINARY (int16), 1 ASCII, 2 BINARY32 (int32), 3 FLOAT32
+    // one analog sample of the .dat as written (before a*x+b), by ft
+    double readAnalogRaw(std::istream& in) const;
+    double timemult = 1.0;
     vector <cfg_analog> analog_var;
     vector <cfg_digital> digital_var;
     float TwoComp2Dec(int number) const;

@@ -201,7 +201,7 @@ int runPhasorSeries(const Args& args, Project& project) {
     Json summary = Json::object();
     try {
         if (!abc.empty()) {
-            const std::vector<std::string> refs = splitCsv(abc);
+            const std::vector<std::string> refs = qualifiedList(project, abc);
             if (refs.size() != 3) {
                 return cli::emit(cli::fail("--abc needs exactly A,B,C", "phasor"), json);
             }
@@ -254,11 +254,14 @@ int runPhasorSeries(const Args& args, Project& project) {
                 args.positionals({"--filter", "--stride", "--as", "--freq", "--freq-method", "--window"});
             if (refs.empty()) {
                 return cli::emit(
-                    cli::fail("usage: phasor --series REC:CH... | --abc A,B,C [--filter] [--stride]",
+                    cli::fail("usage: phasor --series REC.CH... | --abc A,B,C [--filter] [--stride]",
                               "phasor"), json);
             }
             Json per = Json::array();
-            for (const std::string& ref : refs) {
+            std::vector<std::string> qrefs;
+            for (const std::string& token : refs)
+                for (const std::string& q : qualifiedList(project, token)) qrefs.push_back(q);
+            for (const std::string& ref : qrefs) {
                 double f0 = 50.0;
                 const Series s = computeFor(ref, f0);
                 const std::size_t n = s.ps.re.size();
@@ -280,14 +283,14 @@ int runPhasorSeries(const Args& args, Project& project) {
                 const std::vector<double> freq = frequencyFromAngle(ph, f0, dt, low);
                 const double t0 = s.ps.t.front();
                 const double fs_out = 1.0 / dt;
-                const std::vector<std::string> from = {cr.record + ":" + cr.channel};
+                const std::vector<std::string> from = {qualify(cr.record, cr.channel)};
 
                 store(cr.record, cr.channel + "_mag", mag, t0, fs_out, s.unit, from);
                 store(cr.record, cr.channel + "_ang", ang, t0, fs_out, "deg", from);
                 store(cr.record, cr.channel + "_freq", freq, t0, fs_out, "Hz", from);
 
                 Json item = Json::object();
-                item.put("subject", cr.record + ":" + cr.channel);
+                item.put("subject", qualify(cr.record, cr.channel));
                 item.put("points", static_cast<double>(n));
                 item.put("freq_low_quality", static_cast<double>(low));
                 per.push(item);
@@ -302,7 +305,7 @@ int runPhasorSeries(const Args& args, Project& project) {
         for (const auto& [record, names] : written_by_record) {
             writeFile(project.signalsDir() / record / "meta.json", meta_by_record[record].dump());
             for (const std::string& name : names) {
-                const std::string qualified = record + ":" + name;
+                const std::string qualified = qualify(record, name);
                 if (std::find(derived_sel.begin(), derived_sel.end(), qualified) == derived_sel.end()) {
                     derived_sel.push_back(qualified);
                 }
@@ -454,7 +457,7 @@ int compare(const Args& args) {
             if (save) {
                 Json entry = Json::object();
                 entry.put("kind", "comparison");
-                entry.put("subject", ra + "~" + rb + ":" + ch);
+                entry.put("subject", ra + "~" + rb + "." + ch);
                 entry.put("metrics", m);
                 entry.put("rtol", rtol);
                 entry.put("atol", atol);
@@ -508,15 +511,16 @@ int stats(const Args& args) {
     try {
         const std::vector<std::string> refs = args.positionals({"--metric", "--window"});
         if (refs.empty()) {
-            return cli::emit(cli::fail("usage: stats REC:CH... [--metric ...]", "stats"), json);
+            return cli::emit(cli::fail("usage: stats REC.CH... [--metric ...]", "stats"), json);
         }
         const std::vector<std::string> metrics = splitCsv(args.value("--metric", ""));
         const bool save = args.has("--save");
 
         std::map<std::string, Json> cache_meta_by_record;
         Json results = Json::object();
-        for (const std::string& ref : refs) {
-            const ChannelRef cr = parseRef(*project, ref);
+        for (const auto& [ref_rec, ref_ch] : expandRefs(*project, refs)) {
+            const ChannelRef cr{ref_rec, ref_ch};
+            const std::string ref = qualify(ref_rec, ref_ch);
             if (cr.record.empty()) {
                 return cli::emit(cli::fail("no active record for: " + ref, "stats"), json);
             }
@@ -531,12 +535,12 @@ int stats(const Args& args) {
 
             Json m = measure::stats(col.values, col.sample_rate, col.start, metrics, i0, i1);
             m.put("unit", col.unit);
-            results.put(cr.record + ":" + cr.channel, m);
+            results.put(qualify(cr.record, cr.channel), m);
 
             if (save) {
                 Json entry = Json::object();
                 entry.put("kind", "measurement");
-                entry.put("subject", cr.record + ":" + cr.channel);
+                entry.put("subject", qualify(cr.record, cr.channel));
                 entry.put("metrics", m);
                 entry.put("source", "comtrader stats");
                 findings::append(*project, entry);
@@ -575,7 +579,7 @@ int phasor(const Args& args) {
         const std::vector<std::string> refs = args.positionals({"--at", "--freq", "--harmonic", "--window"});
         const int h = harmonicOrder(args.value("--harmonic", ""));
         if (refs.empty()) {
-            return cli::emit(cli::fail("usage: phasor REC:CH... [--freq f0] [--harmonic h] [--at t]", "phasor"), json);
+            return cli::emit(cli::fail("usage: phasor REC.CH... [--freq f0] [--harmonic h] [--at t]", "phasor"), json);
         }
         const bool save = args.has("--save");
         const std::string at = args.value("--at", "");
@@ -583,8 +587,9 @@ int phasor(const Args& args) {
 
         std::map<std::string, Json> cache;
         Json results = Json::object();
-        for (const std::string& ref : refs) {
-            const ChannelRef cr = parseRef(*project, ref);
+        for (const auto& [ref_rec, ref_ch] : expandRefs(*project, refs)) {
+            const ChannelRef cr{ref_rec, ref_ch};
+            const std::string ref = qualify(ref_rec, ref_ch);
             if (cache.find(cr.record) == cache.end()) {
                 cache[cr.record] = metaFromStore(*project, cr.record);
             }
@@ -612,12 +617,12 @@ int phasor(const Args& args) {
             m.put("angle_deg", ph.angle_deg);
             m.put("frequency", ph.frequency);
             m.put("unit", col.unit);
-            results.put(cr.record + ":" + cr.channel, m);
+            results.put(qualify(cr.record, cr.channel), m);
 
             if (save) {
                 Json entry = Json::object();
                 entry.put("kind", "measurement");
-                entry.put("subject", cr.record + ":" + cr.channel);
+                entry.put("subject", qualify(cr.record, cr.channel));
                 entry.put("metric", "phasor");
                 entry.put("value", m);
                 entry.put("source", "comtrader phasor");

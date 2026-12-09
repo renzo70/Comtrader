@@ -165,7 +165,7 @@ Pl4Data readBinary(const std::string& blob, const std::string& path) {
     }
     // The header's deltat is the SOLVE step; with ATP's IPLOT > 1 the
     // rows land every k*deltat and carry their own times (pinned on
-    // the CTP Itaipu 50Hz case, 2026-07-22: header 5 us, rows 25 us —
+    // a CTP case, 2026-07-22: header 5 us, rows 25 us —
     // trusting the header compressed every time axis 5x and blanked
     // windowed plots past 1/5 of the record). The row spacing is the
     // record's real sample interval; the header only breaks ties.
@@ -176,7 +176,7 @@ Pl4Data readBinary(const std::string& blob, const std::string& path) {
         // and the record then refuses to compare against the same run
         // read from the ASCII dialect, whose times are decimal text.
         // Averaging over n-1 steps puts the rate back on its exact
-        // value (measured on the Itaipu 50 Hz record: 40000.00101 ->
+        // value (measured on a 40 kHz record: 40000.00101 ->
         // 40000). The header's deltat is the SOLVE step; with ATP's
         // IPLOT > 1 the rows land every k*deltat and carry their own
         // times (pinned 2026-07-22: header 5 us, rows 25 us — trusting
@@ -213,8 +213,8 @@ std::vector<std::string> takeTokens(const std::vector<std::string>& lines,
 // `count` NAME cells starting at line `pos`: fixed 7-column stride (a
 // 6-column name plus its separator) from the first non-blank column of
 // each line. A whitespace split MISCOUNTS here, because ATP names may
-// carry INTERIOR blanks -- the Itaipu 50 Hz deck has the receiving bus
-// "ELO  A" and the machine buses "MACH 1", "MACH 2" -- and one extra
+// carry INTERIOR blanks -- a bus "ELO  A", machine buses "MACH 1",
+// "MACH 2" -- and one extra
 // token shifts the whole table, so the numeric index block that follows
 // is read as names and the first stol() throws. ATP left-justifies each
 // name inside its cell, so trailing blanks are padding and interior ones
@@ -281,7 +281,7 @@ Pl4Data readAscii(const std::string& blob, const std::string& path) {
     // dialect's NV -- and ATP emits every voltage channel before the
     // first current. Measured over the CTP corpus: Pl4Bin 8 = 2x4
     // voltages of 6 channels, Sat98 4 = 2x2 of 3, Chopper 4 = 2x2 of 7,
-    // Itaipu 70 = 2x35 of 39, MyFirst 2 = 2x1 of 1. Without it a branch
+    // a 39-channel case 70 = 2x35, MyFirst 2 = 2x1 of 1. Without it a branch
     // VOLTAGE was read as a current (Sat98's first channel came out
     // "I_N1_GND" where the binary reads "V_N1_GND").
     const long nvolt = n2 / 2;

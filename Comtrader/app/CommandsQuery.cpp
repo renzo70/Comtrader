@@ -221,7 +221,7 @@ int soe(const Args& args) {
         response.put("events", events_arr);
         if (json) return cli::emit(response, true);
         for (std::size_t i = 0; i < limit; ++i) {
-            std::cout << all[i].t << "  " << all[i].record << ':' << all[i].channel << " -> "
+            std::cout << all[i].t << "  " << all[i].record << '.' << all[i].channel << " -> "
                       << all[i].state << '\n';
         }
         return 0;

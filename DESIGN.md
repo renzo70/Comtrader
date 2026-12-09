@@ -211,7 +211,7 @@ Reglas:
   para `ac3`, el miembro tal cual para otros conjuntos) y `ccbm` (el grupo: la barra o el
   equipo) -- los campos propios de COMTRADE, así que `roles` y el writer COMTRADE los
   aprovechan sin más. Los archivos siguen siendo uno por canal (lectura selectiva,
-  direccionamiento `REC:CH`): el grupo es metadata, no layout. Sin `groups` (un registro
+  direccionamiento `REC.CH`): el grupo es metadata, no layout. Sin `groups` (un registro
   COMTRADE, un `.pl4`), nada cambia.
 
 ### 5.4 Estado de sesión — `session.json` (el index)
@@ -306,7 +306,7 @@ comtrader align --by abs-time|trigger | --set REC +OFFSET
 comtrader derive REC NAME "EXPR"                  # derivada calculada internamente
 comtrader import REC FILE --as NAME --expr E --from A,B --unit U   # derivada externa (.f32/.f64)
 comtrader map REC ROLE=CH ...                     # mapeo de roles (override de auto-detección)
-comtrader rm ALIAS|REC:CH                          # quita record o señal
+comtrader rm ALIAS|REC.CH                          # quita record o señal
 comtrader replay                                  # reconstruye session.json desde history
 ```
 
@@ -323,11 +323,11 @@ comtrader soe [--first] [--limit N] [--window a,b] [--ch ...]   # secuencia fusi
 ### Herramientas de medición (built-in) — ver §9
 
 ```
-comtrader stats REC:CH... [--window a,b] [--metric ...] [--save]
-comtrader phasor REC:CH... [--at t] [--freq f0] [--harmonic h] [--save]
-comtrader freq REC:CH [--window a,b] [--save]
-comtrader timing REC:D... [--ref start|trigger|fault] [--save]
-comtrader interval REC:EVENT_A REC:EVENT_B [--save]
+comtrader stats REC.CH... [--window a,b] [--metric ...] [--save]
+comtrader phasor REC.CH... [--at t] [--freq f0] [--harmonic h] [--save]
+comtrader freq REC.CH [--window a,b] [--save]
+comtrader timing REC.D... [--ref start|trigger|fault] [--save]
+comtrader interval REC.EVENT_A REC.EVENT_B [--save]
 comtrader compare RECA RECB [--ch A,B|all] [--window a,b] [--rtol R] [--atol A] [--save]
 comtrader sequence --abc VA,VB,VC [--at t] [--freq f0] [--harmonic h] [--save]
 comtrader power --v VA,VB,VC --i IA,IB,IC [--save]
@@ -340,11 +340,23 @@ comtrader samples [--ch ...] [--window a,b] [-o FILE.csv]
 comtrader export --csv DIR | --mat FILE | --comtrade PREFIX [--rev 2013|1999] [--dat float32|int16|ascii]
 comtrader export --pkg DIR
 comtrader note "texto" [--refs f2,f3]            # conclusión libre → findings.jsonl
-comtrader plot REC:A,B REC:C ... [--digital REC:D] [-o FILE.pdf|png|svg]   # auto-layout
+comtrader plot REC.A,B REC.C ... [--digital REC.D] [-o FILE.pdf|png|svg]   # auto-layout
 comtrader plot --spec FILE.json                   # layout manual preciso
 comtrader report ...                              # ver §15
 comtrader view [--watch]                          # viewer Cairo read-only, reactivo al estado
 ```
+
+### Referencias a canales: `REC.CH`
+
+Un canal se nombra **registro punto canal**, `r.VA`, como las rutas objeto.miembro: el
+registro es el objeto y el canal su miembro. Un canal suelto (`VA`) es del
+registro activo; en una lista `r.VA,VB,VC` los sueltos heredan el último registro nombrado.
+El nombre del canal puede llevar puntos y dos puntos (`V:B1.a`), así
+que lo que va antes del primer separador es un registro solo si existe uno con ese nombre
+(`i3.V:B1.a`). Por eso un alias de registro no lleva `.`, `:` ni `,`: `open --as` los
+rechaza y el alias por defecto (el nombre del archivo) los cambia por `_`. La forma antigua
+`r:VA` se sigue leyendo (specs de figuras, sesiones y `history` existentes); lo que Comtrader
+escribe usa `r.VA`.
 
 ### Formas duales
 
@@ -484,10 +496,12 @@ ls *.cfg | xargs -n1 comtrader info --json
     decoraciones. Hereda `comtrader-plot-spec-v1` de la 0.1, con señales por `record:channel`.
 - **Eje x en tiempo de proyecto**: aplica el `offset` de alineación; superponer registros de
   distinta tasa es automático.
-- **Marcas verticales** (spec, de la figura): `"xmarks": [{"at": x, "label": "Gurupi"}]` traza una línea fina en
+- **Marcas verticales** (spec, de la figura): `"xmarks": [{"at": x, "label": "BUS3"}]` traza una línea fina en
   todos los ejes en x (unidades del eje x mostrado) y su rótulo girado sobre el primer eje, en una banda reservada.
 - **Marcas del eje y** (spec, por eje): `"scale"` multiplica lo mostrado (V → pu) y las marcas se
   eligen redondas en esa unidad; `"ystep"` fija su separación en la misma unidad (0,5 pu).
+- **Ganancia por señal** (spec, por señal): `"gain": 2000` multiplica esa señal sola, antes de la
+  escala del eje: refiere el secundario de un CT o de un CCVT a su primario, sobre la misma traza.
 - **Eje x por columna** (spec `"x": {"column": "hz", "label": "f/Hz"}`): cada traza toma sus
   abscisas de esa columna de su propio registro — tablas que escribe un solver (un barrido en
   frecuencia de `ctp scan -o`, las corridas de un `study.store`). `"marker": "dot"` da la nube.
@@ -518,7 +532,7 @@ bloque nuevo de tabla de hallazgos.
 
 **Plantillas y batch:** una plantilla es un report-spec **parametrizado por registro**, en
 `templates/` (versionado). Dos estrategias de binding:
-- **Placeholder `$rec`** (primera capa): `$rec:VAY`. Cubre "mismo modelo de relé, muchos
+- **Placeholder `$rec`** (primera capa): `$rec.VAY`. Cubre "mismo modelo de relé, muchos
   eventos" con casi cero maquinaria.
 - **Roles canónicos** (`V.A`, `I.A`…): para cross-vendor; cada registro declara `roles` en su
   `meta.json` (auto-detectado de `ph`+unidades, override con `comtrader map`).
@@ -543,12 +557,26 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
 - **Default propuesto: revisión 2013 + `.dat` float32** → round-trip sin pérdida. Para
   herramientas antiguas: `--rev 1999 --dat int16` (cuantiza eligiendo `a,b` por canal desde el
   rango/`abs_max`).
+- **Nombres de un store en COMTRADE:** el canal conserva su nombre del store, así que
+  se llama igual en el store, en el COMTRADE y en Comtrader (`V:M.a` → `r.V:M.a`). Los campos
+  propios de COMTRADE llevan lo demás: `ch_id` = el nombre (`V:M.a`), `ph` = la fase (`A`),
+  `ccbm` = la barra o el elemento (`M`), `uu` = la unidad (`V`), y `station_name` = el caso.
+- **Frecuencia:** la del registro (`line_frequency`), o `--freq 50|60`; nunca un valor por
+  defecto (el `.cfg` la declara y todo lector la toma como la fundamental). Un store la
+  lleva cuando el caso arranca en régimen permanente; si arranca de cero, se pasa `--freq`.
+- El lector acepta los cuatro tipos de `.dat` (ASCII, BINARY, BINARY32, FLOAT32) con fin de
+  línea CR LF o LF: todo lo que el writer emite se relee igual.
 - Combinar señales de distinta tasa en un COMTRADE requiere grilla común (`resample`); derivadas
   intra-registro (misma tasa) no.
 - **[abierto]** ¿Con qué herramientas deben ser compatibles los COMTRADE generados? Define el
   default de `--rev`/`--dat`.
 
 ---
+
+- **Mismos bytes en todo sistema.** El `.cfg` y el `.dat` ASCII terminan cada línea en CR LF
+  (C37.111), escritos en modo binario: Linux y Windows dan el mismo archivo. Un PDF de `plot`
+  lleva su fecha de creación; con `SOURCE_DATE_EPOCH` (convención de builds reproducibles)
+  la fecha queda fija y la misma figura da el mismo archivo (los `run.sh` de los ejemplos la fijan).
 
 ## 17. Concurrencia
 
@@ -588,7 +616,7 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   el binario PISA y el dialecto ASCII `10f10.` y los mapea al modelo meta canónico;
   `open FILE.pl4` registra el record (single-file, sin siblings), `select` materializa vía
   `store::materializePl4`, `samples` exporta CSV directo del reader. Nombres store-safe
-  (sin `:`, que rompe el addressing REC:CH): `V_<bus>`, `I_/V_/E_<from>_<to>`, `_GND`
+  (sin `:`, que rompe el addressing REC.CH): `V_<bus>`, `I_/V_/E_<from>_<to>`, `_GND`
   (blank/TERRA/índice 1), `M_<name>`, duplicados `_2`. El ASCII no registra V-vs-I en
   pares → se nombran `I_*` (caso común). Verificado 0.0 exacto contra los readers de
   referencia de CTP (`pl4bin.py`/`pl4ascii.py`) sobre los goldens. Pendiente: mapeo de

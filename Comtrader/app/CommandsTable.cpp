@@ -108,7 +108,7 @@ int table(const Args& args) {
             }
             if (tokens.empty()) {
                 return cli::emit(
-                    cli::fail("no channels given and nothing selected; pass REC:CH... or run select / phasor --series",
+                    cli::fail("no channels given and nothing selected; pass REC.CH... or run select / phasor --series",
                               "table"), json);
             }
         }
@@ -150,7 +150,7 @@ int table(const Args& args) {
             Series s;
             s.record = record;
             s.channel = channel;
-            s.label = record + ":" + channel;
+            s.label = qualify(record, channel);
             if (isAnalog(meta, channel)) {
                 s.col = store::readColumn(project->signalsDir() / record, meta, channel);
                 s.col.start += offset;  // local -> project time

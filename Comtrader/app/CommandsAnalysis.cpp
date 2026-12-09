@@ -83,7 +83,7 @@ int sequence(const Args& args) {
         return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "sequence"), json);
     }
     try {
-        const std::vector<std::string> abc = splitCsv(args.value("--abc", ""));
+        const std::vector<std::string> abc = qualifiedList(*project, args.value("--abc", ""));
         if (abc.size() != 3) {
             return cli::emit(cli::fail("usage: sequence --abc A,B,C [--at t] [--freq f0] [--harmonic h]", "sequence"), json);
         }
@@ -121,7 +121,7 @@ int sequence(const Args& args) {
         std::cout << "positive: " << std::abs(v1) << " " << unit << " @ " << std::arg(v1) * 180 / kPi << " deg\n";
         std::cout << "negative: " << std::abs(v2) << " " << unit << " @ " << std::arg(v2) * 180 / kPi << " deg\n";
         std::cout << "zero:     " << std::abs(v0) << " " << unit << " @ " << std::arg(v0) * 180 / kPi << " deg\n";
-        std::cout << "unbalance (V2/V1): " << unbalance * 100.0 << " %\n";
+        std::cout << "unbalance (negative/positive): " << unbalance * 100.0 << " %\n";
         return 0;
     } catch (const std::exception& ex) {
         return cli::emit(cli::fail(ex.what(), "sequence"), json);
@@ -135,8 +135,8 @@ int power(const Args& args) {
         return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "power"), json);
     }
     try {
-        const std::vector<std::string> vrefs = splitCsv(args.value("--v", ""));
-        const std::vector<std::string> irefs = splitCsv(args.value("--i", ""));
+        const std::vector<std::string> vrefs = qualifiedList(*project, args.value("--v", ""));
+        const std::vector<std::string> irefs = qualifiedList(*project, args.value("--i", ""));
         if (vrefs.empty() || vrefs.size() != irefs.size()) {
             return cli::emit(cli::fail("usage: power --v VA,VB,VC --i IA,IB,IC", "power"), json);
         }

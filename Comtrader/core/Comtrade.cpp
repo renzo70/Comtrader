@@ -9,6 +9,8 @@
 #include <iomanip>
 #include <sstream>
 #include <cmath>
+#include <cstdint>
+#include <stdexcept>
 #include <map>
 #include <limits>
 #include "logger.hpp"
@@ -177,24 +179,25 @@ void Comtrade::read_cfg() {
     //cout<<TimeTrigger<<endl;
     getline(fileCFG, token);
 
-    token.pop_back();
-
-
-    if(token=="BINARY"){
-        ft=0;
-        LOG_INFO("DAT FORMAT: BINARY");
-    }
-    if(token=="ASCII"){
-        ft=1;
-        LOG_INFO("DAT FORMAT: ASCII");
-    }
+    // the line may end in CR (a Windows file) or not
+    trim_in_place(token);
+    for (char& c : token) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+    if (token == "BINARY") ft = 0;
+    else if (token == "ASCII") ft = 1;
+    else if (token == "BINARY32") ft = 2;
+    else if (token == "FLOAT32") ft = 3;
+    else throw std::runtime_error("unknown .dat file type in the .cfg: '" + token + "'");
+    LOG_INFO("DAT FORMAT: " + token);
 
     //cout<<ft<<endl;
 
-    if(rev_year=="1999") {
-        LOG_INFO("Recognized as 1999 version");
-        getline(fileCFG, token);
-        timemult = stod(token);
+    // the time multiplier: 1999 and 2013 (1991 has none)
+    if(rev_year!="1991") {
+        LOG_INFO("Recognized as " + rev_year + " version");
+        if (getline(fileCFG, token)) {
+            trim_in_place(token);
+            if (!token.empty()) timemult = stod(token);
+        }
     }
     fileCFG.close();
 }
@@ -317,10 +320,9 @@ void Comtrade::read_binary(vector<int> idxs_analog, vector<int> idxs_digital) {
         id = 0;
         if (A > 0) {
             for (int j = 0; j < A; ++j) {
-                fileDAT.read((char *)&ibuff, 2);
+                const double raw = readAnalogRaw(fileDAT);
                 if (id < idxs_analog.size() && j == idxs_analog[id] - 1) {
-                    //line_float.push_back(analog_var.at(j).calculate(TwoComp2Dec(ibuff)));
-                    observers.at(id)->load_val(analog_var.at(j).calculate(TwoComp2Dec(ibuff)));
+                    observers.at(id)->load_val(analog_var.at(j).physical(raw));
                     //cout<<j<<"   "<< line_float.back()<<endl;
                     id++;
                 }
@@ -476,10 +478,9 @@ void Comtrade::read_binary(vector<int> idxs_analog, vector<int> idxs_digital, li
         id = 0;
         if (A > 0) {
             for (int j = 0; j < A; ++j) {
-                fileDAT.read((char *)&ibuff, 2);
+                const double raw = readAnalogRaw(fileDAT);
                 if (id < idxs_analog.size() && j == idxs_analog[id] - 1) {
-                    //line_float.push_back(analog_var.at(j).calculate(TwoComp2Dec(ibuff)));
-                    observers.at(id)->load_val(analog_var.at(j).calculate(TwoComp2Dec(ibuff)));
+                    observers.at(id)->load_val(analog_var.at(j).physical(raw));
                     //cout<<j<<"   "<< line_float.back()<<endl;
                     id++;
                 }
@@ -521,6 +522,14 @@ void Comtrade::read_binary(vector<int> idxs_analog, vector<int> idxs_digital, li
 
     LOG_DEBUG("Leaving Comtrade::read_binary method");
 }
+double Comtrade::readAnalogRaw(std::istream& in) const {
+    if (ft == 3) { float v = 0; in.read(reinterpret_cast<char*>(&v), 4); return v; }
+    if (ft == 2) { int32_t v = 0; in.read(reinterpret_cast<char*>(&v), 4); return v; }
+    int16_t v = 0;
+    in.read(reinterpret_cast<char*>(&v), 2);
+    return v;
+}
+
 float Comtrade::TwoComp2Dec(int number) const {
     float ret;
     if(number%65536 > 32767) ret=number%65536-65536;
@@ -593,7 +602,7 @@ void Comtrade::loadSignals() {
             cout<<"Leyendo ASCII"<<endl;
             read_ascii(idxs_analog, idxs_digital);
         }
-        else if(ft == 0){
+        else {
             cout<<"Leyendo Binary"<<endl;
             read_binary(idxs_analog, idxs_digital);
         }
@@ -644,7 +653,7 @@ void Comtrade::loadSignals(limits xLim) {
             //cout<<"Leyendo ASCII"<<endl;
             read_ascii(idxs_analog, idxs_digital, xLim);
         }
-        else if(ft == 0){
+        else {
             //cout<<"Leyendo Binary"<<endl;
             read_binary(idxs_analog, idxs_digital, xLim);
         }
@@ -714,7 +723,8 @@ double Comtrade::getDurationSeconds() const {
     if (samp == 0.0) {
         return 0.0;
     }
-    return static_cast<double>(endsamp) / samp;
+    // first sample to last, as the .pl4 reader and the store count it
+    return endsamp > 1 ? static_cast<double>(endsamp - 1) / samp : 0.0;
 }
 
 double Comtrade::getNominalFrequency() const {
@@ -744,6 +754,12 @@ string Comtrade::getFileTypeName() const {
     }
     if (ft == 1) {
         return "ASCII";
+    }
+    if (ft == 2) {
+        return "BINARY32";
+    }
+    if (ft == 3) {
+        return "FLOAT32";
     }
     return "UNKNOWN";
 }
@@ -850,7 +866,7 @@ vector<DigitalEvent> Comtrade::getDigitalEvents(const vector<string>& channel_id
         const double now_time = ibuff * 1e-6;
 
         for (int j = 0; j < A; ++j) {
-            fileDAT.read(reinterpret_cast<char*>(&ibuff), 2);
+            (void)readAnalogRaw(fileDAT);
         }
 
         vector<int> digital_values(D, 0);
@@ -990,7 +1006,7 @@ vector<DigitalActivity> Comtrade::getDigitalActivity(const vector<string>& chann
             const double now_time = ibuff * 1e-6;
 
             for (int j = 0; j < A; ++j) {
-                fileDAT.read(reinterpret_cast<char*>(&ibuff), 2);
+                (void)readAnalogRaw(fileDAT);
             }
 
             vector<int> digital_values(D, 0);
@@ -1117,8 +1133,7 @@ int Comtrade::writeAnalogSamplesCsv(ostream& output, const vector<string>& chann
 
         vector<double> analog_values(A, 0.0);
         for (int j = 0; j < A; ++j) {
-            fileDAT.read(reinterpret_cast<char*>(&ibuff), 2);
-            analog_values.at(j) = analog_var.at(j).calculate(TwoComp2Dec(ibuff));
+            analog_values.at(j) = analog_var.at(j).physical(readAnalogRaw(fileDAT));
         }
 
         for (int word = 0; word < digital_words; ++word) {
@@ -1306,8 +1321,7 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
 
                 vector<double> analog_values(A, 0.0);
                 for (int j = 0; j < A; ++j) {
-                    fileDAT.read(reinterpret_cast<char*>(&ibuff), 2);
-                    analog_values.at(j) = analog_var.at(j).calculate(TwoComp2Dec(ibuff));
+                    analog_values.at(j) = analog_var.at(j).physical(readAnalogRaw(fileDAT));
                 }
 
                 vector<int> digital_values(D, 0);
