@@ -548,6 +548,25 @@ int plot(const Args& args) {
                     if (const Json* aj = it.getValue("at")) at = aj->isString() ? firstRise(it.getString("at", "")) : aj->asDouble(0.0);
                     if (it.contains("value")) {
                         f.v = it.getString("value", "");
+                    } else if (const std::string ref = it.getString("meta", ""); !ref.empty()) {
+                        // "meta": "REC.key.key": a value the record itself carries
+                        // (the summary of a SEL event: cev.EVENT, cev.IA_PF)
+                        const ChannelRef r = parseRef(*project, ref);
+                        const Json* v = &metaOf(r.record);
+                        std::string path = r.channel;
+                        while (v != nullptr && !path.empty()) {
+                            const std::size_t d = path.find('.');
+                            v = v->getValue(path.substr(0, d));
+                            path = d == std::string::npos ? "" : path.substr(d + 1);
+                        }
+                        if (v == nullptr) throw std::runtime_error("facts: no " + ref + " in the record's meta");
+                        if (v->isString()) {
+                            Json holder = Json::object();  // Json has no plain string getter
+                            holder.put("s", *v);
+                            f.v = holder.getString("s", "");
+                        } else {
+                            f.v = num(v->asDouble(0.0));
+                        }
                     } else if (const std::string ref = it.getString("first", ""); !ref.empty()) {
                         f.v = num((firstRise(ref) - tref) * scale);
                     } else if (const std::string ref = it.getString("phasor", ""); !ref.empty()) {
@@ -562,7 +581,7 @@ int plot(const Args& args) {
                         const measure::PhasorResult ph = measure::phasor(col.values, col.sample_rate, f0, i1 - N, i1);
                         f.v = num(ph.rms);
                         if (it.getBool("angle", false)) {
-                            char b[32]; std::snprintf(b, sizeof b, " \xe2\x88\xa0%.1f", ph.angle_deg);
+                            char b[32]; std::snprintf(b, sizeof b, " ang %.1f", ph.angle_deg);
                             f.v += b;
                         }
                     } else if (const std::string ref = it.getString("sample", ""); !ref.empty()) {
@@ -754,6 +773,7 @@ int plot(const Args& args) {
         std::string cfgName, datName;
         if (const Json* src = metaOf(ref_record).getValue("source")) {
             cfgName = fs::path(src->getString("cfg", "")).filename().string();
+            if (cfgName.empty()) cfgName = fs::path(src->getString("file", "")).filename().string();  // a .CEV
             datName = fs::path(src->getString("dat", "")).filename().string();
         }
         std::string srcLine = cfgName;
@@ -1002,14 +1022,15 @@ int plot(const Args& args) {
                 std::size_t kw = 0;
                 for (int r = 0; r < factRows; ++r) {
                     const std::size_t i = static_cast<std::size_t>(c * factRows + r);
-                    if (i < facts.size()) kw = std::max(kw, facts[i].k.size());
+                    if (i < facts.size() && !facts[i].v.empty()) kw = std::max(kw, facts[i].k.size());
                 }
                 for (int r = 0; r < factRows; ++r) {
                     const std::size_t i = static_cast<std::size_t>(c * factRows + r);
                     if (i >= facts.size()) break;
                     std::string line = facts[i].k;
                     line.resize(kw, ' ');
-                    lines[c].push_back(facts[i].k.empty() && facts[i].v.empty() ? "" : line + " : " + facts[i].v);
+                    // an item with no value is a heading: its key alone
+                    lines[c].push_back(facts[i].v.empty() ? facts[i].k : line + " : " + facts[i].v);
                 }
             }
             // each column as wide as its longest line; the type shrunk until

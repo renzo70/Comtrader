@@ -5,9 +5,11 @@ disturbance, whether a relay or a recorder wrote them or a simulation
 produced them, brought into one project, measured, compared, concluded
 on, and drawn.
 
-**Every record, one model.** COMTRADE (IEEE C37.111, 1999 and 2013), ATP
-`.pl4` files (binary and ASCII), and the per-channel store written by the
-CTP transients program are read into one canonical store, one file per
+**Every record, one model.** COMTRADE (IEEE C37.111, 1999 and 2013), the
+SEL compressed event report (`.CEV`, with the relay's own summary,
+quantities and settings), ATP `.pl4` files (binary and ASCII), and the
+per-channel store written by the CTP transients program are read into one
+canonical store, one file per
 channel, in physical units. Everything else works on that store, whatever
 the record came from.
 
@@ -33,8 +35,8 @@ does.
 
 **Written from the ground up, on two libraries.** Comtrader is plain
 C++20 and its standard library, plus Cairo (through cairomm) and FreeType
-to draw. Everything else is its own code, about 9,700 lines: the COMTRADE
-reader and writer, the `.pl4` reader, the JSON it keeps its state in, the
+to draw. Everything else is its own code, about 10,400 lines: the COMTRADE
+reader and writer, the `.CEV` and `.pl4` readers, the JSON it keeps its state in, the
 phasor filters, sequence components, power and impedance, the zip of a store, the
 command line, and the whole plot: axes, ticks, legends, digital bars and
 the band of events. There is no plotting library, no JSON library, no
@@ -56,6 +58,7 @@ output with one script (`run.sh`), and keeps that output beside it.
 | [**2. Two records of one relay**](examples/2-two-records): two SEL-421 records, 47 minutes apart, of an a-b fault that looks the same in both, in one project: a report page of each, the two aligned on the wave by their phasors, their elements merged in one sequence of events, and the distance its mho elements measured (m) followed through the fault. m is inside zone 1 75 ms before zone 1 trips, in both: what it waited for was the forward direction. | ![](examples/2-two-records/out/two_records.png) |
 | [**3. An ATP `.pl4` file**](examples/3-pl4): the IEEE PSRC 074 system with a ground fault, read from ATP's binary `.pl4` file and measured: the CT and CCVT secondaries against their primaries, and what reaches the relay in sequence components. | ![](examples/3-pl4/out/psrc074.png) |
 | [**4. From `.pl4` to COMTRADE**](examples/4-pl4-to-comtrade): the same run converted to a COMTRADE record and checked: all 16 channels identical to the `.pl4`, sample by sample. | |
+| [**5. A SEL `.CEV` file**](examples/5-sel-cev): a relay's compressed event report, read with its summary, its own quantities and its settings: an SEL-421 on a test set, checking its negative-sequence directional element. The Z2 the relay computed and the Z2 Comtrader computes from the same samples agree to the third digit (2.42 Ω at −91°); the event is then written as COMTRADE and read back identical. | ![](examples/5-sel-cev/out/sel421_er.png) |
 
 ## Build
 
@@ -101,7 +104,7 @@ record carries over (`r.VA,VB,VC`).
 
 ```
 comtrader init
-comtrader open relay.cfg --as r
+comtrader open relay.cfg --as r       # or relay.cev, run.pl4, a store
 comtrader channels r
 comtrader select r -a VA,VB,VC,IA,IB,IC -d TRIP
 comtrader phasor r.VA --at 0.1 --harmonic 2

@@ -40,7 +40,8 @@ add_executable(comtrader
         # IO layer
         Comtrader/io/ComtradeReader.cpp
         Comtrader/io/ComtradeWriter.cpp
-        Comtrader/io/Pl4Reader.cpp)
+        Comtrader/io/Pl4Reader.cpp
+        Comtrader/io/CevReader.cpp)
 
 target_include_directories(comtrader PRIVATE Comtrader)
 

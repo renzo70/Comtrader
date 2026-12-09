@@ -415,6 +415,13 @@ read-only y aceptan `--save` (§10).
   lazo (constante `--memory`, 16 ciclos por defecto); m > 0 adelante, m < 0 atrás. Una serie,
   `m<LAZO>` (mAB). `--secondary` pasa a ohmios secundarios con las razones del cfg. Los m que
   el relé guarda (en su .CEV) no vienen en el COMTRADE: estos se calculan.
+- `open` de un `.CEV` de SEL (2026-12-09): se lee una vez a un store (columnas, digital.json,
+  meta.json con `source.format = "sel-cev"`), como un store de CTP; todo lo demás no cambia.
+  Verifica la suma de cada línea (y del bloque de ajustes, con sus CRLF). Guarda en
+  `meta.cev` el resumen del relé (EVENT, LOCATION, fasores *_PF y de falla, en pico), las
+  ANAnn con el nombre de su ERAQnn, los Relay Word bits en orden MSB primero ("*" = sin uso),
+  y los ajustes en `settings.txt`. fs = NFREQ × SAM/CYC_A; la hora del CEV es la del trigger
+  (la fila ">"). `impedance --loop 1|2|0`: impedancia de secuencia Vk/Ik.
 - `plot`, página de reporte (2026-12-09): `"facts"` = bloque "CLAVE : valor" en columnas bajo
   la cabecera, medido de los registros (fasor de un ciclo, muestra de una serie, primer
   flanco de un binario, en un instante o en el primer flanco de otro binario); `"spans": true`

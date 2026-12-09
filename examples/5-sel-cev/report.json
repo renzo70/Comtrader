@@ -1,0 +1,360 @@
+{
+ "title": "",
+ "page": {
+  "width": 560,
+  "height": 860
+ },
+ "facts": {
+  "columns": 3,
+  "items": [
+   {
+    "k": "the relay's summary",
+    "value": ""
+   },
+   {
+    "k": "EVENT",
+    "meta": "er.cev.EVENT",
+    "fmt": "%.0f"
+   },
+   {
+    "k": "IA_PF",
+    "meta": "er.cev.IA_PF",
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "VA_PF",
+    "meta": "er.cev.VA_PF",
+    "fmt": "%.0f",
+    "unit": "kV"
+   },
+   {
+    "k": "IA",
+    "meta": "er.cev.IA",
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "IG",
+    "meta": "er.cev.IG",
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "3I2",
+    "meta": "er.cev.3I2",
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "VA",
+    "meta": "er.cev.VA",
+    "fmt": "%.0f",
+    "unit": "kV"
+   },
+   {
+    "k": "V2",
+    "meta": "er.cev.V2",
+    "fmt": "%.0f",
+    "unit": "kV"
+   },
+   {
+    "k": "V0",
+    "meta": "er.cev.V0",
+    "fmt": "%.0f",
+    "unit": "kV"
+   },
+   {
+    "k": "from the samples",
+    "value": ""
+   },
+   {
+    "k": "",
+    "value": ""
+   },
+   {
+    "k": "IA_PF",
+    "phasor": "er.IA",
+    "at": 0.09,
+    "gain": 1.41421356,
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "VA_PF",
+    "phasor": "er.VA",
+    "at": 0.09,
+    "gain": 1.41421356,
+    "fmt": "%.0f",
+    "unit": "kV"
+   },
+   {
+    "k": "IA",
+    "phasor": "er.IA",
+    "at": 0.1229,
+    "gain": 1.41421356,
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "IG",
+    "phasor": "er.IG",
+    "at": 0.1229,
+    "gain": 1.41421356,
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "3I2",
+    "sample": "er.I2m",
+    "at": 0.1229,
+    "gain": 4.24264068,
+    "fmt": "%.0f",
+    "unit": "A"
+   },
+   {
+    "k": "VA",
+    "phasor": "er.VA",
+    "at": 0.1229,
+    "gain": 1.41421356,
+    "fmt": "%.0f",
+    "unit": "kV"
+   },
+   {
+    "k": "V2",
+    "sample": "er.V2m",
+    "at": 0.1229,
+    "gain": 1.41421356,
+    "fmt": "%.0f",
+    "unit": "kV"
+   },
+   {
+    "k": "V0",
+    "sample": "er.V0m",
+    "at": 0.1229,
+    "gain": 1.41421356,
+    "fmt": "%.0f",
+    "unit": "kV"
+   },
+   {
+    "k": "Z2 at 400 ms, 32Q",
+    "value": ""
+   },
+   {
+    "k": "PMV04 |Z2|",
+    "sample": "er.PMV04",
+    "at": 0.4,
+    "fmt": "%.3f",
+    "unit": "Ω"
+   },
+   {
+    "k": "PMV05 ang",
+    "sample": "er.PMV05",
+    "at": 0.4,
+    "fmt": "%.1f",
+    "unit": "deg"
+   },
+   {
+    "k": "PMV06 X2",
+    "sample": "er.PMV06",
+    "at": 0.4,
+    "fmt": "%.3f",
+    "unit": "Ω"
+   },
+   {
+    "k": "|Z2| calc",
+    "sample": "er.Z2_mag",
+    "at": 0.4,
+    "fmt": "%.3f",
+    "unit": "Ω"
+   },
+   {
+    "k": "ang calc",
+    "sample": "er.Z2_ang",
+    "at": 0.4,
+    "fmt": "%.1f",
+    "unit": "deg"
+   },
+   {
+    "k": "X2 calc",
+    "sample": "er.Z2_X",
+    "at": 0.4,
+    "fmt": "%.3f",
+    "unit": "Ω"
+   },
+   {
+    "k": "Z2F / Z2R",
+    "value": "0.00 / 0.10 Ω"
+   },
+   {
+    "k": "F32QG",
+    "first": "er.PSV02",
+    "fmt": "%.1f",
+    "unit": "ms"
+   },
+   {
+    "k": "FSA",
+    "first": "er.FSA",
+    "fmt": "%.1f",
+    "unit": "ms"
+   }
+  ]
+ },
+ "x": {
+  "unit": "ms",
+  "ref": "trigger"
+ },
+ "axes": [
+  {
+   "type": "analog",
+   "ylabel": "v/kV",
+   "signals": [
+    {
+     "ref": "er.VA",
+     "label": "VA",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "er.VB",
+     "label": "VB",
+     "color": "#1F4E9A"
+    },
+    {
+     "ref": "er.VC",
+     "label": "VC",
+     "color": "#222222"
+    }
+   ]
+  },
+  {
+   "type": "analog",
+   "ylabel": "i/kA",
+   "scale": 0.001,
+   "signals": [
+    {
+     "ref": "er.IA",
+     "label": "IA",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "er.IB",
+     "label": "IB",
+     "color": "#1F4E9A"
+    },
+    {
+     "ref": "er.IC",
+     "label": "IC",
+     "color": "#222222"
+    },
+    {
+     "ref": "er.IG",
+     "label": "IG",
+     "color": "#777777"
+    }
+   ]
+  },
+  {
+   "type": "analog",
+   "ylabel": "|Z2|/Ω",
+   "ylim": [
+    0,
+    5
+   ],
+   "height": 0.7,
+   "signals": [
+    {
+     "ref": "er.PMV04",
+     "label": "relay (PMV04)",
+     "color": "#222222"
+    },
+    {
+     "ref": "er.Z2_mag",
+     "label": "from the samples",
+     "color": "#C0392B",
+     "marker": "circle"
+    }
+   ]
+  },
+  {
+   "type": "analog",
+   "ylabel": "X2/Ω",
+   "ylim": [
+    -4,
+    1
+   ],
+   "height": 0.7,
+   "bands": [
+    {
+     "from": -4,
+     "to": 0,
+     "color": "#82C79B",
+     "alpha": 0.3,
+     "label": "forward"
+    }
+   ],
+   "signals": [
+    {
+     "ref": "er.PMV06",
+     "label": "relay (PMV06)",
+     "color": "#222222"
+    },
+    {
+     "ref": "er.Z2_X",
+     "label": "from the samples",
+     "color": "#C0392B",
+     "marker": "circle"
+    }
+   ]
+  },
+  {
+   "type": "digital",
+   "height": 1.2,
+   "spans": true,
+   "signals": [
+    {
+     "ref": "er.PSV01",
+     "label": "IN104",
+     "color": "#C0392B",
+     "mark": "first"
+    },
+    {
+     "ref": "er.ER",
+     "label": "ER",
+     "color": "#1F4E9A"
+    },
+    {
+     "ref": "er.FIDEN",
+     "label": "FIDEN",
+     "color": "#222222"
+    },
+    {
+     "ref": "er.FSA",
+     "label": "FSA",
+     "color": "#7D3C98",
+     "mark": "first"
+    },
+    {
+     "ref": "er.FSB",
+     "label": "FSB",
+     "color": "#B9770E"
+    },
+    {
+     "ref": "er.FSC",
+     "label": "FSC",
+     "color": "#1E8449"
+    },
+    {
+     "ref": "er.PSV02",
+     "label": "F32QG",
+     "color": "#2E86C1",
+     "mark": "first"
+    },
+    {
+     "ref": "er.PSV03",
+     "label": "R32QG",
+     "color": "#A04000"
+    }
+   ]
+  }
+ ]
+}

@@ -637,10 +637,11 @@ int impedance(const Args& args) {
         const std::string loop = args.value("--loop", "");
         static const std::map<std::string, std::pair<int, int>> kLoops = {
             {"ab", {0, 1}}, {"bc", {1, 2}}, {"ca", {2, 0}},
-            {"ag", {0, -1}}, {"bg", {1, -1}}, {"cg", {2, -1}}};
+            {"ag", {0, -1}}, {"bg", {1, -1}}, {"cg", {2, -1}},
+            {"0", {0, -2}}, {"1", {1, -2}}, {"2", {2, -2}}};
         const auto lit = kLoops.find(loop);
         if (lit == kLoops.end()) {
-            return cli::emit(cli::fail("--loop must be ab, bc, ca, ag, bg or cg", "impedance"), json);
+            return cli::emit(cli::fail("--loop must be ab, bc, ca, ag, bg, cg, or 1, 2, 0 (a sequence)", "impedance"), json);
         }
         const std::vector<std::string> vrefs = qualifiedList(*project, args.value("--v", ""));
         const std::vector<std::string> irefs = qualifiedList(*project, args.value("--i", ""));
@@ -710,6 +711,8 @@ int impedance(const Args& args) {
         if (n == 0) return cli::emit(cli::fail("window too short for a 1-cycle phasor", "impedance"), json);
 
         const auto [p, q] = lit->second;
+        if (q == -2 && !args.value("--mho", "").empty())
+            return cli::emit(cli::fail("--mho is for the loops of a phase (ab, ag, ...), not a sequence", "impedance"), json);
         const double zscale = secondary ? iratio / vratio : 1.0;  // primary -> secondary ohms
         const Complex a = std::polar(1.0, 2.0 * kPi / 3.0);
         // the memory of V1, and its turn to this loop
@@ -731,7 +734,14 @@ int impedance(const Args& args) {
         double imax = 0.0;
         for (std::size_t j = 0; j < n; ++j) {
             Complex v, i;
-            if (q >= 0) {
+            if (q == -2) {
+                // a sequence: V0, V1 or V2 over I0, I1 or I2 (the k of 1, a^k, a^2k)
+                const Complex rot[3] = {Complex(1.0, 0.0), a, a * a};
+                const int k = p;  // 0, 1, 2
+                const Complex w1 = rot[(k * 1) % 3], w2 = rot[(k * 2) % 3];
+                v = (ph[0][j] + w1 * ph[1][j] + w2 * ph[2][j]) / 3.0;
+                i = (ph[3][j] + w1 * ph[4][j] + w2 * ph[5][j]) / 3.0;
+            } else if (q >= 0) {
                 v = ph[p][j] - ph[q][j];
                 i = ph[3 + p][j] - ph[3 + q][j];
             } else {
@@ -751,7 +761,7 @@ int impedance(const Args& args) {
         // where the loop current is under 2 % of its largest (a breaker open),
         // the ratio measures nothing: no value there, a gap in a plot
         for (std::size_t j = 0; j < n; ++j)
-            if (!(std::abs(iloop[j]) >= 0.02 * imax)) z[j] = Complex(std::numeric_limits<double>::quiet_NaN(), 0.0);
+            if (!(std::abs(iloop[j]) >= 0.02 * imax)) z[j] = Complex(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN());
 
         if (!at.empty()) {
             const double t = std::stod(at);

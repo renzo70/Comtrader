@@ -15,6 +15,7 @@
 #include "app/Project.hpp"
 #include "io/ComtradeReader.hpp"
 #include "io/Pl4Reader.hpp"
+#include "io/CevReader.hpp"
 
 namespace commands {
 
@@ -205,6 +206,12 @@ Json summary(const Json& meta) {
         out.put("trigger_time", ts->getString("trigger", ""));
         out.put("start_time", ts->getString("first_sample", ""));
     }
+    // what the relay says of the event (a SEL CEV carries it)
+    if (const Json* cev = meta.getValue("cev")) {
+        out.put("event", cev->getString("EVENT", ""));
+        if (const Json* loc = cev->getValue("LOCATION"))
+            out.put("location", loc->isString() ? cev->getString("LOCATION", "") : Json(loc->asDouble(0.0)).dump());
+    }
     out.put("analog_channels", static_cast<double>(analogIds(meta).size()));
     out.put("digital_channels", static_cast<double>(digitalIds(meta).size()));
     return out;
@@ -223,6 +230,8 @@ void printInfo(const Json& s, std::ostream& out) {
         << "nominal_frequency: " << s.getDouble("nominal_frequency") << '\n'
         << "start_time:        " << s.getString("start_time") << '\n'
         << "trigger_time:      " << s.getString("trigger_time") << '\n';
+    if (s.contains("event"))
+        out << "event:             " << s.getString("event") << "  (location " << s.getString("location") << ")\n";
 }
 
 }  // namespace
@@ -264,6 +273,16 @@ int open(const Args& args) {
                 meta.put("record", alias);
                 entry.put("store", file);
                 opened_path = file;
+            } else if (io::CevReader::matches(file)) {
+                // a SEL compressed event report: read once into a store
+                alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;
+                const fs::path record_dir = project->signalsDir() / alias;
+                fs::create_directories(record_dir);
+                meta = io::CevReader::import(file, alias, record_dir);
+                entry.put("cev", file);
+                opened_path = file;
+                if (const double bad = meta.getValue("source")->getDouble("checksum_errors", 0.0); bad > 0)
+                    std::cerr << "warning: " << file << ": " << bad << " lines fail their checksum\n";
             } else if (io::Pl4Reader::matches(file)) {
                 // pl4 is a single-file record (no siblings)
                 alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;

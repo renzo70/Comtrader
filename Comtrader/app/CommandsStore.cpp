@@ -148,7 +148,7 @@ int select(const Args& args) {
             meta.getValue("source") ? meta.getValue("source")->getString("format", "comtrade")
                                     : "comtrade";
         store::MaterializeResult result;
-        if (source_format == "ctp") {
+        if (source_format != "comtrade" && source_format != "pl4") {
             // Native CTP store: the per-channel .f64 columns already exist
             // (this IS the on-disk format), so there is nothing to convert.
             // select just records the choice; validate each channel carries a

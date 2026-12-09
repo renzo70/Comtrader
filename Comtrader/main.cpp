@@ -29,7 +29,7 @@ const std::vector<CommandSpec>& catalog() {
          "comtrader init", true},
         {"status", "Show project state: records, alignment, selection, window",
          "comtrader status [--json]", true},
-        {"open", "Register a COMTRADE record (reads .cfg, discovers siblings)",
+        {"open", "Register a record: COMTRADE (.cfg, siblings found), SEL .CEV, ATP .pl4, or a store",
          "comtrader open FILE [--as ALIAS]", true},
         {"channels", "List a record's analog/digital channel catalog",
          "comtrader channels [REC] [analog|digital] [--json]", true},

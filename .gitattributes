@@ -1,6 +1,9 @@
 # Records are data: keep their bytes (COMTRADE .cfg lines end in CR LF)
 *.cfg -text
 *.CFG -text
+# a SEL .CEV: every checksum counts its CR LF
+*.cev -text
+*.CEV -text
 *.dat binary
 *.DAT binary
 *.pl4 binary
