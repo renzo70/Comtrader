@@ -815,12 +815,15 @@ int plot(const Args& args) {
             }
             if (src && cfgName.empty()) cfgName = fs::path(src->getString("file", "")).filename().string();  // a .CEV
             if (src) datName = fs::path(src->getString("dat", "")).filename().string();
+            if (src && cfgName.empty()) cfgName = fs::path(src->getString("pl4", "")).filename().string();
         }
         std::string srcLine = cfgName;
         if (!datName.empty()) srcLine += (srcLine.empty() ? "" : "  \xc2\xb7  ") + datName;
         std::string ts = t0_iso.empty() ? std::string("n/a") : t0_iso;  // trim to ms
         if (const auto dot = ts.find('.'); dot != std::string::npos && ts.size() > dot + 4) ts = ts.substr(0, dot + 4);
-        const std::string tsLine = ts + (x_ref == "zero" ? "  (t = 0)" : use_trig ? "  (trigger)" : "  (start)");
+        // a run with no date (a .pl4) says nothing rather than "n/a"
+        const std::string tsLine = t0_iso.empty() ? std::string()
+                                 : ts + (x_ref == "zero" ? "  (t = 0)" : use_trig ? "  (trigger)" : "  (start)");
 
         // Header band is optional: a paper figure usually carries the provenance in
         // the LaTeX caption instead, so the user can suppress it entirely.

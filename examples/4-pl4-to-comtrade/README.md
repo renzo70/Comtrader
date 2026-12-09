@@ -16,7 +16,7 @@ $ comtrader init
 $ comtrader open ../3-pl4/psrc074.pl4 --as psrc
 $ comtrader select psrc -a V_BUS3A,V_BUS3B,...      # every channel
 $ comtrader export --comtrade out/psrc074 --freq 60
-wrote out/psrc074.cfg + out/psrc074.dat (16 analog, 0 digital, float32)
+wrote out/psrc074.cfg + out/psrc074.dat (36 analog, 0 digital, float32)
 ```
 
 The record is COMTRADE 2013 with float32 samples, the precision of the
@@ -27,10 +27,10 @@ The channels keep their `.pl4` names and units:
 
 ```
 psrc074,ATP,2013
-16,16A,0D
-1,V_BUS3A,,,V,1,0,0,-176457,176448,1,1,P
+36,36A,0D
+1,V_BUS1A,,,V,1,0,0,-199898,210475,1,1,P
 ...
-16,I_L3RCTC_GND,,,A,1,0,0,-2,1,1,1,P
+36,I_L3RCTC_GND,,,A,1,0,0,-2,1,1,1,P
 60
 1
 100000,15001
@@ -56,7 +56,7 @@ V_L3RVTC: scale=89.5103 max_diff=0 rms=0 @t=0 pass
 compare: psrc ~ cmt -> PASS (rtol 1e-06, atol 1e-12)
 ```
 
-All 16 channels, 15 001 samples each, identical. The record now carries
+All 36 channels, 15 001 samples each, identical. The record now carries
 the frequency, so its phasors need no `--freq`, and they are those of the
 `.pl4` file:
 

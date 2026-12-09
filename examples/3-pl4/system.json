@@ -1,0 +1,202 @@
+{
+ "title": "IEEE PSRC 074: phase a to ground at the tap point",
+ "header": true,
+ "page": {
+  "width": 520,
+  "height": 900
+ },
+ "xmarks": [
+  {
+   "at": 24.7931,
+   "label": "fault"
+  },
+  {
+   "at": 57.7931,
+   "label": "trip"
+  }
+ ],
+ "axes": [
+  {
+   "type": "analog",
+   "ylabel": "v/kV",
+   "scale": 0.001,
+   "height": 1.0,
+   "signals": [
+    {
+     "ref": "psrc.V_L1F3A",
+     "label": "a",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "psrc.V_L1F3B",
+     "label": "b",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "psrc.V_L1F3C",
+     "label": "c",
+     "color": "#239B56"
+    }
+   ],
+   "title": "the tap point, where phase a faults"
+  },
+  {
+   "type": "analog",
+   "ylabel": "v/kV",
+   "scale": 0.001,
+   "height": 1.0,
+   "signals": [
+    {
+     "ref": "psrc.V_BUS1A",
+     "label": "a",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "psrc.V_BUS1B",
+     "label": "b",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "psrc.V_BUS1C",
+     "label": "c",
+     "color": "#239B56"
+    }
+   ],
+   "title": "BUS1"
+  },
+  {
+   "type": "analog",
+   "ylabel": "v/kV",
+   "scale": 0.001,
+   "height": 1.0,
+   "signals": [
+    {
+     "ref": "psrc.V_BUS2A",
+     "label": "a",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "psrc.V_BUS2B",
+     "label": "b",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "psrc.V_BUS2C",
+     "label": "c",
+     "color": "#239B56"
+    }
+   ],
+   "title": "BUS2, the machine side"
+  },
+  {
+   "type": "analog",
+   "ylabel": "v/kV",
+   "scale": 0.001,
+   "height": 1.0,
+   "signals": [
+    {
+     "ref": "psrc.V_BUS3A",
+     "label": "a",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "psrc.V_BUS3B",
+     "label": "b",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "psrc.V_BUS3C",
+     "label": "c",
+     "color": "#239B56"
+    }
+   ],
+   "title": "BUS3, the L3 remote end"
+  },
+  {
+   "type": "analog",
+   "ylabel": "i/kA",
+   "scale": 0.001,
+   "height": 1.0,
+   "signals": [
+    {
+     "ref": "psrc.I_BUS1A_L1F1A",
+     "label": "a",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "psrc.I_BUS1B_L1F1B",
+     "label": "b",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "psrc.I_BUS1C_L1F1C",
+     "label": "c",
+     "color": "#239B56"
+    }
+   ],
+   "title": "BUS1, circuit-1 breaker"
+  },
+  {
+   "type": "analog",
+   "ylabel": "i/kA",
+   "scale": 0.001,
+   "height": 1.0,
+   "signals": [
+    {
+     "ref": "psrc.I_L1F7A_BUS2A",
+     "label": "a",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "psrc.I_L1F7B_BUS2B",
+     "label": "b",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "psrc.I_L1F7C_BUS2C",
+     "label": "c",
+     "color": "#239B56"
+    }
+   ],
+   "title": "BUS2, circuit-1 breaker"
+  },
+  {
+   "type": "analog",
+   "ylabel": "i/kA",
+   "scale": 0.001,
+   "height": 1.0,
+   "signals": [
+    {
+     "ref": "psrc.I_L3RBKA_L3F7A",
+     "label": "a",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "psrc.I_L3RBKB_L3F7B",
+     "label": "b",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "psrc.I_L3RBKC_L3F7C",
+     "label": "c",
+     "color": "#239B56"
+    }
+   ],
+   "title": "BUS3, L3 breaker"
+  },
+  {
+   "type": "analog",
+   "ylabel": "i/kA",
+   "scale": 0.001,
+   "height": 1.0,
+   "signals": [
+    {
+     "ref": "psrc.I_L1F3A_FLT",
+     "label": "a",
+     "color": "#C0392B"
+    }
+   ],
+   "title": "the fault"
+  }
+ ]
+}

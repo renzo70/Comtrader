@@ -10,19 +10,29 @@ At the L3 remote end, BUS3, a 2000/5 CT and a CCVT feed the relay. Phase a
 faults to ground at the tap point, through 1 Ω, at 24.8 ms; the three
 terminals of the faulted line trip at their current zeros after 57.8 ms.
 The deck is [`psrc074.atp`](psrc074.atp); `psrc074.pl4` is its ATP run
-(100 kHz, 0.15 s, 16 channels).
+(100 kHz, 0.15 s, 36 channels: the three phases of the tap point and of
+BUS1, BUS2, BUS3 and BUS4, the currents of the nine breaker poles, the
+fault current, and the CT and CCVT secondaries at BUS3).
 
 ```
 ./run.sh        # uses ../../build/comtrader, or $COMTRADER
 ```
 
-![](out/psrc074.png)
+![](out/system.png)
 
-In the figure the CCVT secondary is multiplied by 2000 and the CT secondary
-by 400, their nominal ratios (`"gain"` in [`fig.json`](fig.json)), so each
-lies on its primary: BUS3 voltage, phase a, and the current of the BUS3
-breaker. The bottom axis is what reaches the relay: the three CT
-secondaries, in amperes.
+The fault seen across the system ([`system.json`](system.json)): phase a
+collapses at the tap point and sags at every bus, less the farther the bus
+(BUS3, behind its strong source, hardly moves); the three ends feed it,
+BUS1 the most; the nine poles clear at their current zeros between 60 and
+68 ms. Once the line is open, phase a stays at zero through the fault and
+phases b and c keep the charge trapped on the line.
+
+![](out/relay.png)
+
+What the relay at BUS3 receives ([`relay.json`](relay.json)). Only phase a
+is set against its primary: the CCVT secondary multiplied by 2000 and the
+CT secondary by 400, their nominal ratios (`"gain"`), each over its
+primary. Below, the three secondaries as the relay gets them.
 
 ## Reading it
 
@@ -39,6 +49,60 @@ The channel names come from the `.pl4` file: `V_BUS3A` is the voltage of
 node BUS3A, `V_L3RVTA` the CCVT secondary, `I_L3RBKA_L3F7A` the current of
 the breaker pole between L3RBKA and L3F7A, `I_L3RCTA_GND` the CT secondary
 through its burden, `I_L1F3A_FLT` the fault current.
+
+## Across the system
+
+The three phases of each bus in sequence components, before the fault
+(20 ms) and during it (45 ms):
+
+```
+$ comtrader sequence --abc "psrc.V_L1F3A,V_L1F3B,V_L1F3C" --at 0.045 --freq 60
+positive: 105095 V @ -73.1562 deg
+negative: 28178.7 V @ 110.194 deg
+zero:     74131.3 V @ 111.045 deg
+```
+
+| bus | V1 before | V1 during | V2 during | V0 during |
+|---|---|---|---|---|
+| tap point | 132.3 kV | 105.1 kV | 28.2 kV | 74.1 kV |
+| BUS1 | 135.3 kV | 122.5 kV | 13.0 kV | 25.4 kV |
+| BUS2 | 131.0 kV | 113.6 kV | 17.5 kV | 42.9 kV |
+| BUS3 | 124.8 kV | 121.5 kV | 3.3 kV | 2.7 kV |
+
+The negative and zero sequences fall from the fault outwards; BUS3, on its
+own 175 kV source, keeps almost all of its voltage. The currents each
+terminal feeds into the fault, phase a, during it:
+
+```
+$ comtrader phasor psrc.I_BUS1A_L1F1A,I_L1F7A_BUS2A,I_L3RBKA_L3F7A,I_L1F3A_FLT --at 0.045 --freq 60
+psrc.I_BUS1A_L1F1A: 4273.08 A @ -144.77 deg (f=60)
+psrc.I_L1F3A_FLT: 7699.12 A @ -139.965 deg (f=60)
+psrc.I_L1F7A_BUS2A: 1507.79 A @ 53.5521 deg (f=60)
+psrc.I_L3RBKA_L3F7A: 1941.78 A @ -139.629 deg (f=60)
+```
+
+BUS1 feeds 4.27 kA, BUS3 1.94 kA, and BUS2 1.51 kA (its breaker current is
+measured towards BUS2, hence the 180° turn). When each pole stops
+conducting, from `intervals`:
+
+```
+$ comtrader intervals psrc.I_L3RBKA_L3F7A,I_L3RBKB_L3F7B,I_L3RBKC_L3F7C --above 50 --freq 60
+psrc.I_L3RBKA_L3F7A above 50 A:
+  flows          0.0 ms  to      64.1 ms  for    64.1 ms  (from the record's start)
+...
+$ comtrader intervals psrc.I_L1F3A_FLT --above 500 --freq 60
+psrc.I_L1F3A_FLT above 500 A:
+  flows         24.8 ms  to      64.2 ms  for    39.4 ms
+```
+
+| poles | a | b | c |
+|---|---|---|---|
+| BUS1 | 64.3 ms | 67.2 ms | 64.6 ms |
+| BUS2 | 63.4 ms | 64.5 ms | 62.0 ms |
+| BUS3 | 64.1 ms | 64.3 ms | 60.5 ms |
+
+The trip command goes at 57.8 ms; each pole opens at its next current zero,
+and the fault current lasts 39.4 ms.
 
 ## Primary and secondary
 
@@ -93,8 +157,8 @@ psrc.V_L3RVTA: abs_max=89.15036 V
 |---|---|
 | `psrc074.atp` | the case, an ATP deck |
 | `psrc074.pl4` | its ATP run (binary `.pl4`) |
-| `fig.json` | the figure: axes, channels, colours, ratios |
-| `run.sh` | every step, from `comtrader init` to the figure |
-| `out/` | the figure, as PNG and PDF |
+| `system.json`, `relay.json` | the two pages: axes, channels, colours, ratios |
+| `run.sh` | every step, from `comtrader init` to the pages |
+| `out/` | the pages, as PNG and PDF |
 
 [`../4-pl4-to-comtrade`](../4-pl4-to-comtrade) converts this run to COMTRADE.

@@ -8,7 +8,9 @@ C (2000/5) and a CCVT measure the L3 remote end, BUS3.
 C The event: a phase-a-to-ground fault at the tap point (L1F3A, 1 ohm)
 C closes at .0247931 s; the three terminals of the faulted line (BUS1
 C and BUS2 on circuit 1, BUS3 on L3) trip at their current zeros after
-C .0577931 s: nine poles. Circuit 2 keeps BUS2 fed.
+C .0577931 s: nine poles. Circuit 2 keeps BUS2 fed. Recorded: the three
+C phases of every bus and of the tap point, the nine breaker poles, the
+C fault, and the CT and CCVT at BUS3.
 C  dT  >< Tmax >< Xopt >< Copt ><Epsiln>
    1.E-5  .15   60.0
      500       1       1       1       1       0       0       1       0
@@ -25,10 +27,10 @@ C source sequence impedances, Main.dat verbatim
   L1F3A L3F1A                .01                                               1
   BUS1B L2F1B                .01                                               0
   L2F7B BUS2B                .01                                               0
-  L1F3B L3F1B                .01                                               0
+  L1F3B L3F1B                .01                                               1
   BUS1C L2F1C                .01                                               0
   L2F7C BUS2C                .01                                               0
-  L1F3C L3F1C                .01                                               0
+  L1F3C L3F1C                .01                                               1
 C double-circuit section 1
 $VINTAGE, 1
 -1L1F1A L1F3A              6.11029E-01 1.30049E+03 1.28660E+05-1.50000E+01 1  61
@@ -298,14 +300,14 @@ C 500-ohm bleeds
   BUS4C TR2HC -1.       44.
 C circuit-1 breakers (both ends) and the L3 remote breaker: nine
 C poles, closed in the regime, tripped after the relay time
-  BUS1A L1F1A        -1..0577931                                               0
-  L1F7A BUS2A        -1..0577931                                               0
+  BUS1A L1F1A        -1..0577931                                               1
+  L1F7A BUS2A        -1..0577931                                               1
   L3RBKAL3F7A        -1..0577931                                               1
-  BUS1B L1F1B        -1..0577931                                               0
-  L1F7B BUS2B        -1..0577931                                               0
+  BUS1B L1F1B        -1..0577931                                               1
+  L1F7B BUS2B        -1..0577931                                               1
   L3RBKBL3F7B        -1..0577931                                               1
-  BUS1C L1F1C        -1..0577931                                               0
-  L1F7C BUS2C        -1..0577931                                               0
+  BUS1C L1F1C        -1..0577931                                               1
+  L1F7C BUS2C        -1..0577931                                               1
   L3RBKCL3F7C        -1..0577931                                               1
 C the permanent fault at the tap point
   L1F3A FLT   .0247931  44.                                                    1
@@ -332,6 +334,7 @@ PARAMETER FITTING            1.0
 
   FINISH
 /OUTPUT
+  BUS1A BUS1B BUS1C BUS2A BUS2B BUS2C BUS4A BUS4B BUS4C L1F3A L1F3B L1F3C
   BUS3A BUS3B BUS3C L3RVTAL3RVTBL3RVTC
 BLANK BRANCH
 BLANK SWITCH
