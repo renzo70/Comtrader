@@ -172,6 +172,13 @@ struct LAxis {
     // traces (the reach of a protection zone, say), in data units.
     struct Band { double lo, hi; RGB color; double alpha; std::string label; };
     std::vector<Band> bands;
+    // "shapes": on a plane of one column against another (R-X), a line and
+    // points along it, from a polar value: {"line": "MAG,DEG"} from the origin
+    // to it, {"on": "MAG,DEG", "m": 0.17} a point at m times it ("m" may be
+    // {"json": FILE, "path": P}, a command's result). "ratios": "CTR,PTR"
+    // turns secondary ohms into primary.
+    struct Shape { bool line; double x, y; RGB color; std::string label, dash; };
+    std::vector<Shape> shapes;
     // "bar": the height of the bars of a digital strip, as a part of a row
     // (default: half, with a floor)
     double bar = 0.0;
@@ -190,6 +197,27 @@ struct LAxis {
     // ratio 0 = chosen so that the right traces fill the box like the left ones (1-2-5).
     bool has_right = false; double ratio2 = 0.0, yscale2 = 1.0; std::string ylabel2;
 };
+
+// A number inside a JSON file a command wrote, by a dotted path
+// ("estimates.4.m": key, index, key).
+double jsonNumberAt(const std::string& file, const std::string& path_in) {
+    const Json doc = Json::parseObject(readFile(file));
+    const Json* v = &doc;
+    std::string path = path_in;
+    while (v != nullptr && !path.empty()) {
+        const std::size_t d = path.find('.');
+        const std::string key = path.substr(0, d);
+        if (v->isArray()) {
+            const std::size_t k = static_cast<std::size_t>(std::stoul(key));
+            v = k < v->arrayItems().size() ? &v->arrayItems()[k] : nullptr;
+        } else {
+            v = v->getValue(key);
+        }
+        path = d == std::string::npos ? "" : path.substr(d + 1);
+    }
+    if (v == nullptr) throw std::runtime_error("no " + path_in + " in " + file);
+    return v->asDouble(0.0);
+}
 
 bool channelIsAnalog(const Json& meta, const std::string& ch) {
     return (meta.getValue("analog") && meta.getValue("analog")->getValue(ch)) ||
@@ -361,6 +389,32 @@ int plot(const Args& args) {
                     band.alpha = b.getDouble("alpha", 0.3);
                     band.label = b.getString("label", "");
                     ax.bands.push_back(band);
+                }
+            }
+            if (const Json* sj = aj.getValue("shapes"); sj && sj->isArray()) {
+                for (const Json& sh : sj->arrayItems()) {
+                    const bool line = sh.contains("line");
+                    const std::string zs = sh.getString(line ? "line" : "on", "");
+                    const std::vector<std::string> zp = splitCsv(zs);
+                    if (zp.size() != 2) throw std::runtime_error("shapes: \"line\"/\"on\" take \"MAG,DEG\"");
+                    double k = 1.0;
+                    if (const std::string r = sh.getString("ratios", ""); !r.empty()) {
+                        const std::vector<std::string> rp = splitCsv(r);
+                        if (rp.size() != 2) throw std::runtime_error("shapes: \"ratios\" is \"CTR,PTR\"");
+                        k = std::stod(rp[1]) / std::stod(rp[0]);
+                    }
+                    double m = 1.0;
+                    if (!line) {
+                        const Json* mj = sh.getValue("m");
+                        if (mj == nullptr) throw std::runtime_error("shapes: \"on\" needs \"m\"");
+                        m = mj->isObject() ? jsonNumberAt(mj->getString("json", ""), mj->getString("path", ""))
+                                           : mj->asDouble(0.0);
+                    }
+                    const double mag = std::stod(zp[0]) * k * m, ang = std::stod(zp[1]) * M_PI / 180.0;
+                    LAxis::Shape shp{line, mag * std::cos(ang), mag * std::sin(ang),
+                                     parseColor(sh.getString("color", ""), RGB{0.2, 0.2, 0.2}),
+                                     sh.getString("label", ""), sh.getString("dash", "")};
+                    ax.shapes.push_back(shp);
                 }
             }
             if (const std::vector<double> rc = aj.getDoubleArray("rect"); rc.size() >= 4) {
@@ -580,7 +634,7 @@ int plot(const Args& args) {
                         // (locate --json > F), so a result shows without copying it
                         const Json doc = Json::parseObject(readFile(file));
                         const Json* v = &doc;
-                        std::string path = it.getString("path", "");
+                        std::string path = it.getString("path", "");  // a string, or a number
                         while (v != nullptr && !path.empty()) {
                             const std::size_t d = path.find('.');
                             const std::string key = path.substr(0, d);
@@ -1387,6 +1441,22 @@ int plot(const Args& args) {
                     useSans();
                 }
                 cr->save(); cr->rectangle(ax0, ay0, ax1 - ax0, ay1 - ay0); cr->clip();
+                for (const LAxis::Shape& sh : ax.shapes) {
+                    cr->set_source_rgb(sh.color.r, sh.color.g, sh.color.b);
+                    const double x = PX(sh.x), y = AY(sh.y);
+                    if (sh.line) {
+                        cr->set_line_width(1.6 * lw);
+                        if (sh.dash == "dashed") cr->set_dash(std::vector<double>{5.0 * lw, 3.2 * lw}, 0.0);
+                        cr->move_to(PX(0.0), AY(0.0)); cr->line_to(x, y); cr->stroke();
+                        cr->unset_dash();
+                    } else {
+                        cr->arc(x, y, 0.45 * fTick, 0, 2 * M_PI); cr->fill();
+                    }
+                    if (!sh.label.empty()) {
+                        useSans(); cr->set_font_size(fTick);
+                        cr->move_to(x + 0.7 * fTick, y + 0.35 * fTick); cr->show_text(sh.label);
+                    }
+                }
                 for (const LAxis::Band& b : ax.bands) {
                     const double ya = AY(std::max(b.lo, ax.ymin)), yb = AY(std::min(b.hi, ax.ymax));
                     cr->set_source_rgba(b.color.r, b.color.g, b.color.b, b.alpha);

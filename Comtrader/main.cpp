@@ -65,7 +65,7 @@ const std::vector<CommandSpec>& catalog() {
         {"phasor", "Fundamental phasor (point) or sliding-phasor time series",
          "comtrader phasor REC.CH... [--at t] [--freq f0] [--harmonic h] [--save] | --series [REC.CH...|--abc A,B,C] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
         {"impedance", "Apparent impedance of a loop (ab, bc, ca, ag, bg, cg), at t or as a series",
-         "comtrader impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC [--k0 MAG,DEG] [--mho ANG [--memory TAU]] [--secondary] [--at t] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
+         "comtrader impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC [--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--mho ANG [--memory TAU]] [--secondary] [--at t] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
         {"intervals", "Where a current flows and where not: pole closes and clears, dead times",
          "comtrader intervals REC.CH[,CH...] [--above LEVEL] [--as NAME]", true},
         {"locate", "Fault location from one end (reactance, Takagi, I2/I0) or both (negative sequence)",

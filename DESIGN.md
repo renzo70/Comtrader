@@ -425,6 +425,13 @@ read-only y aceptan `--save` (§10).
   que REF (dos registros de un relé).
 - El marco de los fasores gira con el tiempo del proyecto, no con las muestras del registro:
   dos registros alineados dan fasores comparables (antes sólo dentro de un registro).
+- `impedance --z1 MAG,DEG --z0 MAG,DEG` (2026-12-11): k0 = (Z0 − Z1)/(3 Z1) desde la línea,
+  como lo toma `locate` (la razón no cambia entre ohmios primarios y secundarios).
+- **Formas en el plano R–X** (spec, por eje, `"shapes"`): `{"line": "MAG,DEG"}` la línea desde el
+  origen; `{"on": "MAG,DEG", "m": M}` un punto a m veces ella, con `"m"` un número o
+  `{"json": F, "path": P}` (lo que escribió `locate --json`); `"ratios": "CTR,PTR"` pasa los
+  ajustes del relé (ohmios secundarios) a primarios. La trayectoria del lazo, la línea y dónde
+  pone la falla cada método, sin un número escrito a mano.
 - `look [REC ...] [-o FILE.png] [--window a,b]` (2026-12-11): el primer vistazo, sin spec. Cada
   canal analógico que no es plano, un eje por bahía y magnitud (lo antes de la última palabra:
   "B VA" → bahía B; un nombre ATP `V_BUS3A` → BUS3, `I_BUS1A_L1F1A` → BUS1-L1F1), color por fase;

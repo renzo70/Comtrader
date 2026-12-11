@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <complex>
 #include <cstring>
 #include <exception>
@@ -647,7 +648,7 @@ int impedance(const Args& args) {
         const std::vector<std::string> irefs = qualifiedList(*project, args.value("--i", ""));
         if (vrefs.size() != 3 || irefs.size() != 3) {
             return cli::emit(cli::fail("usage: impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC "
-                                       "[--k0 MAG,DEG] [--at t] [--filter cosine|fourier] "
+                                       "[--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--at t] [--filter cosine|fourier] "
                                        "[--mho ANG [--memory TAU]] [--secondary] [--stride cyc] [--as P]", "impedance"), json);
         }
         Complex k0(0.0, 0.0);
@@ -655,6 +656,18 @@ int impedance(const Args& args) {
             const std::vector<std::string> parts = splitCsv(k);
             k0 = std::polar(std::stod(parts.at(0)),
                             (parts.size() > 1 ? std::stod(parts[1]) : 0.0) * kPi / 180.0);
+        } else if (const std::string z1s = args.value("--z1", ""), z0s = args.value("--z0", "");
+                   !z1s.empty() && !z0s.empty()) {
+            // k0 = (Z0 - Z1) / (3 Z1) from the line, as locate takes it (the
+            // ratio is the same in primary and in secondary ohms)
+            auto polarZ = [&](const std::string& v) {
+                const std::vector<std::string> p = splitCsv(v);
+                if (p.size() != 2) throw std::runtime_error("--z1/--z0 take MAG,DEG");
+                return std::polar(std::stod(p[0]), std::stod(p[1]) * kPi / 180.0);
+            };
+            const Complex z1 = polarZ(z1s), z0 = polarZ(z0s);
+            k0 = (z0 - z1) / (3.0 * z1);
+            std::fprintf(stderr, "k0 = %.4f @ %.2f deg (from Z1, Z0)\n", std::abs(k0), std::arg(k0) * 180.0 / kPi);
         }
         const std::string filter_arg = args.value("--filter", "cosine");
         if (filter_arg != "cosine" && filter_arg != "fourier") {
