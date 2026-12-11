@@ -425,6 +425,11 @@ read-only y aceptan `--save` (§10).
   que REF (dos registros de un relé).
 - El marco de los fasores gira con el tiempo del proyecto, no con las muestras del registro:
   dos registros alineados dan fasores comparables (antes sólo dentro de un registro).
+- `look [REC ...] [-o FILE.png] [--window a,b]` (2026-12-11): el primer vistazo, sin spec. Cada
+  canal analógico que no es plano, un eje por bahía y magnitud (lo antes de la última palabra:
+  "B VA" → bahía B; un nombre ATP `V_BUS3A` → BUS3, `I_BUS1A_L1F1A` → BUS1-L1F1), color por fase;
+  los canales sin nombre (A4) al final; los digitales que cambian, por su primer cambio. Escribe
+  el spec junto a la página (FILE.json) para empezar una propia. No toca la selección.
 - `intervals REC.CH --above X [--as NAME]` (2026-12-09): dónde fluye una corriente; cada tramo
   empieza y termina en el cruce por cero (o donde pasa la mitad del nivel, si llega antes:
   el cebado de un arco). Con `--as` queda como digital del registro en

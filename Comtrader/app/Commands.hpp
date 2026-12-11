@@ -38,6 +38,7 @@ int exportCmd(const cli::Args& args);
 
 int table(const cli::Args& args);
 int plot(const cli::Args& args);
+int look(const cli::Args& args);
 
 }  // namespace commands
 

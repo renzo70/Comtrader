@@ -106,6 +106,7 @@ record carries over (`r.VA,VB,VC`).
 comtrader init
 comtrader open relay.cfg --as r       # or relay.cff, relay.cev, run.pl4, a store
 comtrader channels r
+comtrader look r                      # a first look: every channel on a page, and its spec
 comtrader select r -a VA,VB,VC,IA,IB,IC -d TRIP
 comtrader phasor r.VA --at 0.1 --harmonic 2
 comtrader sequence --abc r.VA,VB,VC --at 0.1

@@ -82,6 +82,8 @@ const std::vector<CommandSpec>& catalog() {
          "comtrader plot [REC.A,B ...] [-o FILE.pdf] [--window a,b] [--title T] | --spec FILE.json [--record REC]", true},
         {"report", "Generate a PDF/Markdown report (optionally from a template)",
          "comtrader report [--auto|--spec F|--template T] [-o OUT]", false},
+        {"look", "A first look at a record: its channels on a page, no spec (and the spec, to refine)",
+         "comtrader look [REC ...] [-o FILE.png] [--window a,b]", true},
         {"view", "Open a read-only live viewer that watches the project",
          "comtrader view [--watch]", false},
         {"version", "Print the comtrader version", "comtrader version", true},
@@ -225,6 +227,9 @@ int main(int argc, char** argv) {
     }
     if (command == "table") {
         return commands::table(args);
+    }
+    if (command == "look") {
+        return commands::look(args);
     }
     if (command == "plot") {
         return commands::plot(args);
