@@ -92,7 +92,7 @@ void Comtrade::read_cfg() {
     fileCFG.open(filenameCFG);
     if(!fileCFG.is_open()){
         LOG_ERROR("Error opening "+filenameCFG);
-        exit(1);
+        throw std::runtime_error("cannot open " + filenameCFG);
     }
     getline(fileCFG,line);
 
@@ -227,7 +227,7 @@ void Comtrade::read_ascii(vector<int> idxs_analog, vector<int>idxs_digital)
     fileDAT.open(filenameDAT);
     if(!fileDAT.is_open()){
         LOG_ERROR("Error opening " + filenameDAT);
-        exit(1);
+        throw std::runtime_error("cannot open " + filenameDAT);
     }
     string token;
 
@@ -303,7 +303,7 @@ void Comtrade::read_binary(vector<int> idxs_analog, vector<int> idxs_digital) {
     fileDAT.open(filenameDAT, ios::binary | ios::in);
     if(!fileDAT.is_open()){
         LOG_ERROR("Error opening " + filenameDAT);
-        exit(1);
+        throw std::runtime_error("cannot open " + filenameDAT);
     }
     //cout<<endsamp<<endl;
     for (int i = 0; i < endsamp ; ++i) {
@@ -385,7 +385,7 @@ void Comtrade::read_ascii(vector<int> idxs_analog, vector<int>idxs_digital, limi
     fileDAT.open(filenameDAT);
     if(!fileDAT.is_open()){
         LOG_ERROR("Error opening " + filenameDAT);
-        exit(1);
+        throw std::runtime_error("cannot open " + filenameDAT);
     }
 
     string token;
@@ -460,7 +460,7 @@ void Comtrade::read_binary(vector<int> idxs_analog, vector<int> idxs_digital, li
     fileDAT.open(filenameDAT, ios::binary | ios::in);
     if(!fileDAT.is_open()){
         LOG_ERROR("Error opening " + filenameDAT);
-        exit(1);
+        throw std::runtime_error("cannot open " + filenameDAT);
     }
     //cout<<endsamp<<endl;
     for (int i = 0; i < endsamp ; ++i) {

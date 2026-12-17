@@ -202,7 +202,8 @@ int soe(const Args& args) {
                 }
             }
         }
-        std::sort(all.begin(), all.end(), [](const Event& a, const Event& b) { return a.t < b.t; });
+        // events of one instant stay in the order of their channels, whatever the library that sorts
+        std::stable_sort(all.begin(), all.end(), [](const Event& a, const Event& b) { return a.t < b.t; });
 
         std::size_t limit = all.size();
         if (args.has("--first")) limit = std::min<std::size_t>(limit, 1);

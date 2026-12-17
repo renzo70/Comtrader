@@ -2,7 +2,7 @@
 
 Rediseño de Comtrader con filosofía **Linux/UNIX tipo git**: sin modo interactivo
 (shell/REPL), estado de proyecto persistido en disco, comandos one-shot que componen
-con el resto del sistema y están pensados para que un agente (p.ej. Claude Code) los
+con el resto del sistema y están pensados para que un agente los
 maneje de forma natural.
 
 Este documento es la fuente de verdad del diseño. Marca con **[abierto]** las decisiones
@@ -63,7 +63,7 @@ Pl4Reader      ─┼──▶   signals/<rec>/digital.json            ├─ Cs
                        + session.json (selección/alineación)  └─ Pl4Writer [fase futura]
                                    │
                                    ▼
-                     Plot / Report (Cairo) ── consumidores del store
+                     Plot / Report (draw/) ─ consumidores del store
 ```
 
 - Los lectores mapean su formato nativo al store canónico; los escritores construyen el
@@ -193,20 +193,34 @@ Reglas:
 - **Modelo de tiempo** (`time.type`): `uniform` (start/step/samples) · `multirate`
   (`segments:[{start_sample,rate}]`, COMTRADE `nrates>1`) · `explicit` (`file:"time.f64"`).
 - **`source.checksum`** detecta "el `.dat` cambió bajo tus pies".
+- **Nombres de una corrida de CTP** (2026-12-15): el canal se llama como la expresión que lo
+  registra en el lenguaje del caso -- `Foz500.a.v` (la tensión de un nudo), `BFoz.a.i` (la
+  corriente de un elemento), `L1.vb` (la tensión entre sus bornes), `T23.i[1]` (un conductor de
+  un elemento multiconductor), `G.id` (una magnitud de una máquina), `ctl.id` (un canal del
+  control, con su nombre); el digital de un interruptor es `K.a.closed`. Lo que el canal es no
+  se adivina del nombre: va como dato -- `unit` (`V`, `A`), `kind` (`node_voltage`,
+  `branch_voltage`, `branch_current`, `tacs`, `models`, `machine`), `stats` (`abs_max`, `rms`,
+  `max`, `min`, `mean`) y `pl4` (sus dos nombres en un `.pl4` de ATP: el nudo y `""`, o los dos
+  nudos de la rama): así `compare` empareja una corrida con el `.pl4` de ATP del mismo caso
+  (`BAR_BA.v` ~ `V_BAR_BA`, `W1.i` ~ `I_B_DL`), con la regla del lector de `.pl4`.
 - **`groups`** (aditivo, 2026-11-30; lo escribe CTP): los canales como unidades del
   circuito -- una barra (sus conductores), un elemento repetido por fase (un interruptor
-  trifásico), los conductores de un elemento multiconductor. Llave como la de los canales
-  (la magnitud, luego el grupo); miembros por nombre:
+  trifásico), los conductores de un elemento multiconductor. Llave = el nombre del grupo en
+  el lenguaje (el objeto y la magnitud); miembros por nombre:
   ```json
   "groups": {
-    "V:Foz500": { "of": "bus", "set": "ac3",
-                  "channels": { "a": "V:Foz500.a", "b": "V:Foz500.b", "c": "V:Foz500.c" } },
-    "I:BFoz":   { "of": "element", "set": "ac3",
-                  "channels": { "a": "I:BFoz.a", "b": "I:BFoz.b", "c": "I:BFoz.c" } },
-    "I:T23":    { "of": "conductors", "set": "",
-                  "channels": { "0": "I:T23#0", "1": "I:T23#1" } }
+    "Foz500.v": { "of": "bus", "set": "ac3",
+                  "channels": { "a": "Foz500.a.v", "b": "Foz500.b.v", "c": "Foz500.c.v" } },
+    "BFoz.i":   { "of": "element", "set": "ac3",
+                  "channels": { "a": "BFoz.a.i", "b": "BFoz.b.i", "c": "BFoz.c.i" } },
+    "T23.i":    { "of": "conductors", "set": "",
+                  "channels": { "0": "T23.i[0]", "1": "T23.i[1]" } }
   }
   ```
+  **Un grupo vale por sus miembros** donde se da una lista de canales: `select -a P.v`,
+  `stats r.L1.i`, `analyze --v P.v --i L1.i`, una señal `{"ref": "r.P.v"}` de una figura (un
+  trazo por fase, rotulado A, B, C y con su color) y el layout del visor. `analyze` y `look`
+  toman las fases de un conjunto `ac3` de su grupo, no del nombre.
   Cada canal de un grupo lleva además, en su bloque `comtrade`, `ph` (la fase: `A`/`B`/`C`
   para `ac3`, el miembro tal cual para otros conjuntos) y `ccbm` (el grupo: la barra o el
   equipo) -- los campos propios de COMTRADE, así que `roles` y el writer COMTRADE los
@@ -343,6 +357,7 @@ comtrader interval REC.EVENT_A REC.EVENT_B [--save]
 comtrader compare RECA RECB [--ch A,B|all] [--window a,b] [--rtol R] [--atol A] [--save]
 comtrader sequence --abc VA,VB,VC [--at t] [--freq f0] [--harmonic h] [--save]
 comtrader power --v VA,VB,VC --i IA,IB,IC [--save]
+comtrader analyze [REC ... | FILE ...] [--v VA,VB,VC] [--i IA,IB,IC] [--trip NAME] [--k0 M,D | --z1 M,D --z0 M,D] [--save]
 ```
 
 ### Salidas
@@ -355,7 +370,7 @@ comtrader note "texto" [--refs f2,f3]            # conclusión libre → finding
 comtrader plot REC.A,B REC.C ... [--digital REC.D] [-o FILE.pdf|png|svg]   # auto-layout
 comtrader plot --spec FILE.json                   # layout manual preciso
 comtrader report ...                              # ver §15
-comtrader view [--watch]                          # viewer Cairo read-only, reactivo al estado
+comtrader view [REC ... | FILE ... | --live NAME] [--spec FIG.json] [--port N] [--no-browser]   # el visor (§14.1; en vivo §14.3)
 ```
 
 ### Referencias a canales: `REC.CH`
@@ -363,12 +378,24 @@ comtrader view [--watch]                          # viewer Cairo read-only, reac
 Un canal se nombra **registro punto canal**, `r.VA`, como las rutas objeto.miembro: el
 registro es el objeto y el canal su miembro. Un canal suelto (`VA`) es del
 registro activo; en una lista `r.VA,VB,VC` los sueltos heredan el último registro nombrado.
-El nombre del canal puede llevar puntos y dos puntos (`V:B1.a`), así
+El nombre del canal puede llevar puntos y dos puntos (`B1.a.v`), así
 que lo que va antes del primer separador es un registro solo si existe uno con ese nombre
-(`i3.V:B1.a`). Por eso un alias de registro no lleva `.`, `:` ni `,`: `open --as` los
+(`i3.B1.a.v`). Por eso un alias de registro no lleva `.`, `:` ni `,`: `open --as` los
 rechaza y el alias por defecto (el nombre del archivo) los cambia por `_`. La forma antigua
 `r:VA` se sigue leyendo (specs de figuras, sesiones y `history` existentes); lo que Comtrader
 escribe usa `r.VA`.
+
+**Suma de canales** (2026-12-15): `r.IAW+IAX` es la suma, muestra a muestra, de dos canales del
+registro: la corriente de línea de una bahía de interruptor y medio, cuyos dos TC entran por
+separado (`--i r.IAW+IAX,IBW+IBX,ICW+ICX`); también la residual de un juego (`r.IA+IB+IC`). Vale
+donde se lea un canal (`stats`, `phasor`, `sequence`, `power`, `impedance`, `locate`, `analyze`,
+`plot`, `table`, y `Record::column` en la biblioteca): la hace `store::readColumn`. Un nombre que ya
+es un canal es ese canal aunque lleve `+`. El registro se nombra una vez (o igual en cada término);
+términos de registros distintos se rechazan. Los términos van en una misma base de tiempo y unidad
+(`A` con `kV` no suma) y, si los valores son secundarios, con la misma relación. La relación de la
+suma (para `--secondary`) es la de su primer término. Solo `+`: `-` es parte de muchos nombres.
+`analyze` no suma por su cuenta: dos juegos de corrientes pueden ser los dos interruptores de una
+bahía o los dos circuitos de una línea doble, y los nombres no lo dicen.
 
 ### Formas duales
 
@@ -404,7 +431,9 @@ read-only y aceptan `--save` (§10).
 
 **Tier 2 — basados en grupo trifásico (alto valor; el agente nombra el grupo):**
 - `sequence` — componentes simétricas `V0/V1/V2` (o `I0/I1/I2`) desde un grupo `--abc`.
-- `power` — `P/Q/S` por fase y trifásica desde fasores de `--v`/`--i`.
+- `power` — `P/Q/S` por fase y trifásica desde fasores de `--v`/`--i`, en W, var y VA sea cual sea el
+  prefijo de las unidades del registro (kV, A; corregido 2026-12-15: multiplicaba kV por A y decía W).
+  El texto lleva un prefijo común (`S = 177.9 MVA`); `--json` va sin prefijo y lo dice (`units`).
 - `impedance` (2026-12-09) — impedancia aparente de un lazo como la mide un elemento de
   distancia: `--loop ab|bc|ca` (Va−Vb)/(Ia−Ib), `ag|bg|cg` Va/(Ia + k0·IR) con `--k0 MAG,DEG`;
   ohmios primarios, filtro coseno (o Fourier). `--at t` da un valor; si no, una serie cada
@@ -432,11 +461,103 @@ read-only y aceptan `--save` (§10).
   `{"json": F, "path": P}` (lo que escribió `locate --json`); `"ratios": "CTR,PTR"` pasa los
   ajustes del relé (ohmios secundarios) a primarios. La trayectoria del lazo, la línea y dónde
   pone la falla cada método, sin un número escrito a mano.
-- `look [REC ...] [-o FILE.png] [--window a,b]` (2026-12-11): el primer vistazo, sin spec. Cada
-  canal analógico que no es plano, un eje por bahía y magnitud (lo antes de la última palabra:
-  "B VA" → bahía B; un nombre ATP `V_BUS3A` → BUS3, `I_BUS1A_L1F1A` → BUS1-L1F1), color por fase;
-  los canales sin nombre (A4) al final; los digitales que cambian, por su primer cambio. Escribe
-  el spec junto a la página (FILE.json) para empezar una propia. No toca la selección.
+- `look [REC ... | FILE ...] [-o FILE.png] [--window a,b] [--digitals key|all|none|N] [--freq f0] [--each]`
+  (2026-12-11; rehecho 2026-12-15): el primer vistazo, sin spec, para una persona y para un agente
+  que mira la imagen.
+  - **Sobre el archivo, sin proyecto:** `look falla.cfg` (también .cff, .pl4, .cev) corre en un proyecto
+    propio en un directorio temporal que se borra al terminar (`app/FileMode`); no deja nada salvo las
+    páginas. Lo mismo `soe`, `events`, `timing`, `channels` sobre un archivo. Dentro de un proyecto,
+    `look REC` como antes, y escribe el spec junto a la página (FILE.json) para empezar una propia.
+  - **Analógicas:** un eje por bahía y magnitud (antes de la última palabra: "B VA" → B; ATP
+    `V_BUS3A` → BUS3; nombre corto de relé `IAW`, `VBY` → bahía W, Y, etiqueta IA, VB), color por fase,
+    el pico en el título. Las continuas (una batería) aparte y al final; un nivel que apenas se mueve
+    (un canal sin uso con su offset: 190 A ± 2) no se dibuja, se nombra («no wave»).
+  - **RMS de un ciclo** (spec: `"transform": "rms"`, `"freq"` si el registro no la dice) de las
+    corrientes y tensiones mayores, bajo las ondas.
+  - **Digitales:** por omisión las clave (disparo, contacto del interruptor, arranque: `TRIP`, `52…`,
+    `BRK`, `PICKUP`, `START`), hasta 8; si el registro no nombra ninguna, las primeras en cambiar. El
+    resto, con `soe REC --summary`, que la página nombra. `--digitals all|none|N`.
+  - **El tiempo es el del proyecto, en segundos**, el mismo de `soe`, `--at` y `--window`; marcas del
+    inicio de la falla y del trigger.
+  - **Inicio de la falla:** el más temprano de los inicios de cada corriente (`measure::onset`, el de
+    `align --by onset`) que el cambio confirma: dentro de un ciclo, x(n) − x(n − ciclo) llega a un quinto
+    de su máximo en el registro (descarta una deriva o un pico aislado). Sin corrientes, las tensiones.
+    Sin frecuencia (un .pl4): ni inicio, ni RMS, ni segunda página, y lo dice (`--freq`).
+  - **Segunda página, la falla:** de 3 ciclos antes del inicio a 10 después (FILE.fault.png), dentro
+    del registro. No con `--window`.
+  - **PDF o SVG** con `-o X.pdf|.svg` (vectorial, para acercarse en un visor): X.pdf y X.fault.pdf.
+    Un solo PDF de dos páginas queda para cuando `plot` haga varias páginas, que `report` necesita.
+  - **Varios registros:** una página, cada canal sobre sus homónimos de los otros registros (rayado,
+    punteado), en el tiempo del proyecto; si no están alineados, el título lo dice. `--each`: una página
+    por registro.
+  - **`--json`:** las páginas escritas y, por registro, inicio, trigger, pico de cada analógica (o su
+    nivel), primer cambio de cada digital que cambia y cuáles se dibujaron.
+- `analyze [REC ... | FILE ...] [--v VA,VB,VC] [--i IA,IB,IC] [--trip NAME] [--k0 MAG,DEG | --z1 MAG,DEG
+  --z0 MAG,DEG] [--secondary] [--window a,b] [--freq f0] [--save]` (2026-12-15): la falla leída del
+  registro, sin spec; encadena lo que ya había. El cálculo está en la biblioteca
+  (`measure/Fault.hpp`, `measure::analyzeFault`: tres tensiones y tres corrientes en una base de
+  tiempo, cualquiera de los dos juegos puede faltar); el comando pone los canales, los digitales y
+  la salida. Sobre el archivo o en un proyecto, como `look`; varios registros, uno tras otro.
+  - **Canales:** el juego trifásico de cada magnitud se halla por los nombres (la bahía de `look`; la
+    fase por A B C, 1 2 3 o R S T al final; `VAB` no es una fase), sin los planos ni los continuos.
+    Corrientes: el juego de mayor pico; tensiones: las de la misma bahía que las corrientes si los
+    nombres lo dicen (el nudo `BUS1` y la rama `BUS1-L1F1`), si no el de mayor pico. Los demás juegos
+    se nombran (`others`, `channels.other`); `--v`, `--i` eligen, y aceptan sumas (`--i
+    IAW+IAX,IBW+IBX,ICW+ICX`: interruptor y medio).
+  - **Offset:** la media del ciclo entero anterior a la falla, que una magnitud alterna no tiene, se
+    quita de cada canal antes de medir (un registro real traía 65 A: el polo abierto parecía conducir).
+    Se informa si pasa de 0,5 % del pico.
+  - **Inicio:** `measure::faultOnset` (el inicio de `look`, ahora en la biblioteca), la fase que lo
+    muestra primero; de las corrientes, y de las tensiones si ninguna corriente lo muestra.
+    `measure::onset` acepta además un pre-falla de 1,25 ciclos (una simulación que arranca poco antes
+    de la falla) cuando la señal no está en cero al empezar.
+  - **Tipo:** por las componentes de secuencia de la fase a, como la selección de fase de un relé:
+    x2 y x0 en la falla, Δx1 el cambio de la positiva. Sin x2 ni x0: trifásica. Hay tierra si hay x0
+    junto a x2, en las corrientes o en las tensiones (un extremo sin fuente a tierra no aporta I0 y
+    sus tensiones muestran V0). Con tierra, x0 contra x2 dice qué fase queda aparte (0°, 120°, 240°:
+    no depende de la carga) y x2 contra Δx1, a media vuelta entre los dos casos, si esa es la fallada
+    (AG) o lo son las otras dos (BCG). Sin tierra, x2/Δx1 más cerca de 60°, 180° o 300°: a-b, b-c,
+    c-a. El ángulo de x2/Δx1 se toma de corrientes y tensiones juntas: una carga que responde a la
+    falla (motores) gira el de las corrientes decenas de grados (24° en vez de 60° en los dos
+    registros a-b del ejemplo 2) y deja el de las tensiones (61°). Si las fases giran a-c-b, lo ve
+    (la secuencia mayor antes de la falla) y lo dice.
+  - **Despeje:** el cero de corriente del último polo fallado (`measure::flows`, los tramos de
+    `intervals`, ahora en la biblioteca); un polo está abierto si después no queda corriente frente a
+    la de antes. Si la corriente sigue (la falla se despejó en otro lado y vuelve la carga): donde el
+    RMS cae a otro nivel (`"by": "level"`). Sin corrientes no se dice.
+  - **Fasores:** RMS de un ciclo, en tres instantes: antes (el ciclo que termina un cuarto de ciclo
+    antes del inicio), en la falla (el último ciclo entero, hasta el tercero, en que la falla sigue
+    completa y antes de que abra el primer polo; `partial` si la falla dura menos de un ciclo) y
+    después (el segundo ciclo tras el despeje). Fases y secuencias 1, 2, 0; ángulos desde V1 del
+    mismo ciclo.
+  - **Máximas:** pico (con su instante) y mayor RMS de un ciclo de cada corriente y de la residual,
+    dentro de la falla; menor RMS de cada tensión y su fracción de la de antes.
+  - **Lazo:** V/I del lazo de la falla (ag, bc, …; V1/I1 en la trifásica) en el instante de la falla, en
+    ohmios primarios (o `--secondary`, con las relaciones del registro); un lazo a tierra lleva k0
+    con `--k0` o `--z1`, `--z0` de la línea, y si no se dan lo dice. `--json`: además el camino del
+    lazo en el plano R–X, cada cuarto de ciclo (`loop.path`: t, R, X). La figura la hace `impedance`
+    con `plot`. No localiza: eso es `locate`.
+  - **Línea doble:** `--parallel` y `--k0m` (arriba). En la tabla de fasores, la residual de la
+    paralela en los tres instantes; en el lazo, k0m y con qué canal.
+  - **Otros juegos de corrientes** (`also in`, `also`): cada otro juego trifásico del registro se
+    analiza igual (con las mismas tensiones) y, si muestra la misma falla (inicio de corrientes a menos
+    de un ciclo, RMS de al menos un décimo del analizado), se dice qué ve: tipo, RMS, y si sus
+    corrientes se interrumpen ahí (cero), caen a otro nivel o siguen. Es el otro circuito de una línea
+    doble, o los otros extremos en una simulación. **Aviso** (`note`, `notes`): si las corrientes
+    analizadas no se interrumpen aquí y las de otro juego sí, la falla puede estar en ese circuito, y
+    da el comando para analizarlo (el mayor pico puede caer en el circuito sano con una falla cerca
+    de la barra remota). No reconoce una falla entre los dos circuitos.
+  - **Disparo:** el primer digital con nombre de disparo que sube alrededor de la falla (`TRIP`; si
+    no, uno que lo contenga; si no, `3PT`, `TPA`, `TRP…`), o `--trip NAME`: tiempo desde el inicio y
+    hasta el despeje. Los digitales clave de `look` que cambian en la falla, agrupados por instante.
+  - **`--json`:** `records.REC` con `found`, `channels`, `rotation`, `fault`, `onset`, `clearing`,
+    `trip`, `digitals`, `offset`, `phasors.before|during|after`, `largest`, `lowest`, `loop`, `also`,
+    `notes`. Sin
+    falla: `found: false` y `reason`, salida 0 (no es un error del comando). `--save`: un finding
+    `measurement` con lo esencial.
+  - **Pruebas:** `tests/fault_analysis.cpp` (fallas hechas desde sus componentes de secuencia: los
+    diez tipos, a-c-b, carga que responde, extremo sin I0, extremo con solo I0, despeje en otro lado,
+    fallas cortas, offsets, solo tensiones) y `tests/analyze_file.sh` (los registros de los ejemplos).
 - `intervals REC.CH --above X [--as NAME]` (2026-12-09): dónde fluye una corriente; cada tramo
   empieza y termina en el cruce por cero (o donde pasa la mitad del nivel, si llega antes:
   el cebado de un arco). Con `--as` queda como digital del registro en
@@ -448,6 +569,15 @@ read-only y aceptan `--save` (§10).
   extremos (secuencia negativa por módulos, sin sincronismo; y sincronizado, con registros
   alineados). Z1/Z0 de toda la línea en ohm primarios.
 - CFF (2026-12-09): `export [REC] --cff X.cff [--dat int16|float32] [--hdr TEXTO]` escribe
+- **Línea doble** (2026-12-15), en `impedance` y en `analyze`: `--parallel CANAL` con `--k0m MAG,DEG`
+  (o `--z0m MAG,DEG` junto a `--z1`; k0m = Z0m/(3 Z1)). La secuencia cero del otro circuito de la torre
+  se acopla en este, y la caída a lo largo de una fase fallada a tierra es
+  m·Z1·(Ifase + k0·IR + k0m·IRp), con IRp la residual de la línea paralela (sus tres fases sumadas),
+  medida en el mismo extremo y con el mismo sentido (hacia la línea). `CANAL` es esa residual: un canal
+  (`IN2`) o las tres fases (`IA2,IB2,IC2`, que se suman). Solo entra en los lazos ag, bg, cg: los lazos
+  entre fases no llevan secuencia cero (`impedance` lo rechaza en ellos, `analyze` lo dice). Sin ella un
+  lazo a tierra de línea doble lee la falla más lejos o más cerca según el sentido de la corriente del
+  otro circuito (en la prueba, 18 % más lejos con k0 solo; 1 % con k0 y k0m). `locate` no la tiene.
   el archivo único de C37.111-2013 (secciones CFG, INF, HDR, `DAT BINARY|FLOAT32: n`);
   `open X.cff` lo parte en `source.cfg/.dat/.hdr` dentro del store y lo lee como COMTRADE.
   `select -a all -d all` toma todo el catálogo en el orden del registro.
@@ -538,7 +668,7 @@ $ comtrader select relayA -a VAY,IAW -d TRIP --json
 
 ---
 
-## 12. Interacción con agentes (Claude Code)
+## 12. Interacción con agentes
 
 - **Cada tool-call de Bash = un comando.** El estado vive en `.comtrader/`; no hay proceso
   persistente. Por eso se eliminan los modos `agent`/`shell` de 0.1.
@@ -571,7 +701,14 @@ ls *.cfg | xargs -n1 comtrader info --json
   COMTRADE). **Un solo binario** de cara al usuario: `comtrader plot` (modelo git). Plotear con
   contexto del proyecto (alineación, selección) sale gratis. Un `ctplot` standalone sobre la
   misma biblioteca queda **[fase futura]**.
-- **Cairo opcional** (`COMTRADER_HAS_PLOT`): el analizador (info/soe/export) compila headless sin Cairo.
+- **Sin bibliotecas** (2026-12-17; antes Cairo + FreeType, opcionales): `Comtrader/draw/` escribe
+  PDF, SVG y PNG directamente. Un contexto con la forma de la parte de Cairo que el ploteo usa
+  (trazos, rellenos, guiones, uniones, recorte rectangular, save/restore, giro, texto);
+  las fuentes TrueType embebidas se leen de sus bytes (`draw::Font`: cmap, hmtx, glyf) y van
+  a PDF y SVG como subconjunto (el texto sigue siendo texto, se busca y se copia); el PNG
+  sale de un rasterizador con suavizado propio y su deflate. Los tres formatos usan las
+  mismas métricas, sin hinting: el PNG ya no difiere del PDF. Compila también en el motor
+  WebAssembly: la página puede dar la figura de `plot --spec`, la misma byte a byte.
 - **Dos niveles de spec**:
   - **Auto-layout**: `comtrader plot relayA:VAY,VBY,VCY relayA:IAW,IBW,ICW --digital relayA:TRIP`.
   - **Manual**: `plot --spec FILE.json`, posicionamiento en puntos, header con tablas,
@@ -588,7 +725,7 @@ ls *.cfg | xargs -n1 comtrader info --json
   punteada por todos los ejes, cortada donde cruzaría el texto de la banda.
 - **Plano R–X** (`"x": {"column": "Zab_R"}` con `Zab_X`): con `--window` el eje x por columna
   toma solo las filas de ese intervalo de tiempo (la trayectoria de una impedancia durante la
-  falla). Un valor muy fuera de `ylim` se recorta antes de llegar a Cairo.
+  falla). Un valor muy fuera de `ylim` se recorta antes de dibujarse.
 - **Ganancia por señal** (spec, por señal): `"gain": 2000` multiplica esa señal sola, antes de la
   escala del eje: refiere el secundario de un CT o de un CCVT a su primario, sobre la misma traza.
 - **Eje x por columna** (spec `"x": {"column": "hz", "label": "f/Hz"}`): cada traza toma sus
@@ -596,10 +733,262 @@ ls *.cfg | xargs -n1 comtrader info --json
   frecuencia de `ctp scan -o`, las corridas de un `study.store`). `"marker": "dot"` da la nube.
 - **Distribución** (`"x": {"cdf": true}`): los valores de cada columna ordenados en x y en y la
   fracción de filas con un valor menor o igual (cuántas corridas alcanzan un pico).
-- **Salida**: PDF/PNG/SVG (Cairo).
-- **`view --watch`**: ventana **read-only** que observa `.comtrader/` y re-renderiza al cambiar
-  el estado. El sistema de archivos es el bus de IPC entre agente (muta) y viewer (reacciona);
-  no rompe el modelo stateless.
+- **Salida**: PDF/PNG/SVG (`Comtrader/draw/`, sin bibliotecas).
+- **`view`**: el visor interactivo, una página en el navegador (§14.1). Dibuja en la página, no con `draw/`.
+
+### 14.1 El visor: `comtrader view`
+
+**[hecho 2026-12-15]** Lo que `plot` y `look` no dan: mover la ventana, acercar, poner cursores
+y leer valores. Es una página (un solo `.html`, `web/dist/comtrader.html`) que lleva dentro el
+propio Comtrader compilado a WebAssembly (§14.2): la página **dibuja y pregunta**; quien lee los
+registros, analiza y mide es el mismo código de la terminal. No hay un segundo analizador en
+JavaScript, ni bibliotecas de terceros en la página.
+
+- **Tres entradas, una página.** (1) `comtrader view` en un proyecto: sus registros.
+  (2) `comtrader view FILE.cfg ...` fuera de un proyecto: esos archivos, sin crear nada en el
+  disco. (3) La página abierta desde el disco (`file://`), sin servidor: se sueltan o se eligen
+  los archivos (`.cfg` con su `.dat`, `.cff`, `.pl4`, `.cev`) y quedan en la memoria de la
+  página. Nada sale de la máquina en ninguno de los tres.
+- **Read-only.** El visor nunca muta el proyecto: no selecciona canales, no escribe en el
+  store ni en `history`. Lo hallado con el cursor se mide después con comandos; la página
+  ofrece el comando listo para copiar (`comtrader phasor REFS --at T`). El sistema de archivos
+  sigue siendo el bus entre el agente (muta con comandos) y el visor (reacciona): si el
+  proyecto cambia mientras la página está abierta (`open`, `select`, `rm`, `align`), la página
+  lo sigue sin recargar, y conserva lo elegido.
+- **Qué muestra al abrir.** De cada registro, lo que da `analyze`: los tres voltajes y las tres
+  corrientes de la falla (un panel por terna, fases a/b/c siempre en los mismos tres colores),
+  los digitales que cambian (hasta 8), y las marcas de inicio, disparo y despeje como líneas
+  punteadas con su rótulo en la banda del registro. Los demás canales se piden en el panel
+  lateral; un canal conserva su color aunque se quiten otros. El eje x es el tiempo de
+  proyecto (con el `offset` de alineación), así que dos registros alineados se ven alineados.
+- **Un registro que no dice su frecuencia** (un `.pl4`): la página la pregunta (50 / 60 Hz) y
+  la pasa a `analyze` y `phasor` como `--freq`.
+- **Interacción.** Rueda: acerca sobre el puntero. Arrastrar: mueve la ventana; con mayúscula,
+  acerca a la franja marcada. Doble clic o `f`: todo el registro. Botón *Fault*: la falla con
+  su margen. Clic: cursor A; mayúscula-clic: cursor B; ambos caen siempre sobre una muestra.
+  Flechas: mueven A una muestra (mayúscula ×10; alt, B). `Esc` quita los cursores.
+- **Lectura.** Bajo el puntero, los valores de cada traza y los digitales en 1. La tabla (la
+  vista accesible del gráfico) da por canal: el valor en el puntero, en A, en B, B − A, y del
+  ciclo que termina en A el valor eficaz y el ángulo respecto del primer voltaje — los mismos
+  números que `comtrader phasor ... --at A` (comprobado contra el nativo en `tests/viewer.js`).
+- **Registros largos.** Cada canal lleva una pirámide de mínimos y máximos
+  (`measure::Envelope`, bloques de 16, 256, ...): dibujar un millón de muestras cuesta lo que
+  dibujar el ancho del panel, y la envolvente es exacta (ningún pico se pierde al alejar).
+- **Un layout: la figura de `plot --spec`** (2026-12-15). `comtrader view --spec FIG.json`
+  (o un `.json` soltado en la página) dispone la página como esa figura: sus ejes analógicos son
+  los paneles, en su orden, con sus señales, rótulos, colores, ganancias, escalas, límites y
+  alturas. Sirve igual para registros y para una corrida en vivo, así que un mismo JSON da la
+  vista de la corrida, la del registro y el PDF de `plot`. Una señal sin registro (`P.a.v`) es
+  ese canal en cada registro mostrado; un grupo (`P.v`) son sus fases. El servidor relee el
+  archivo cuando cambia y la página lo toma sin recargar; uno que no se puede leer se dice al
+  arrancar (`--spec`), o en la página si se rompe después. Lo que solo la figura dibuja (RMS de
+  un ciclo, fasores, R–X) queda en la figura.
+- **Enlaces.** `?t0=&t1=` la ventana (o `fault=1`), `a=&b=` los cursores, `show=REC.CH,...`,
+  `hide=...`, `autoy=1`, `freq=60`: un enlace muestra lo mismo a quien lo abre.
+- **El servidor** (`Comtrader/app/CommandsView.cpp`) es mínimo y no calcula nada: HTTP escrito
+  a mano sobre sockets POSIX, solo en `127.0.0.1` (puerto 8765 o el siguiente libre; `--port
+  0`: cualquiera), solo `GET`, una clave al azar por corrida en la dirección que imprime,
+  comprobación del `Host`, y una lista cerrada de archivos: los de `.comtrader/` y los
+  archivos de origen de cada registro. `/` la página; `/api/manifest` qué hay;
+  `/api/file?path=` un archivo de esa lista; `/api/wait?v=SELLO` responde cuando el proyecto
+  cambia (espera larga, 25 s). La página copia esos archivos a la memoria del motor, en las
+  mismas rutas del disco: los nombres de registro y los comandos son los de la terminal.
+  Desde otra máquina, por túnel SSH (`ssh -L`); no hay `--listen` a la red. En Windows
+  `view` aún no existe (la página desde el disco sí funciona).
+- **Límites de hoy.** La página copia todos los archivos del proyecto al abrir (un store
+  enorme tarda). Un COMTRADE pasa por texto camino al store (herencia del lector): 2 millones
+  de muestras × 6 canales tardan ~18 s en la página y ~27 s en el nativo de depuración; después
+  cada comando es inmediato (el store ya escrito no se vuelve a leer del archivo).
+
+### 14.2 El motor en la página (WebAssembly)
+
+**[hecho 2026-12-15]** Con Emscripten, la biblioteca y los comandos se compilan a un solo
+módulo (`comtrader_engine.js`, con el `.wasm` dentro; `web/build.js` lo escribe en la página).
+
+- **La página habla con el motor como un agente con el comando.** `ct_run` recibe los
+  argumentos de un comando y devuelve su salida: `analyze --json`, `phasor --json`,
+  `channels`, `events`, `open`, `init`... sobre un proyecto que vive en el sistema de archivos
+  en memoria del módulo. Los lectores no se reescribieron: leen "archivos" como siempre.
+  El contrato `--json` (§11) es entonces también el contrato entre la página y el motor.
+- **Un camino rápido para las muestras** (`Comtrader/wasm/Api.cpp`): `ct_column` deja un canal
+  en memoria con su envolvente; `ct_data` da sus muestras sin copiarlas; `ct_envelope` las
+  columnas mín/máx de una ventana. `web/engine.js` lo envuelve para la página y para node.
+- **El dibujo es del motor** (2026-12-17, `Comtrader/view/Scope.cpp`). La página le da la
+  escena (paneles, trazas, colores del tema, marcas) cuando cambia y, en cada cuadro, la
+  ventana, los cursores y el puntero (`ct_view_scene`, `ct_view_frame`); el motor dibuja con
+  `draw/` (el mismo rasterizador de `plot`, la misma fuente) y devuelve los píxeles RGBA y
+  dónde quedó cada panel. JavaScript queda como pegamento: eventos, el panel lateral, la
+  lectura de archivos y del anillo, `putImageData`. Paneles y trazas se guardan dibujados:
+  mover el puntero solo dibuja encima los cursores y la línea del puntero (~1 ms). Con más
+  muestras que columnas, cada columna de pantalla es una barra del mínimo al máximo
+  (`fill_bars`, que el rasterizador pinta por columnas de píxeles), como un osciloscopio.
+  Las muestras de una corrida en vivo también viven en la memoria del motor
+  (`ct_live_new`, `ct_live_set`): la página las escribe ahí y el motor las dibuja.
+- **Fuera del motor:** `view` (es quien sirve la página) y la localización de fallas
+  (`locate` responde "locate is not in the web build"). `plot` sí está (desde 2026-12-17,
+  `draw/` sin bibliotecas): la misma figura que el nativo, byte a byte.
+- **Mismas respuestas que el nativo**: `tests/engine.js` corre el motor en node y compara el
+  JSON de `analyze`, `channels` y `soe` con el del comando nativo (COMTRADE, `.pl4`, `.cev`),
+  a 1e-9.
+- **Compilar.** El nativo no necesita Emscripten: toma la página ya hecha de `web/dist/` y la
+  lleva dentro del binario (como las fuentes). Rehacerla:
+  `emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release && cmake --build build-wasm`,
+  y luego compilar el nativo otra vez. `ctest` en `build-wasm` corre `engine` y `viewer`
+  (este abre la página en un Firefox sin ventana, `tests/web/bidi.js`, y la maneja).
+
+### 14.3 En vivo: el anillo de OpenHIL (BORRADOR v1)
+
+**[hecho 2026-12-15, primera versión]** `comtrader view --live NAME` muestra una corrida de
+tiempo real mientras ocurre. La frontera es la acordada (OpenHIL ↔ Comtrader por memoria
+compartida): OpenHIL escribe cada paso resuelto en un anillo (`hil/drivers/shm.c`, formato en
+su `hil/ring.h` y su DESIGN §3b); Comtrader lo lee con su propio lector, escrito desde esta
+especificación (`Comtrader/app/LiveRing.hpp`), no desde el código de OpenHIL. OpenHIL no sabe
+nada de páginas ni de Comtrader.
+
+- **El anillo** es un objeto POSIX de memoria compartida, `/dev/shm/openhil.<NAME>` en Linux.
+  Little-endian, cada campo en su alineación natural:
+
+  ```
+  0     cabecera, 256 bytes
+          0  char[8]  "OHILRING"        32  f64  dt (s entre tramas)
+          8  u32  versión = 2           40  f64  frecuencia del sistema, Hz (0: no dicha)
+         12  u32  header_bytes          48  i64  epoch_ns: CLOCK_REALTIME en la trama 0 (0: no dicho)
+         16  u32  canales N             56  u64  run: otro número en cada arranque
+         20  u32  palabras de estado W  64  char[64] nombre del caso
+         24  u32  capacidad (2^k)      128  u64  head: tramas escritas (atómico)
+         28  u32  slot_bytes           136  u32  estado: 1 corriendo, 2 terminado
+  256   N × 128 bytes: char[48] nombre ("BUS.a.v", "LD.a.i"), char[8] unidad, u32 tipo, u32 0,
+                   char[48] grupo ("BUS.v"), char[8] miembro ("a"), char[8] conjunto ("ac3")
+  header_bytes (múltiplo de 4096)
+        capacidad × slot { u64 trama; f64 valor[N]; u64 estado[W] }     slot_bytes = 8 + 8N + 8W
+  ```
+
+  Cada canal dice lo que es con los nombres del caso (§5.3): su nombre, su unidad, su tipo (el
+  de CTP: 0 tensión de nudo, 1 tensión de rama, 2 corriente de rama, 3 TACS, 4 MODELS,
+  5 máquina) y, si es de un grupo, el grupo, su miembro y el conjunto (`ac3`: las fases a, b,
+  c). La página toma de ahí las ternas de la corrida, y un layout que nombra `BUS.v` encuentra
+  sus fases; el registro congelado lleva esos `groups` en su `meta.json`.
+
+  La trama `k` está en el slot `k % capacidad`; su tiempo es `k·dt`. **Un escritor, que nunca
+  espera**: llena el slot y luego publica `head = k + 1` (una copia y un store atómico; sin
+  llamadas al sistema ni memoria nueva: cabe en el lazo de tiempo real). **Lectores que el
+  escritor no ve**: toman `head`, copian, vuelven a tomar `head`; una trama copiada vale si su
+  slot dice `k` y `k + capacidad > head`. El escritor crea un objeto nuevo en cada arranque
+  (desenlaza el anterior, nunca lo redimensiona): un lector que ve `terminado`, o ninguna
+  trama por un rato, vuelve a abrir el nombre. `W = 0` hoy: las palabras de estado
+  (digitales por muestra) tienen su lugar en la trama y llegan con el camino de entradas.
+- **El servidor** suma dos direcciones (misma clave, mismo `Host`, solo lectura):
+  `/api/live/info` (qué corrida es: nombre, `dt`, frecuencia, canales, `run`, estado; si aún
+  no arrancó, `ok:false` y la página espera) y `/api/live/stream?back=S`: las tramas desde
+  `S` segundos atrás y luego las que van llegando, como una respuesta HTTP que no termina
+  (la página la lee con `fetch`; no hace falta WebSocket). Bloques de 40 bytes de cabecera
+  (`u32 "OHB1"`, `u32 n`, `u64 primera`, `u64 run`, `u32 estado`, `u32 N`, `u32 W`, `u32 0`) y
+  `n` filas (`f64 × N`, `u64 × W`), unos cincuenta por segundo; uno vacío por segundo si no
+  llega nada. `primera` que no sigue al bloque anterior, u otro `run`: se saltaron tramas (la
+  página llegó tarde, o el programa volvió a arrancar).
+- **La página, mientras corre, es un osciloscopio**: el último tramo (20 ms … 10 s, por
+  defecto 6 ciclos) que avanza con la corrida; un panel por unidad; la rueda cambia el largo
+  de la ventana; `f` o doble clic vuelve a tomar la escala. Las tramas viven en la página (hasta
+  un minuto u ocho millones de valores); el motor no interviene.
+- **Congelar** (botón o barra espaciadora): el tramo que la página tiene se escribe como un
+  **store** en la memoria del motor (columnas `.f64`, `meta.json` con su tiempo de corrida,
+  sus estadísticas y la hora de su primera muestra) y se abre: desde ahí **es un registro como
+  cualquier otro** — `analyze` encuentra la falla, los cursores dan valores y fasores, con el
+  mismo código. *Run* lo descarta y vuelve a seguir la corrida desde donde va. *Save…* lo
+  saca de la página como un COMTRADE de un archivo (`.cff`, float32), con el `export` del motor.
+- **Probado** sin OpenHIL (`tests/ring_writer.cpp` escribe un anillo desde la especificación:
+  `view_serve` y `viewer` lo usan) y con OpenHIL (Energ500 a 2 kHz en lazo, sin tramas perdidas).
+- **Falta**: disparo (congelar solo, con pre y post-disparo); capturar desde la terminal
+  (`comtrader open` de un tramo del anillo, que sí quedaría en `history`); digitales en vivo
+  (palabras de estado); superponer la corrida a un registro de referencia; desde otra máquina
+  hoy solo por túnel SSH al servidor (el anillo es local). Lo que sigue está propuesto en §14.4.
+
+### 14.4 La página de la corrida: formas de onda, capturas, estado (BORRADOR)
+
+**[propuesta 2026-12-15, corregida 2026-12-16]** Comtrader lee, analiza y grafica registros; **no
+conoce el circuito**, porque puede no haberlo (el COMTRADE de un relé), ni manda sobre la
+corrida. Cada proyecto tiene su página y lo que sabe:
+
+| | sabe de | su página |
+|---|---|---|
+| CTP | el circuito: niveles, puertos, fases | el circuito por hojas, sin datos o con los de una corrida (CTP docs/sld.md §3.7) |
+| OpenHIL | la corrida en tiempo real | la consola, `hil console`: las hojas de CTP con los valores en vivo, las consignas (su buzón), el estado (su DESIGN §3d) |
+| Comtrader | registros: canales con nombre, unidad, grupo | formas de onda, capturas, análisis |
+
+**El contrato entre las tres páginas son los nombres de los canales** (§5.3: `pl[1].Lf.a.i`,
+grupo `pl[1].Lf.i`) y los enlaces que la página ya entiende (§14.1): un clic en un elemento de
+la consola o de la página de CTP abre esta con `?show=REC.CH,...&t0=&t1=`. Comtrader recibe
+nombres de canales, nunca un circuito; sin circuito, todo sigue igual que hoy.
+
+```
+navegador ──► comtrader view (en la PC target) ──lee──► anillo  ◄── lazo OpenHIL
+          └─► hil console    (en la PC target) ──lee──► anillo
+                                               └─escribe─► buzón ──► lazo (solo con --control)
+```
+
+- **Dónde corre.** `comtrader view` en la target, junto a OpenHIL; lee el anillo (§14.3) y el
+  proyecto, y no escribe en ninguno. Desde otra máquina: el túnel de hoy, o `--listen ADDR` para
+  la red aislada de un laboratorio (la clave de la dirección viaja en claro sin TLS: una opción
+  explícita, el túnel por defecto).
+- **Lo que suma a la página en vivo:**
+  - **Capturas**: con `view --live` en un proyecto, la página lista las capturas que
+    `comtrader capture` va escribiendo en él (la página sigue al proyecto, §14.1): hora de la
+    corrida, qué cambió (`m 0,8→0,9`, `conv.GHA 0→1`), una línea de `analyze` y las notas. Un clic
+    congela la vista y abre la captura como registro; el eje es el tiempo de la corrida, así que
+    queda sobre el tramo que la página tiene. La página sigue sin escribir en el proyecto: quien
+    escribe es `capture` (la persona, otro proceso o el agente).
+  - **Estado de la corrida**: de la cabecera del anillo: corriendo o terminada, tiempo, pasos o
+    ventanas, la peor contra el plazo, atrasos (campos que OpenHIL agregaría en el lugar libre de
+    su cabecera, su DESIGN §3c). Es un dato del anillo, no del circuito.
+- **Lo que no es de Comtrader:** dibujar el circuito (CTP) y dar consignas (OpenHIL). Una
+  consigna aparece aquí solo como lo que es para un registro: un canal más (las entradas son
+  canales del anillo, tipo 6) y el disparo de una captura.
+
+**`comtrader capture`** **[hecho 2026-12-16]**, el mismo para la persona, la página y el agente
+(`Comtrader/app/CommandsCapture.cpp`, solo en el nativo):
+
+```
+comtrader capture --live NAME --on CH [--above LEVEL] [--pre S] [--post S] [--hold S] [--freq F]
+                  [--as BASE] [--follow [--count N]] [--timeout S] [--json]
+```
+
+Mira `CH` en el anillo. El disparo es la trama en que `CH` toma otro valor (un interruptor, una
+compuerta, una consigna: cada entrada será también un canal del anillo, tipo 6) o, con
+`--above`, la trama en que `|CH|` pasa de `LEVEL` (una corriente que sube: el disparo de un
+registrador). Toma `--pre` del anillo (por defecto 0,1 s) y espera `--post` (0,3 s; menos si la
+corrida termina antes), y lo escribe en el proyecto como un store, `BASE@T` (`T` el tiempo del
+disparo en la corrida, con `_` por el punto: `pwm@0_004810`; `BASE`, el nombre del anillo), con
+su línea en `history` (la captura se puede repetir con lo que dice). El `meta.json` es el que la
+página escribe al congelar, más `capture` (canal, de, a, trama, t, pre, post, hold) y la marca
+de tiempo del disparo; el eje es el tiempo de la corrida, el mismo de `ctp run`, así que no
+hace falta alinear para comparar. Después corre `analyze` sobre la captura y lo da con ella.
+
+Con `--json` responde `{record, live, trigger: {channel, above?, from, to, t, frame}, start, end,
+samples, channels, analyze}`; con `--follow`, una línea por captura, sin terminar (o `--count N`
+capturas), que es como un agente sigue una corrida: la corre de fondo y recibe un aviso por cada
+una. `--hold` (por defecto `--post`) es el tiempo muerto tras un disparo. Nada se arma solo:
+`--on` nombra el canal, porque las compuertas de un convertidor cambian miles de veces por
+segundo. Si la corrida aún no empezó, o el anillo es de una que ya terminó, espera la siguiente;
+termina sin captura si la corrida que vio terminar no disparó, o con `--timeout S` sin disparo.
+`--freq`: la frecuencia del sistema, para una corrida cuyo anillo no la dice (`analyze` la
+necesita). Sobre la captura sirven todos los comandos: `analyze`, `phasor`, `sequence`, `stats`,
+`compare` contra `ctp run` del mismo cambio, `plot`, `note`; para un escalón, `comtrader step`
+(subida, sobrepaso, asentamiento; aún no existe).
+
+Probado con el escritor de anillos de prueba (`tests/capture.sh`: nivel y cambio, `--follow`
+con tiempo muerto, lo que rechaza) y con OpenHIL: el grupo PWM (`conv` a 1 µs, `grid` a 125 µs),
+`--on conv.GHA --follow --count 3 --hold 0.02`, tres capturas en las conmutaciones de la
+compuerta, y sus 17 157 valores iguales, bit a bit, a los de `ctp multi` fuera de línea.
+
+- **El agente** es un cliente más, fuera del lazo. Corre donde hay internet (en la PC
+  del ingeniero; la del laboratorio no tiene) y llega a la target por SSH. Usa los mismos
+  comandos con `--json`, y lo que escribe en el proyecto aparece en la página mientras trabaja.
+  Una consigna la da por OpenHIL (`hil set` por SSH), solo si la corrida arrancó con `--control`
+  y su usuario tiene permiso sobre el buzón. Los registros privados no salen hacia el proveedor
+  del modelo sin permiso explícito.
+- **Orden propuesto:** (1) `capture` (hecho) y las capturas en la página; (2) el buzón en OpenHIL y
+  las entradas del `sim` en CTP; (3) la consola de OpenHIL; (4) las hojas del circuito en CTP.
+- **Por decidir:** `--listen`.
 
 ---
 
@@ -647,8 +1036,8 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   herramientas antiguas: `--rev 1999 --dat int16` (cuantiza eligiendo `a,b` por canal desde el
   rango/`abs_max`).
 - **Nombres de un store en COMTRADE:** el canal conserva su nombre del store, así que
-  se llama igual en el store, en el COMTRADE y en Comtrader (`V:M.a` → `r.V:M.a`). Los campos
-  propios de COMTRADE llevan lo demás: `ch_id` = el nombre (`V:M.a`), `ph` = la fase (`A`),
+  se llama igual en el store, en el COMTRADE y en Comtrader (`M.a.v` → `r.M.a.v`). Los campos
+  propios de COMTRADE llevan lo demás: `ch_id` = el nombre (`M.a.v`), `ph` = la fase (`A`),
   `ccbm` = la barra o el elemento (`M`), `uu` = la unidad (`V`), y `station_name` = el caso.
 - **Frecuencia:** la del registro (`line_frequency`), o `--freq 50|60`; nunca un valor por
   defecto (el `.cfg` la declara y todo lector la toma como la fundamental). Un store la
@@ -715,3 +1104,13 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
 - **[fase futura]** `ctplot` standalone sobre la biblioteca de plot.
 - **[fase futura]** Armónicos/THD y características de zona como medidas built-in (§9 Tier 3).
 - **[fase futura]** `Pl4Writer`, otros formatos de export.
+- **[hecho 2026-12-15]** El visor (`comtrader view`, §14.1) y el motor en WebAssembly
+  (§14.2). Sustituye a la ventana Cairo `view --watch` prevista: la página sigue al proyecto.
+- **[abierto]** ¿`web/dist/comtrader.html` (generado, 1,4 MB) va en git, como las fuentes, o
+  se ignora y `view` exige Emscripten para compilar?
+- **[hecho 2026-12-15, borrador]** Modo en vivo del visor sobre el anillo de OpenHIL (§14.3).
+- **[hecho 2026-12-15]** Un `meta.json` sin bloque `source` es un store nativo (una corrida de
+  CTP, un tramo congelado): `select`, `analyze` y los digitales lo tratan como tal. Antes
+  `select` sobre un store de CTP fallaba buscando un `.cfg` que no existe.
+- **[pendiente]** Del visor: disparo y captura desde la terminal (§14.3); `view` en Windows;
+  copiar al navegador solo los canales que se piden; el camino binario del `.dat` al store.

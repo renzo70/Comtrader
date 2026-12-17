@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Nothing is loaded from anywhere and nothing is sent anywhere: the page
+     may only talk to the program that serves it (comtrader view). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'">
+<title>Comtrader</title>
+<link rel="icon" href="data:,">
+<style>/*{{css}}*/</style>
+</head>
+<body class="viz-root">
+<header id="bar">
+  <span id="brand">Comtrader</span>
+  <button id="b-open" type="button" title="Open records from this computer">Open…</button>
+  <input id="f-open" type="file" multiple hidden>
+  <span class="sep"></span>
+  <button id="b-live" type="button" hidden>Freeze</button>
+  <button id="b-save" type="button" title="The frozen stretch as a COMTRADE file (.cff)" hidden>Save…</button>
+  <select id="s-win" title="How much of the run is shown while it goes" aria-label="Window" hidden></select>
+  <select id="s-trig" title="What holds the picture still while the run goes: each sweep starts where this channel rises through the middle of its swing, as a scope's trigger. Roll: no trigger, the window ends now" aria-label="Trigger" hidden></select>
+  <span id="live" role="status" hidden></span>
+  <button id="b-fit" type="button" title="Show the whole record (double click on the plot)">Whole record</button>
+  <button id="b-fault" type="button" title="Show the fault, from before its onset to after its clearing" hidden>Fault</button>
+  <label class="check" title="Scale each panel to what the window shows, not to the whole record"><input id="c-autoy" type="checkbox"> Scale to the window</label>
+  <label class="check" title="The table of values at the pointer and at the cursors"><input id="c-table" type="checkbox" checked> Table</label>
+  <span class="sep"></span>
+  <span id="cursors" aria-live="polite"></span>
+  <span class="grow"></span>
+  <span id="status" role="status"></span>
+  <button id="b-theme" type="button" title="Light or dark">◐</button>
+</header>
+<main id="main">
+  <aside id="side" aria-label="Records and channels"></aside>
+  <section id="stage">
+    <div id="plotwrap">
+      <canvas id="plot" tabindex="0" role="img" aria-label="Waveforms of the record. The table below gives the values at the cursors."></canvas>
+      <div id="tip" hidden></div>
+      <div id="empty">
+        <p class="big">Drop a record here</p>
+        <p>COMTRADE (.cfg with its .dat, or one .cff), SEL .cev, ATP .pl4</p>
+        <p><button id="b-open2" type="button">Open…</button></p>
+        <p class="note">The files are read in this page. Nothing is sent anywhere.</p>
+      </div>
+    </div>
+    <div id="readout" aria-label="Values at the cursors"></div>
+  </section>
+</main>
+<script>/*{{engine-module}}*/</script>
+<script>/*{{engine}}*/</script>
+<script>/*{{viewer}}*/</script>
+</body>
+</html>

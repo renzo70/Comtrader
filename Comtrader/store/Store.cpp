@@ -96,7 +96,8 @@ Json recordedDigitals(const fs::path& record_dir) {
     std::ifstream mi(meta_path);
     const Json meta = Json::parseObject(std::string(std::istreambuf_iterator<char>(mi), {}));
     const Json* source = meta.getValue("source");
-    const std::string format = source ? source->getString("format", "comtrade") : "comtrade";
+    // (no source named: a store's own meta, a CTP run's)
+    const std::string format = source ? source->getString("format", "comtrade") : "store";
     if (format == "pl4") return Json::object();
     if (format != "comtrade") {  // a store: its digital.json holds them all
         const fs::path dp = record_dir / "digital.json";
@@ -107,7 +108,8 @@ Json recordedDigitals(const fs::path& record_dir) {
     const std::string cfg = source->getString("cfg", ""), dat = source->getString("dat", "");
     std::error_code ec;
     const auto size = fs::file_size(dat, ec);
-    const auto mtime = fs::last_write_time(dat, ec).time_since_epoch().count();
+    // (a file clock counts in a type wider than long long in some libraries)
+    const long long mtime = static_cast<long long>(fs::last_write_time(dat, ec).time_since_epoch().count());
     const std::string stamp = dat + "|" + std::to_string(size) + "|" + std::to_string(mtime);
     const fs::path cache = record_dir / "digital_all.json";
     if (fs::exists(cache)) {
@@ -328,17 +330,76 @@ MaterializeResult materializePl4(const fs::path& record_dir, const Json& meta,
     return out;
 }
 
+namespace {
+// The channel's entry in analog{} or derived{}; null if it is neither.
+const Json* columnEntry(const Json& meta, const std::string& channel) {
+    if (const Json* analog = meta.getValue("analog"))
+        if (const Json* e = analog->getValue(channel)) return e;
+    if (const Json* derived = meta.getValue("derived"))
+        if (const Json* e = derived->getValue(channel)) return e;
+    return nullptr;
+}
+}  // namespace
+
+std::vector<std::string> sumTerms(const Json& meta, const std::string& channel) {
+    if (columnEntry(meta, channel) != nullptr || channel.find('+') == std::string::npos) return {channel};
+    std::vector<std::string> terms;
+    std::size_t from = 0;
+    while (true) {
+        const std::size_t at = channel.find('+', from);
+        std::string term = channel.substr(from, at == std::string::npos ? std::string::npos : at - from);
+        while (!term.empty() && term.front() == ' ') term.erase(term.begin());
+        while (!term.empty() && term.back() == ' ') term.pop_back();
+        if (term.empty()) throw std::runtime_error("a sum with an empty term: " + channel);
+        terms.push_back(term);
+        if (at == std::string::npos) break;
+        from = at + 1;
+    }
+    return terms;
+}
+
+bool hasColumn(const Json& meta, const std::string& channel) {
+    try {
+        for (const std::string& term : sumTerms(meta, channel))
+            if (columnEntry(meta, term) == nullptr) return false;
+    } catch (const std::exception&) {
+        return false;
+    }
+    return true;
+}
+
 Column readColumn(const fs::path& record_dir, const Json& meta, const std::string& channel) {
-    // Locate the channel entry in analog{} or derived{}.
-    const Json* entry = nullptr;
-    if (const Json* analog = meta.getValue("analog")) {
-        entry = analog->getValue(channel);
-    }
-    if (entry == nullptr) {
-        if (const Json* derived = meta.getValue("derived")) {
-            entry = derived->getValue(channel);
+    // a sum of channels: each read, and added
+    if (const std::vector<std::string> terms = sumTerms(meta, channel); terms.size() > 1) {
+        Column sum;
+        double ratio = 0.0;   // primary/secondary of the first term, if its values are secondary
+        for (std::size_t k = 0; k < terms.size(); ++k) {
+            Column c = readColumn(record_dir, meta, terms[k]);
+            double r = 0.0;
+            if (const Json* ct = columnEntry(meta, terms[k])->getValue("comtrade")) {
+                const std::string ps = ct->getString("ps", "");
+                const double pr = ct->getDouble("primary", 1.0), se = ct->getDouble("secondary", 1.0);
+                if ((ps == "S" || ps == "s") && pr > 0 && se > 0) r = pr / se;
+            }
+            if (k == 0) {
+                sum = std::move(c);
+                ratio = r;
+                continue;
+            }
+            if (c.unit != sum.unit)
+                throw std::runtime_error(channel + ": " + sum.unit + " and " + c.unit + " do not add");
+            if (!(sum.sample_rate > 0) || std::abs(c.sample_rate - sum.sample_rate) > 1e-9 * sum.sample_rate ||
+                std::abs(c.start - sum.start) > 0.5 / sum.sample_rate)
+                throw std::runtime_error(channel + ": its terms are not on one time base");
+            if (std::abs(r - ratio) > 1e-6 * std::max(r, ratio))
+                throw std::runtime_error(channel + ": secondary values of different ratios do not add");
+            if (c.values.size() < sum.values.size()) sum.values.resize(c.values.size());
+            for (std::size_t i = 0; i < sum.values.size(); ++i) sum.values[i] += c.values[i];
         }
+        return sum;
     }
+    // Locate the channel entry in analog{} or derived{}.
+    const Json* entry = columnEntry(meta, channel);
     if (entry == nullptr) {
         throw std::runtime_error("unknown channel: " + channel);
     }

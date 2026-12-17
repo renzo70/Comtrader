@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "app/Helpers.hpp"
+#include "measure/Measure.hpp"
 #include "app/Project.hpp"
 
 namespace commands {
@@ -71,44 +72,10 @@ int align(const Args& args) {
                 const Json meta = metaFromStore(*project, cr.record);
                 const store::Column col = store::readColumn(project->signalsDir() / cr.record, meta, cr.channel);
                 const double f0 = fundamentalHz(args.value("--freq", ""), meta);
-                const std::size_t N = static_cast<std::size_t>(std::lround(col.sample_rate / f0));
-                const std::vector<double>& x = col.values;
-                if (N == 0 || x.size() < 3 * N) throw std::runtime_error(ref + ": too short for a cycle delta");
-                std::vector<double> d(x.size(), 0.0);
-                double dmax = 0.0;
-                for (std::size_t n = N; n < x.size(); ++n) {
-                    d[n] = std::abs(x[n] - x[n - N]);
-                    dmax = std::max(dmax, d[n]);
-                }
-                // pre-fault noise: the first cycle of the delta
-                double noise = 0.0;
-                for (std::size_t n = N; n < 2 * N; ++n) noise = std::max(noise, d[n]);
-                std::size_t on = 0;
-                std::string how = "delta";
-                if (noise < 0.05 * dmax) {
-                    // the first sample that leaves the noise and stays out for
-                    // three: a fault that starts small (an arc through
-                    // vegetation before the flashover) starts there, at both ends
-                    const double floor = std::max(4.0 * noise, 1e-3 * dmax);
-                    for (std::size_t n = 2 * N; n + 2 < x.size(); ++n)
-                        if (d[n] > floor && d[n + 1] > floor && d[n + 2] > floor) { on = n; break; }
-                } else {
-                    // no clean cycle before the fault (a relay that keeps a few ms
-                    // of pre-fault): the level of the signal itself, which serves
-                    // for a residual current, nearly zero before the fault
-                    double xmax = 0.0, xnoise = 0.0;
-                    for (double v : x) xmax = std::max(xmax, std::abs(v));
-                    for (std::size_t n = 0; n < std::max<std::size_t>(N / 4, 1); ++n) xnoise = std::max(xnoise, std::abs(x[n]));
-                    if (xnoise > 0.05 * xmax)
-                        throw std::runtime_error(ref + ": no clean cycle before the fault, and the signal is not quiet at the "
-                                                 "start (use a residual current)");
-                    const double floor = std::max(2.0 * xnoise, 1e-3 * xmax);
-                    for (std::size_t n = 0; n < x.size(); ++n)
-                        if (std::abs(x[n]) > 0.1 * xmax) { on = n; break; }
-                    while (on > 0 && std::abs(x[on - 1]) > floor) --on;
-                    how = "level";
-                }
-                if (on == 0) throw std::runtime_error(ref + ": no onset over the pre-fault noise");
+                const measure::Onset os = measure::onset(col.values, col.sample_rate, f0);
+                if (!os.found) throw std::runtime_error(ref + ": " + os.error);
+                const std::size_t on = os.index;
+                const std::string how = os.how;
                 const double t_local = col.start + static_cast<double>(on) / col.sample_rate;
                 offsets.put(cr.record, -t_local);
                 Json o = Json::object();

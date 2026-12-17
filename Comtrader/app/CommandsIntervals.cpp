@@ -12,6 +12,7 @@
 
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
+#include "measure/Measure.hpp"
 #include "store/Store.hpp"
 
 namespace commands {
@@ -59,46 +60,14 @@ int intervals(const Args& args) {
             const double off = recordOffset(*project, cr.record);
             const double fs = col.sample_rate;
             const double f0 = fundamentalHz(args.value("--freq", ""), meta);
-            const long cycle = std::max(1L, std::lround(fs / f0));
             double peak = 0.0;
             for (double v : x) peak = std::max(peak, std::abs(v));
             const double level = args.value("--above", "").empty() ? 0.05 * peak : std::stod(args.value("--above", ""));
 
-            // the zero crossing between samples i and i+1, as a local time
-            auto crossing = [&](long i) {
-                const double a = x[i], b = x[i + 1];
-                const double f = (a - b) != 0.0 ? a / (a - b) : 0.5;
-                return col.start + (static_cast<double>(i) + std::clamp(f, 0.0, 1.0)) / fs;
-            };
+            // the stretches, in the record's own time (measure::flows)
             const long n = static_cast<long>(x.size());
             std::vector<std::pair<double, double>> spans;
-            long i = 0;
-            while (i < n) {
-                while (i < n && !(std::abs(x[i]) > level)) ++i;
-                if (i >= n) break;
-                long first = i, last = i;
-                for (long j = i; j < n && j - last < cycle; ++j)
-                    if (std::abs(x[j]) > level) last = j;
-                // starts at whichever comes first going back: the zero crossing
-                // (a pole closing) or the last sample under half the level (a
-                // current already flowing that jumps: an arc that flashes over)
-                double t0 = col.start + static_cast<double>(first) / fs;
-                for (long j = first - 1; j >= 0 && first - j <= cycle / 2; --j) {
-                    if ((x[j] <= 0) != (x[j + 1] <= 0)) { t0 = crossing(j); break; }
-                    if (std::abs(x[j]) < 0.5 * level) { t0 = col.start + static_cast<double>(j) / fs; break; }
-                }
-                if (first == 0) t0 = col.start;  // flowing when the record starts
-                double t1 = col.start + static_cast<double>(last) / fs;
-                bool to_end = true;
-                for (long j = last; j + 1 < n && j - last <= cycle / 2; ++j) {
-                    to_end = false;
-                    if ((x[j] <= 0) != (x[j + 1] <= 0)) { t1 = crossing(j); break; }
-                    if (std::abs(x[j + 1]) < 0.5 * level) { t1 = col.start + static_cast<double>(j + 1) / fs; break; }
-                }
-                if (last + 1 >= n || to_end) t1 = col.start + static_cast<double>(n - 1) / fs;  // still flowing
-                spans.emplace_back(t0, t1);
-                i = last + 1;
-            }
+            for (const auto& [a, b] : measure::flows(x, fs, f0, level)) spans.emplace_back(col.start + a, col.start + b);
 
             Json o = Json::object();
             o.put("channel", qualify(cr.record, cr.channel));

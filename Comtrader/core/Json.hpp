@@ -161,6 +161,12 @@ public:
             // factor of 0.00883883476 must not come back as 0.008839
             const double v = std::get<double>(value_);
             char b[32];
+            // a whole number in full (2000000 samples, not 2e+06), as far as
+            // a double counts them one by one
+            if (v == std::floor(v) && std::fabs(v) < 9007199254740992.0) {
+                std::snprintf(b, sizeof b, "%.0f", v);
+                return b[0] == '-' && b[1] == '0' && b[2] == 0 ? "0" : b;
+            }
             for (int p = 1; p <= 17; ++p) {
                 std::snprintf(b, sizeof b, "%.*g", p, v);
                 if (std::strtod(b, nullptr) == v) break;

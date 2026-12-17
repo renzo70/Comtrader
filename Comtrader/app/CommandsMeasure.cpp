@@ -140,11 +140,11 @@ int runPhasorSeries(const Args& args, Project& project) {
     const bool json = args.json();
 
     const std::string filter_arg = args.value("--filter", "cosine");
-    if (filter_arg != "cosine" && filter_arg != "fourier") {
-        return cli::emit(cli::fail("--filter must be cosine|fourier", "phasor"), json);
+    if (filter_arg != "cosine" && filter_arg != "fourier" && filter_arg != "none") {
+        return cli::emit(cli::fail("--filter must be cosine|fourier|none", "phasor"), json);
     }
     const measure::PhasorFilter filter =
-        filter_arg == "fourier" ? measure::PhasorFilter::Fourier : measure::PhasorFilter::Cosine;
+        measure::phasorFilterFrom(filter_arg);
 
     if (!args.value("--harmonic", "").empty()) {
         return cli::emit(cli::fail("--harmonic is for one phasor, not for --series", "phasor"), json);
@@ -386,21 +386,54 @@ int compare(const Args& args) {
         const Json meta_a = metaFromStore(*project, ra);
         const Json meta_b = metaFromStore(*project, rb);
 
-        // channel set: --ch csv, or every channel MATERIALIZED in both
+        // channel set: --ch csv, or every channel MATERIALIZED in both. A
+        // channel of a CTP run and one of an ATP .pl4 are the same when the
+        // run's name of it in a .pl4 (its "pl4" nodes) is what the .pl4's
+        // reader calls it (BAR_BA.v ~ V_BAR_BA, W1.i ~ I_B_DL).
+        const Json* aa = meta_a.getValue("analog");
+        const Json* ab = meta_b.getValue("analog");
+        auto have = [](const Json* cat, const std::string& name) {
+            const Json* e = cat != nullptr ? cat->getValue(name) : nullptr;
+            return e != nullptr && !e->getString("file", "").empty();
+        };
+        auto inPl4 = [](const Json* cat, const std::string& name) -> std::string {
+            const Json* e = cat != nullptr ? cat->getValue(name) : nullptr;
+            if (e == nullptr) return "";
+            const std::vector<std::string> n = e->getStringArray("pl4");
+            if (n.empty() || n[0].empty()) return "";
+            auto safe = [](std::string x) { for (char& c : x) if (c == ':' || c == ',' || c == ' ') c = '_'; return x; };
+            const std::string to = n.size() > 1 ? n[1] : "", kind = e->getString("kind", "");
+            const std::string other = to.empty() || to == "TERRA" ? "GND" : safe(to);
+            if (kind == "node_voltage" && to.empty()) return "V_" + safe(n[0]);
+            if (kind == "node_voltage" || kind == "branch_voltage") return "V_" + safe(n[0]) + "_" + other;
+            if (kind == "branch_current") return "I_" + safe(n[0]) + "_" + other;
+            return "";
+        };
+        // the other record's name of a channel of the first ("" when none)
+        auto partner = [&](const std::string& ch) -> std::string {
+            if (have(ab, ch)) return ch;
+            if (const std::string p = inPl4(aa, ch); !p.empty() && have(ab, p)) return p;
+            if (ab != nullptr)
+                for (const auto& item : ab->objectItems())
+                    if (inPl4(ab, item.first) == ch && have(ab, item.first)) return item.first;
+            return "";
+        };
         std::vector<std::string> chans = splitCsv(args.value("--ch", ""));
+        std::map<std::string, std::string> as;   // a channel of the first -> the second's name of it
         if (chans.empty() || (chans.size() == 1 && chans[0] == "all")) {
             chans.clear();
-            const Json* aa = meta_a.getValue("analog");
-            const Json* ab = meta_b.getValue("analog");
             if (aa != nullptr && ab != nullptr) {
                 for (const auto& [name, entry] : aa->objectItems()) {
                     if (entry.getString("file", "").empty()) continue;
-                    const Json* other = ab->getValue(name);
-                    if (other != nullptr && !other->getString("file", "").empty()) {
+                    if (const std::string p = partner(name); !p.empty()) {
                         chans.push_back(name);
+                        as[name] = p;
                     }
                 }
             }
+        } else {
+            for (const std::string& ch : chans)
+                if (const std::string p = partner(ch); !p.empty()) as[ch] = p;
         }
         if (chans.empty()) {
             return cli::emit(cli::fail("no materialized channels common to " + ra + " and " + rb +
@@ -412,8 +445,9 @@ int compare(const Args& args) {
         Json channels = Json::object();
         bool all_pass = true;
         for (const std::string& ch : chans) {
+            const std::string chb = as.count(ch) ? as[ch] : ch;
             const store::Column ca = readColumnProj(*project, ra, meta_a, ch);
-            const store::Column cb = readColumnProj(*project, rb, meta_b, ch);
+            const store::Column cb = readColumnProj(*project, rb, meta_b, chb);
             // 1e-6, not 1e-9: a rate DERIVED from recorded times inherits
             // their storage precision, and a binary pl4 stores times as
             // float32 (~1.2e-7 relative), so the same run read from the
@@ -479,6 +513,7 @@ int compare(const Args& args) {
                                   : 0.0);
             m.put("unit", ca.unit);
             m.put("verdict", pass ? "pass" : "fail");
+            if (chb != ch) m.put("as", chb);
             channels.put(ch, m);
 
             if (save) {
@@ -514,7 +549,8 @@ int compare(const Args& args) {
             return all_pass ? 0 : 1;
         }
         for (const auto& [name, m] : channels.objectItems()) {
-            std::cout << name << ": scale=" << m.getDouble("scale")
+            const std::string other = m.getString("as", "");
+            std::cout << name << (other.empty() ? "" : " ~ " + other) << ": scale=" << m.getDouble("scale")
                       << " max_diff=" << m.getDouble("max_diff")
                       << " rms=" << m.getDouble("rms_diff")
                       << " @t=" << m.getDouble("argmax_t") << ' '
@@ -592,22 +628,6 @@ int stats(const Args& args) {
     }
 }
 
-namespace {
-
-// The multiplier of a unit's SI prefix: kV -> 1e3, mA -> 1e-3, V -> 1.
-double unitPrefix(const std::string& unit) {
-    if (unit.size() < 2) return 1.0;
-    switch (unit[0]) {
-        case 'k': return 1e3;
-        case 'M': return 1e6;
-        case 'm': return 1e-3;
-        case 'u': return 1e-6;
-        default: return 1.0;
-    }
-}
-
-}  // namespace
-
 // Apparent impedance of a loop, as a distance relay measures it, from the
 // three voltages and the three currents: phase loops (ab, bc, ca) divide the
 // voltage difference by the current difference, ground loops (ag, bg, cg)
@@ -648,7 +668,8 @@ int impedance(const Args& args) {
         const std::vector<std::string> irefs = qualifiedList(*project, args.value("--i", ""));
         if (vrefs.size() != 3 || irefs.size() != 3) {
             return cli::emit(cli::fail("usage: impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC "
-                                       "[--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--at t] [--filter cosine|fourier] "
+                                       "[--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--parallel IN2 --k0m MAG,DEG | --z0m MAG,DEG] "
+                                       "[--at t] [--filter cosine|fourier|none] "
                                        "[--mho ANG [--memory TAU]] [--secondary] [--stride cyc] [--as P]", "impedance"), json);
         }
         Complex k0(0.0, 0.0);
@@ -669,12 +690,20 @@ int impedance(const Args& args) {
             k0 = (z0 - z1) / (3.0 * z1);
             std::fprintf(stderr, "k0 = %.4f @ %.2f deg (from Z1, Z0)\n", std::abs(k0), std::arg(k0) * 180.0 / kPi);
         }
+        // a line on the same towers: its residual current in a ground loop,
+        // k0m = Z0m / (3 Z1) times it (measure/Fault.hpp, FaultOptions)
+        Complex k0m(0.0, 0.0);
+        const std::string par_arg = args.value("--parallel", "");
+        const bool has_k0m = mutualFactor(args.value("--k0m", ""), args.value("--z0m", ""), args.value("--z1", ""), k0m);
+        if (par_arg.empty() == has_k0m)
+            return cli::emit(cli::fail("--parallel CHANNEL (the other line's residual current) and --k0m MAG,DEG "
+                                       "(or --z0m with --z1) go together", "impedance"), json);
         const std::string filter_arg = args.value("--filter", "cosine");
-        if (filter_arg != "cosine" && filter_arg != "fourier") {
-            return cli::emit(cli::fail("--filter must be cosine|fourier", "impedance"), json);
+        if (filter_arg != "cosine" && filter_arg != "fourier" && filter_arg != "none") {
+            return cli::emit(cli::fail("--filter must be cosine|fourier|none", "impedance"), json);
         }
         const measure::PhasorFilter filter =
-            filter_arg == "fourier" ? measure::PhasorFilter::Fourier : measure::PhasorFilter::Cosine;
+            measure::phasorFilterFrom(filter_arg);
         const std::string at = args.value("--at", "");
         const std::string mho_arg = args.value("--mho", "");
         const bool mho = !mho_arg.empty();
@@ -706,7 +735,7 @@ int impedance(const Args& args) {
             const measure::PhasorSeries ps =
                 measure::phasorSeries(col.values, col.sample_rate, f0, col.start, i0, i1, filter, stride);
             const double scale = unitPrefix(col.unit);
-            if (const Json* ch = meta.getValue("analog") ? meta.getValue("analog")->getValue(cr.channel) : nullptr) {
+            if (const Json* ch = analogEntry(meta, cr.channel)) {
                 if (const Json* ct = ch->getValue("comtrade")) {
                     const double pr = ct->getDouble("primary", 1.0), se = ct->getDouble("secondary", 1.0);
                     if (pr > 0 && se > 0) (k < 3 ? vratio : iratio) = pr / se;
@@ -719,11 +748,39 @@ int impedance(const Args& args) {
             }
             from.push_back(qualify(cr.record, cr.channel));
         }
+        // the parallel line's residual, on the grid of the six, in amperes
+        std::vector<Complex> par;
+        std::string par_name;
+        if (has_k0m) {
+            const ChannelRef pr = parallelRef(*project, par_arg);
+            if (pr.record != record) throw std::runtime_error("--parallel: " + par_arg + " is not of " + record);
+            const Json meta = metaFromStore(*project, record);
+            const store::Column col = readColumnProj(*project, record, meta, pr.channel);
+            std::size_t i0 = 0, i1 = col.values.size();
+            resolveRange(args, *project, col, i0, i1);
+            const std::size_t N = static_cast<std::size_t>(std::lround(col.sample_rate / f0));
+            std::size_t stride = at.empty()
+                ? static_cast<std::size_t>(std::lround(stride_cyc * static_cast<double>(N))) : 1;
+            if (stride == 0) stride = 1;
+            const measure::PhasorSeries ps =
+                measure::phasorSeries(col.values, col.sample_rate, f0, col.start, i0, i1, filter, stride);
+            if (ps.t.size() != times.size() || (!times.empty() && std::abs(ps.t.front() - times.front()) > 0.5 * dt))
+                throw std::runtime_error("--parallel: " + pr.channel + " is not on the time base of the currents");
+            const double scale = unitPrefix(col.unit);
+            for (std::size_t j = 0; j < ps.re.size(); ++j) par.emplace_back(ps.re[j] * scale, ps.im[j] * scale);
+            par_name = pr.channel;
+            std::fprintf(stderr, "k0m = %.4f @ %.2f deg, with the residual %s of the parallel line\n", std::abs(k0m),
+                         std::arg(k0m) * 180.0 / kPi, par_name.c_str());
+        }
         std::size_t n = times.size();
         for (const auto& p : ph) n = std::min(n, p.size());
+        if (has_k0m) n = std::min(n, par.size());
         if (n == 0) return cli::emit(cli::fail("window too short for a 1-cycle phasor", "impedance"), json);
 
         const auto [p, q] = lit->second;
+        if (has_k0m && q != -1)
+            return cli::emit(cli::fail("--parallel is for a phase to ground (ag, bg, cg): the other line's zero sequence "
+                                       "is in no other loop", "impedance"), json);
         if (q == -2 && !args.value("--mho", "").empty())
             return cli::emit(cli::fail("--mho is for the loops of a phase (ab, ag, ...), not a sequence", "impedance"), json);
         const double zscale = secondary ? iratio / vratio : 1.0;  // primary -> secondary ohms
@@ -760,6 +817,7 @@ int impedance(const Args& args) {
             } else {
                 v = ph[p][j];
                 i = ph[3 + p][j] + k0 * (ph[3][j] + ph[4][j] + ph[5][j]);
+                if (has_k0m) i += k0m * par[j];
             }
             if (mho) {
                 // m along the line angle; kept as a real number in z

@@ -137,6 +137,20 @@ double sinFilter(const std::vector<double>& x, std::size_t m, std::size_t N) {
 
 }  // namespace
 
+PhasorFilter phasorFilterFrom(const std::string& name) {
+    if (name == "cosine") return PhasorFilter::Cosine;
+    if (name == "fourier") return PhasorFilter::Fourier;
+    if (name == "none") return PhasorFilter::None;
+    throw std::runtime_error("--filter must be cosine, fourier or none (" + name + ")");
+}
+
+std::size_t phasorHistory(double sample_rate, double f0, PhasorFilter filter) {
+    const std::size_t N = static_cast<std::size_t>(std::lround(sample_rate / f0));
+    const std::size_t Nq = (N + 2) / 4;
+    if (N < 2) return 0;
+    return filter == PhasorFilter::None ? Nq : (N - 1) + (filter == PhasorFilter::Cosine ? Nq : 0);
+}
+
 PhasorSeries phasorSeries(const std::vector<double>& values, double sample_rate, double f0,
                           double start, std::size_t i0, std::size_t i1,
                           PhasorFilter filter, std::size_t stride) {
@@ -153,14 +167,17 @@ PhasorSeries phasorSeries(const std::vector<double>& values, double sample_rate,
 
     // History the 1-cycle window needs before index m. The cosine filter also
     // needs Nq extra samples for its delayed-quadrature term.
-    const std::size_t history = (N - 1) + (filter == PhasorFilter::Cosine ? Nq : 0);
+    const std::size_t history = phasorHistory(sample_rate, f0, filter);
     if (i1 == 0 || (i1 - 1) < i0 + history) return series;
 
     const std::size_t m_first = i0 + history;
     const double step = 1.0 / sample_rate;
     for (std::size_t m = m_first; m < i1; m += stride) {
         double Xre, Xq;
-        if (filter == PhasorFilter::Cosine) {
+        if (filter == PhasorFilter::None) {
+            Xre = values[m];
+            Xq = values[m - Nq];
+        } else if (filter == PhasorFilter::Cosine) {
             Xre = cosFilter(values, m, N);
             Xq = cosFilter(values, m - Nq, N);  // cosine output delayed a quarter cycle
         } else {
@@ -178,6 +195,129 @@ PhasorSeries phasorSeries(const std::vector<double>& values, double sample_rate,
         series.im.push_back(mag * std::sin(angle));
     }
     return series;
+}
+
+Onset onset(const std::vector<double>& x, double sample_rate, double f0) {
+    Onset r;
+    const std::size_t N = f0 > 0 ? static_cast<std::size_t>(std::lround(sample_rate / f0)) : 0;
+    if (N == 0 || x.size() < 3 * N) {
+        r.error = "too short for a cycle delta";
+        return r;
+    }
+    std::vector<double> d(x.size(), 0.0);
+    double dmax = 0.0;
+    for (std::size_t n = N; n < x.size(); ++n) {
+        d[n] = std::abs(x[n] - x[n - N]);
+        dmax = std::max(dmax, d[n]);
+    }
+    // pre-fault noise: the first cycle of the delta
+    double noise = 0.0;
+    for (std::size_t n = N; n < 2 * N; ++n) noise = std::max(noise, d[n]);
+    std::size_t on = 0;
+    r.how = "delta";
+    if (noise < 0.05 * dmax) {
+        // the first sample that leaves the noise and stays out for three: a
+        // fault that starts small (an arc through vegetation before the
+        // flashover) starts there, at both ends
+        const double floor = std::max(4.0 * noise, 1e-3 * dmax);
+        for (std::size_t n = 2 * N; n + 2 < x.size(); ++n)
+            if (d[n] > floor && d[n + 1] > floor && d[n + 2] > floor) { on = n; break; }
+    } else {
+        // no clean cycle before the fault (a relay that keeps a few ms of
+        // pre-fault): the level of the signal itself, which serves for a
+        // residual current, nearly zero before the fault
+        double xmax = 0.0, xnoise = 0.0;
+        for (double v : x) xmax = std::max(xmax, std::abs(v));
+        for (std::size_t n = 0; n < std::max<std::size_t>(N / 4, 1); ++n) xnoise = std::max(xnoise, std::abs(x[n]));
+        if (xnoise > 0.05 * xmax) {
+            // a load before a fault that comes in the record's second cycle (a
+            // simulation that starts just ahead of it): the quarter of a cycle
+            // the delta has before it, if that is clean
+            const std::size_t Nq = std::max<std::size_t>(N / 4, 1);
+            double qnoise = 0.0;
+            for (std::size_t n = N; n < N + Nq; ++n) qnoise = std::max(qnoise, d[n]);
+            // (and a change worth the name: a steady wave's delta is rounding)
+            if (!(qnoise < 0.05 * dmax) || dmax < 0.02 * xmax) {
+                r.error = "no clean cycle before the fault, and the signal is not quiet at the start (use a residual current)";
+                return r;
+            }
+            const double floor = std::max(4.0 * qnoise, 1e-3 * dmax);
+            for (std::size_t n = N + Nq; n + 2 < x.size(); ++n)
+                if (d[n] > floor && d[n + 1] > floor && d[n + 2] > floor) { on = n; break; }
+        } else {
+            const double floor = std::max(2.0 * xnoise, 1e-3 * xmax);
+            for (std::size_t n = 0; n < x.size(); ++n)
+                if (std::abs(x[n]) > 0.1 * xmax) { on = n; break; }
+            while (on > 0 && std::abs(x[on - 1]) > floor) --on;
+            r.how = "level";
+        }
+    }
+    if (on == 0) {
+        r.error = "no onset over the pre-fault noise";
+        return r;
+    }
+    r.found = true;
+    r.index = on;
+    return r;
+}
+
+Onset faultOnset(const std::vector<double>& x, double sample_rate, double f0) {
+    Onset os = onset(x, sample_rate, f0);
+    if (!os.found) return os;
+    const std::size_t N = static_cast<std::size_t>(std::lround(sample_rate / f0));
+    double dmax = 0.0, dnear = 0.0;
+    for (std::size_t n = N; n < x.size(); ++n) {
+        const double d = std::abs(x[n] - x[n - N]);
+        dmax = std::max(dmax, d);
+        if (n >= os.index && n <= os.index + N) dnear = std::max(dnear, d);
+    }
+    if (dnear < 0.2 * dmax) {
+        os.found = false;
+        os.error = "the change at the onset is small beside the largest in the record";
+    }
+    return os;
+}
+
+std::vector<std::pair<double, double>> flows(const std::vector<double>& x, double sample_rate,
+                                             double f0, double level) {
+    const double fs = sample_rate;
+    const long cycle = std::max(1L, std::lround(fs / f0));
+    // the zero crossing between samples i and i+1
+    auto crossing = [&](long i) {
+        const double a = x[i], b = x[i + 1];
+        const double f = (a - b) != 0.0 ? a / (a - b) : 0.5;
+        return (static_cast<double>(i) + std::clamp(f, 0.0, 1.0)) / fs;
+    };
+    const long n = static_cast<long>(x.size());
+    std::vector<std::pair<double, double>> spans;
+    long i = 0;
+    while (i < n) {
+        while (i < n && !(std::abs(x[i]) > level)) ++i;
+        if (i >= n) break;
+        long first = i, last = i;
+        for (long j = i; j < n && j - last < cycle; ++j)
+            if (std::abs(x[j]) > level) last = j;
+        // starts at whichever comes first going back: the zero crossing
+        // (a pole closing) or the last sample under half the level (a
+        // current already flowing that jumps: an arc that flashes over)
+        double t0 = static_cast<double>(first) / fs;
+        for (long j = first - 1; j >= 0 && first - j <= cycle / 2; --j) {
+            if ((x[j] <= 0) != (x[j + 1] <= 0)) { t0 = crossing(j); break; }
+            if (std::abs(x[j]) < 0.5 * level) { t0 = static_cast<double>(j) / fs; break; }
+        }
+        if (first == 0) t0 = 0.0;  // flowing when the record starts
+        double t1 = static_cast<double>(last) / fs;
+        bool to_end = true;
+        for (long j = last; j + 1 < n && j - last <= cycle / 2; ++j) {
+            to_end = false;
+            if ((x[j] <= 0) != (x[j + 1] <= 0)) { t1 = crossing(j); break; }
+            if (std::abs(x[j + 1]) < 0.5 * level) { t1 = static_cast<double>(j + 1) / fs; break; }
+        }
+        if (last + 1 >= n || to_end) t1 = static_cast<double>(n - 1) / fs;  // still flowing
+        spans.emplace_back(t0, t1);
+        i = last + 1;
+    }
+    return spans;
 }
 
 }  // namespace measure

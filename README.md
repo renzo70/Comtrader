@@ -11,7 +11,9 @@ quantities and settings), ATP `.pl4` files (binary and ASCII), and the
 per-channel store written by the CTP transients program are read into one
 canonical store, one file per
 channel, in physical units. Everything else works on that store, whatever
-the record came from.
+the record came from. A CTP run's channels keep the names its case gives them
+(`P.a.v`, `L1.b.i`, `K.a.closed`) and come in groups: `P.v` stands for the
+three phases wherever a list of channels is taken.
 
 **A study, not a viewer.** A project holds as many records as the event
 needs: from both ends of a line, or a field record beside its simulation.
@@ -21,6 +23,13 @@ power, apparent impedance of any loop and the distance a mho element
 measures, peaks and RMS, digital timing
 and the sequence of events. It also
 compares two records sample by sample, with a verdict.
+
+**Looked at in the browser.** `comtrader view` opens the project's
+records in a page: zoom, pan, two cursors, the values under them and the
+phasors of the cycle that ends at the cursor. The page carries Comtrader
+itself, compiled to WebAssembly, so what it shows is what the commands
+compute; opened from the disk with no server, it reads the files dropped
+on it and nothing leaves the computer.
 
 **Kept like a git repository.** `comtrader init` creates a `.comtrader/`
 folder, each command records what it did in its history, and the records
@@ -33,15 +42,16 @@ short process: text for a person, `--json` for a program, errors on stderr,
 exit codes. It composes with the shell (`jq`, `xargs`, globbing) as git
 does.
 
-**Written from the ground up, on two libraries.** Comtrader is plain
-C++20 and its standard library, plus Cairo (through cairomm) and FreeType
-to draw. Everything else is its own code, about 11,100 lines: the COMTRADE
+**Written from the ground up, on no library.** Comtrader is plain C++20
+and its standard library. Everything is its own code, about 11,100 lines: the COMTRADE
 reader and writer (also the 2013 single `.cff`), the `.CEV` and `.pl4` readers, the JSON it keeps its state in, the
 phasor filters, sequence components, power and impedance, fault location, the alignment of records by the fault itself, the zip of a store, the
 command line, and the whole plot: axes, ticks, legends, digital bars and
-the band of events. There is no plotting library, no JSON library, no
-numerical library and no Boost. Without Cairo everything but `plot`
-still builds, on the standard library alone.
+the band of events, and the drawing itself: the PDF, SVG and PNG files
+written directly, the fonts read from their own bytes and embedded as
+subsets (the text stays text), the anti-aliased rasterizer and the
+compression the PNG needs. There is no plotting or drawing library, no
+font library, no JSON library, no numerical library and no Boost.
 
 **Output that leaves the project.** COMTRADE records (2013 or 1999, float32
 or int16) for relay test sets and other tools, CSV, and figures for a paper
@@ -64,22 +74,20 @@ output with one script (`run.sh`), and keeps that output beside it.
 
 Comtrader builds and runs on Linux and on Windows, and gives the same
 results on both: the same measurements, and the same COMTRADE files byte
-for byte. It needs a C++20 compiler and CMake, and for plots two libraries:
-Cairo (through its C++ binding, cairomm) and FreeType. Nothing else.
-Without them everything but `plot` still builds. The fonts are
-built into the program, so a figure looks the same on every system.
+for byte. It needs a C++20 compiler and CMake. Nothing else. The fonts
+are built into the program, so a figure looks the same on every system.
 
 ### Linux
 
 Debian or Ubuntu:
 
 ```
-sudo apt install build-essential cmake pkg-config libcairomm-1.16-dev libfreetype-dev
+sudo apt install build-essential cmake
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-On Fedora the packages are `gcc-c++ cmake cairomm1.16-devel freetype-devel`.
+On Fedora the packages are `gcc-c++ cmake`.
 The program is `build/comtrader`.
 
 ### Windows
@@ -88,8 +96,7 @@ With [MSYS2](https://www.msys2.org), in its UCRT64 terminal:
 
 ```
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
-    mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf \
-    mingw-w64-ucrt-x86_64-cairomm-1.16 mingw-w64-ucrt-x86_64-freetype
+    mingw-w64-ucrt-x86_64-ninja
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
@@ -97,16 +104,103 @@ cmake --build build
 The program is `build/comtrader.exe`. The examples' `run.sh` scripts run
 in that same terminal.
 
+### The page
+
+`comtrader view` carries its page inside the program, taken from
+`web/dist/comtrader.html` when the program is built. Making that page again
+needs [Emscripten](https://emscripten.org) (and node, which comes with it):
+
+```
+emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release
+cmake --build build-wasm            # web/dist/comtrader.html
+cmake --build build                 # the program, with the new page
+```
+
+`ctest` in `build-wasm` checks the engine against the native program, and
+drives the page in a Firefox with no window. `view` itself is not on
+Windows yet; the page from the disk is.
+
 ## Use
 
 A channel is named by its record and its name, `r.VA`; in a list, the
-record carries over (`r.VA,VB,VC`).
+record carries over (`r.VA,VB,VC`). `r.IAW+IAX` is the sum of two channels,
+wherever a channel is read: the line current of a bay with two breakers,
+whose two CTs are recorded apart (`--i r.IAW+IAX,IBW+IBX,ICW+ICX`).
+
+A first look needs no project: the file itself.
 
 ```
-comtrader init
+comtrader look relay.cfg              # relay.look.png, and relay.look.fault.png: the fault, closer
+comtrader look relay.cfg -o relay.pdf # the same, vector: relay.pdf and relay.fault.pdf
+comtrader soe relay.cfg --summary     # every digital that changes, in order
+comtrader analyze relay.cfg           # the fault: its type, onset, clearing, trip, phasors, loop
+```
+
+```
+comtrader view relay.cfg              # the record in the browser: zoom, cursors, values
+comtrader view                        # in a project: its records, followed as the project changes
+comtrader view --live energ500        # a real-time run as it goes (OpenHIL's ring, /dev/shm/openhil.energ500)
+comtrader view --live gfl --spec fig.json   # laid out as the figure plot --spec draws, followed as it is edited
+```
+
+```
+comtrader capture --live pwm --on conv.GHA --pre 0.001 --post 0.002 --freq 50   # when the gate switches
+comtrader capture --live gfl --on Lf.a.i --above 2000 --follow --json            # every rise above 2 kA, a line each
+```
+
+It takes 0.1 s before the trigger and 0.3 s after unless told
+(`--pre`, `--post`). A capture is a record of the project like any other (`pwm@0_004810`:
+the run's name and the trigger's time), with its line in history and
+`analyze` read from it; every command reads it.
+
+`view` serves a page to this computer only (it prints the address; from
+another one, through `ssh -L`). The page never changes the project: what
+a cursor finds is measured afterwards with a command, which the page
+offers ready to copy. The same page, `web/dist/comtrader.html`, opens from
+the disk without the command: drop a `.cfg` with its `.dat`, a `.cff`, a
+`.pl4` or a `.cev` on it. Wheel: zoom about the pointer. Drag: move.
+Click: cursor A; shift-click: cursor B; the arrows move A sample by
+sample. `f`: the whole record.
+
+With `--live` the page is a scope on a run that is going on: the last
+stretch of it, moving. Space freezes it, and the frozen stretch is a record
+like any other (the fault found, cursors, phasors); *Save…* takes it out as
+one COMTRADE file; space again follows the run from where it is.
+
+`analyze` reads the fault from the three voltages and the three currents it
+finds by their names (`--v`, `--i` say which, if there are several sets):
+
+```
+$ comtrader analyze examples/2-two-records/sel421_ab_1705.cfg
+sel421_ab_1705   50 Hz, sampled at 2000 Hz   voltages VAY VBY VCY   currents IAW IBW ICW
+  fault     AB (phases a-b), told from the currents: I2/dI1 = 0.68 at 24 deg (V2/dV1 at 61 deg), I0/dI1 = 0.00
+  onset     0.0800 s, first in IAW
+  cleared   0.3880 s: 308.0 ms, 15.4 cycles; the currents stop at IAW 0.3880, IBW 0.3850, ICW 0.3900
+  trip      TRIP at 0.2995 s: 219.5 ms after the onset, 88.5 ms before the clearing
+  ...
+  loop ab   Z = 5.915 ohm at 71.1 deg (R = 1.919, X = 5.595), primary, the cycle to 0.1400 s
+```
+
+Under them, the phasors and the sequence components before, in and after
+the fault, the largest currents and the lowest voltages. `--json` gives the
+same as data, with the loop's path on the R-X plane; `--z1 MAG,DEG --z0
+MAG,DEG` (or `--k0`) give a ground loop the line's compensation; `--save`
+keeps the result as a finding of the project.
+
+On a double-circuit line, `--parallel IN2 --z0m MAG,DEG` (or `--k0m`) puts
+the other circuit's residual current in the ground loop, as a relay's
+mutual compensation does (`impedance` takes them too). When another set of
+currents in the record shows the same fault, `analyze` says what it sees
+there, and warns if those currents are interrupted and the ones analyzed
+are not: the fault may be on that circuit.
+
+An analysis keeps its records, their alignment and what was found in a
+project (`.comtrader/`), which the first `open` makes:
+
+```
 comtrader open relay.cfg --as r       # or relay.cff, relay.cev, run.pl4, a store
 comtrader channels r
-comtrader look r                      # a first look: every channel on a page, and its spec
+comtrader look r                      # the same first look, and its spec to start a figure from
 comtrader select r -a VA,VB,VC,IA,IB,IC -d TRIP
 comtrader phasor r.VA --at 0.1 --harmonic 2
 comtrader sequence --abc r.VA,VB,VC --at 0.1
@@ -116,7 +210,7 @@ comtrader align --by onset --ch r.IN,s.IN   # two ends, two clocks: the fault se
 comtrader locate --loop cg --v r.VA,VB,VC --i r.IA,IB,IC --z1 47.6,84 --z0 113,77 \
     --length 97 --at 0.045 --remote-v s.VA,VB,VC --remote-i s.IA,IB,IC
 comtrader soe r --summary
-comtrader compare r s --rtol 1e-6
+comtrader compare r s --rtol 1e-6        # a CTP run and ATP's .pl4 of one case: B3.i ~ I_L1F3A_L3F1A
 comtrader export --comtrade out/r --rev 2013   # or --cff out/r.cff
 comtrader plot --spec fig.json -o fig.pdf
 ```
@@ -125,6 +219,28 @@ comtrader plot --spec fig.json -o fig.pdf
 axes, scales a channel to per unit, sets tick spacing, plots one column
 against another or as a distribution, and marks positions along the x axis.
 [DESIGN.md](DESIGN.md) describes the formats and the conventions.
+
+## As a library
+
+The program is a command line over `libcomtrader.a` (the readers, the
+store, the measurements), which another C++ program can link with no
+project and no command line:
+
+```cpp
+#include "lib/Record.hpp"
+#include "measure/Fault.hpp"
+
+comtrader::Record r = comtrader::Record::open("relay.cfg");
+const auto va = r.column("VA"), vb = r.column("VB"), vc = r.column("VC");
+const auto ia = r.column("IA"), ib = r.column("IB"), ic = r.column("IC");
+const measure::FaultAnalysis f = measure::analyzeFault(
+    va.values, vb.values, vc.values, ia.values, ib.values, ic.values,
+    r.sampleRate(), r.frequency());
+// f.type ("AG", "BC", "ABC"), f.onset, f.clearing, f.before, f.during, f.after, f.z
+```
+
+[tests/library_use.cpp](tests/library_use.cpp) and
+[tests/fault_analysis.cpp](tests/fault_analysis.cpp) are the smallest uses.
 
 ## License
 

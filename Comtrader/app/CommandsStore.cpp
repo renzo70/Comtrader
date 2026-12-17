@@ -151,6 +151,16 @@ int select(const Args& args) {
         };
         if (analog.size() == 1 && analog.front() == "all") analog = everyChannel(meta_analog, "an");
         if (digital.size() == 1 && digital.front() == "all") digital = everyChannel(meta_digital_channels, "dn");
+        // a group stands for its members (P.v: P.a.v, P.b.v, P.c.v)
+        for (auto* list : {&analog, &digital}) {
+            std::vector<std::string> each;
+            for (const auto& ch : *list) {
+                const std::vector<std::string> m = cmdutil::groupMembers(meta, ch);
+                if (m.empty()) each.push_back(ch);
+                else each.insert(each.end(), m.begin(), m.end());
+            }
+            *list = each;
+        }
         for (const auto& ch : analog) {
             if (meta_analog == nullptr || !meta_analog->contains(ch)) {
                 return cli::emit(cli::fail("unknown analog channel: " + ch, "select"), json);
@@ -162,9 +172,11 @@ int select(const Args& args) {
             }
         }
 
+        // (a meta that names no source is a store's own: a CTP run, a frozen
+        // live stretch; one read from a file always says which)
         const std::string source_format =
             meta.getValue("source") ? meta.getValue("source")->getString("format", "comtrade")
-                                    : "comtrade";
+                                    : "store";
         store::MaterializeResult result;
         if (source_format != "comtrade" && source_format != "pl4") {
             // Native CTP store: the per-channel .f64 columns already exist

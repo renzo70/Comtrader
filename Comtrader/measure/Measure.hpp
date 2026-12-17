@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/Json.hpp"
@@ -36,7 +37,16 @@ PhasorResult harmonic(const std::vector<double>& values, double sample_rate, dou
 // Sliding-phasor estimator family. Cosine = SEL-style cosine filter (rejects the
 // decaying DC of fault currents); Fourier = full DFT (cos+sin), better for steady
 // state. Steady-state output is identical; they differ in transient response.
-enum class PhasorFilter { Cosine, Fourier };
+// None: the samples are already a relay's filtered output (an event report):
+// the phasor is the sample plus j times the sample a quarter cycle earlier,
+// as the relay forms it, with no filter of ours.
+enum class PhasorFilter { Cosine, Fourier, None };
+
+// "cosine" | "fourier" | "none"; throws on anything else
+PhasorFilter phasorFilterFrom(const std::string& name);
+
+// Samples a phasor needs before its own: the first one stands there.
+std::size_t phasorHistory(double sample_rate, double f0, PhasorFilter filter);
 
 // A slow time-series of phasors produced by sliding a 1-cycle window across
 // [i0, i1) with `stride` samples between outputs. The phasor is demodulated to
@@ -54,6 +64,35 @@ struct PhasorSeries {
 PhasorSeries phasorSeries(const std::vector<double>& values, double sample_rate, double f0,
                           double start, std::size_t i0, std::size_t i1,
                           PhasorFilter filter, std::size_t stride);
+
+// The fault inception in one channel: the first sample where x(n) - x(n - one
+// cycle) leaves its pre-fault noise for good ("delta"); or, when the record
+// keeps no clean cycle before the fault, where the signal itself rises from a
+// quiet start, as a residual current does ("level"). `error` says why there
+// is none (found = false).
+struct Onset {
+    bool found = false;
+    std::size_t index = 0;
+    std::string how;      // "delta" | "level"
+    std::string error;
+};
+Onset onset(const std::vector<double>& x, double sample_rate, double f0);
+
+// The same, as a fault's: kept only if the change confirms it -- within a cycle
+// of the onset, |x(n) - x(n - one cycle)| reaches a fifth of its largest in the
+// record. A slow drift or a glitch, which stays small, is not one.
+Onset faultOnset(const std::vector<double>& x, double sample_rate, double f0);
+
+// Where a signal flows and where it does not: the stretches where |x| goes
+// over `level` (a current through a breaker, a fault current), joined while
+// the gaps are shorter than a cycle (a sinusoid dips under the level twice a
+// cycle). Each stretch starts and ends at the zero crossing next to it (the
+// instant a pole closes or clears), or where |x| passes half the level if
+// that comes first (a current already flowing that jumps: an arc's
+// flashover). Seconds from the first sample; a stretch that is there when the
+// record starts begins at 0, one still there when it ends, at the last sample.
+std::vector<std::pair<double, double>> flows(const std::vector<double>& x, double sample_rate,
+                                             double f0, double level);
 
 }  // namespace measure
 

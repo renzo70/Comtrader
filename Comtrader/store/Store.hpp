@@ -30,8 +30,19 @@ struct Column {
 };
 
 // Read a materialized analog or derived channel from the store. Throws if the
-// channel has not been materialized (no .f32/.f64 column on disk).
+// channel has not been materialized (no .f32/.f64 column on disk). A name
+// that is not a channel and holds '+' is a sum of channels, "IAW+IAX" (the
+// line current of a bay with two breakers): its terms read and added, sample
+// by sample. They must be on one time base and in one unit, and, if they are
+// secondary values, of one ratio.
 Column readColumn(const fs::path& record_dir, const Json& meta, const std::string& channel);
+
+// The channels a name stands for: itself, or the terms of a sum "A+B". A
+// name that is a channel is that channel, whatever it holds.
+std::vector<std::string> sumTerms(const Json& meta, const std::string& channel);
+
+// Whether readColumn knows the name: an analog or derived channel, or a sum of them.
+bool hasColumn(const Json& meta, const std::string& channel);
 
 // Read the record's .dat, scale to physical units, and write the selected
 // channels to the store: per-channel .f32/.f64 columns + digital.json. The

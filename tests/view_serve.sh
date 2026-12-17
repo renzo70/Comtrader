@@ -1,0 +1,200 @@
+#!/bin/sh
+# comtrader view: what the server hands out, and what it refuses.
+#     view_serve.sh COMTRADER EXAMPLES_DIR [RING_WRITER]
+# Needs curl; without it the test is passed over.
+set -u
+ct=$1
+examples=$2
+command -v curl >/dev/null 2>&1 || { echo "ok    (no curl here: not run)"; exit 0; }
+fail() { echo "FAIL  $1"; [ -n "${2-}" ] && echo "      $2"; [ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$tmp" "${away-}" "${ring-}"; exit 1; }
+# wait for the server just started to print its address in out.txt
+started() {
+    for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+        grep -q '"url"' out.txt 2>/dev/null && return 0
+        sleep 0.1
+    done
+    return 1
+}
+tmp=$(mktemp -d)
+pid=
+cd "$tmp" || exit 1
+
+# a page of its own, so the test does not depend on the one built in
+printf '<!DOCTYPE html><title>t</title>the page\n' > page.html
+
+"$ct" init >/dev/null
+"$ct" open "$examples/1-comtrade/sel421_ag_fault.cfg" --as sel >/dev/null
+
+# outside a project and with no file: said, not served (a directory of its
+# own: one inside the project would find it)
+away=$(mktemp -d)
+( cd "$away" && "$ct" view --no-browser --page "$tmp/page.html" >/dev/null 2>"$tmp/err.txt" </dev/null & p=$!
+  ( sleep 5; kill $p 2>/dev/null ) & wait $p ) && fail "view with nothing to show should fail"
+grep -q "no record's file given" err.txt || fail "the reason, with nothing to show" "$(cat err.txt)"
+( "$ct" view nosuch --no-browser --page page.html >/dev/null 2>err.txt </dev/null & p=$!
+  ( sleep 5; kill $p 2>/dev/null ) & wait $p ) && fail "view of an unknown record should fail"
+grep -q "it has: sel" err.txt || fail "an unknown record: the ones there are" "$(cat err.txt)"
+
+rm -f out.txt
+"$ct" view --no-browser --json --port 0 --page page.html > out.txt 2>err.txt &
+pid=$!
+started
+url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' out.txt)
+[ -n "$url" ] || fail "no address printed" "$(cat out.txt err.txt)"
+base=${url%%/\?*}
+key=${url##*k=}
+case "$base" in http://127.0.0.1:*) ;; *) fail "the address is this computer's" "$url" ;; esac
+
+# the page, to anyone on this computer
+[ "$(curl -s "$base/")" = "$(cat page.html)" ] || fail "the page"
+
+# the manifest: the project's own files and the record's
+man=$(curl -s "$base/api/manifest?k=$key")
+echo "$man" | grep -q '"mode":"project"' || fail "manifest: a project" "$man"
+echo "$man" | grep -q "$tmp/.comtrader/session.json" || fail "manifest: session.json" "$man"
+echo "$man" | grep -q "sel421_ag_fault.dat" || fail "manifest: the record's .dat" "$man"
+stamp=$(echo "$man" | sed -n 's/.*"stamp":"\([0-9a-f]\{16\}\)".*/\1/p')
+[ -n "$stamp" ] || fail "manifest: a stamp" "$man"
+
+# a file of the manifest, byte for byte
+curl -s "$base/api/file?k=$key&path=$tmp/.comtrader/session.json" | cmp -s - .comtrader/session.json || fail "a file of the project"
+curl -s "$base/api/file?k=$key&path=$examples/1-comtrade/sel421_ag_fault.dat" | cmp -s - "$examples/1-comtrade/sel421_ag_fault.dat" \
+    || fail "the record's .dat"
+
+# what it refuses: no key, a wrong one, a file that is not the project's, a
+# request that would write, a name that is not this computer's
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+[ "$(code "$base/api/manifest")" = 403 ] || fail "no key: 403"
+[ "$(code "$base/api/manifest?k=0000")" = 403 ] || fail "a wrong key: 403"
+[ "$(code "$base/api/file?k=$key&path=/etc/hostname")" = 404 ] || fail "a file outside the project: 404"
+[ "$(code "$base/api/file?k=$key&path=$tmp/.comtrader/../page.html")" = 404 ] || fail "a path that climbs out: 404"
+[ "$(code -X POST "$base/api/manifest?k=$key")" = 405 ] || fail "POST: 405"
+[ "$(code -H 'Host: example.org' "$base/api/manifest?k=$key")" = 403 ] || fail "another host name: 403"
+[ "$(code "$base/nothing")" = 404 ] || fail "an unknown address: 404"
+
+# wait: answers when the project changes
+( sleep 0.6; "$ct" select sel -a IAW >/dev/null ) &
+now=$(curl -s -m 20 "$base/api/wait?k=$key&v=$stamp")
+echo "$now" | grep -q '"stamp":"' || fail "wait answers" "$now"
+echo "$now" | grep -q "\"stamp\":\"$stamp\"" && fail "wait answers with the new stamp" "$now"
+curl -s "$base/api/manifest?k=$key" | grep -q "IAW.f32" || fail "the manifest has the channel selected meanwhile"
+
+# the command wrote nothing: the project's files are those the commands left
+kill "$pid" 2>/dev/null
+wait "$pid" 2>/dev/null
+pid=
+[ -z "$(find . -newer out.txt -type f ! -path './.comtrader/*' ! -name err.txt ! -name out.txt)" ] || fail "view left files behind"
+
+# --spec: the page laid out as a figure; a spec that cannot be read is said at once
+printf '{"axes": [{"type": "analog", "signals": [{"ref": "VA"}]}]}' > fig.json
+printf '{"title": "no axes"}' > bad.json
+( "$ct" view --spec bad.json --no-browser --page page.html >/dev/null 2>err.txt </dev/null & p=$!
+  ( sleep 5; kill $p 2>/dev/null ) & wait $p ) && fail "view --spec of a spec with no axes should fail"
+grep -q 'bad.json: it has no "axes"' err.txt || fail "--spec: the reason" "$(cat err.txt)"
+rm -f out.txt
+"$ct" view --spec fig.json --no-browser --json --port 0 --page page.html > out.txt 2>err.txt &
+pid=$!
+started
+url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' out.txt)
+[ -n "$url" ] || fail "--spec: no address printed" "$(cat out.txt err.txt)"
+base=${url%%/\?*}
+key=${url##*k=}
+man=$(curl -s "$base/api/manifest?k=$key")
+echo "$man" | grep -q '"layout":{"axes":\[{"signals":\[{"ref":"VA"}\],"type":"analog"}\]}' || fail "--spec: the manifest carries the layout" "$man"
+stamp=$(echo "$man" | sed -n 's/.*"stamp":"\([^"]*\)".*/\1/p')
+# the layout edited: the page is told, and has it
+( sleep 0.6; printf '{"axes": [{"type": "analog", "signals": [{"ref": "VB"}]}]}' > fig.json ) &
+now=$(curl -s -m 20 "$base/api/wait?k=$key&v=$stamp")
+echo "$now" | grep -q "\"stamp\":\"$stamp\"" && fail "--spec: wait answers when the layout changes" "$now"
+curl -s "$base/api/manifest?k=$key" | grep -q '"ref":"VB"' || fail "--spec: the manifest has the layout as edited"
+# broken while it is served: said in the manifest, the server goes on
+printf '{"axes": [' > fig.json
+curl -s "$base/api/manifest?k=$key" | grep -q '"layout_error":"fig.json: ' || fail "--spec: a layout broken meanwhile is said" "$(curl -s "$base/api/manifest?k=$key")"
+kill "$pid" 2>/dev/null
+wait "$pid" 2>/dev/null
+pid=
+
+# a record's file, outside any project
+cd "$away" || exit 1
+rm -f out.txt
+"$ct" view "$examples/3-pl4/psrc074.pl4" --no-browser --json --port 0 --page "$tmp/page.html" > out.txt 2>err.txt &
+pid=$!
+started
+url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' out.txt)
+[ -n "$url" ] || fail "a file: no address printed" "$(cat out.txt err.txt)"
+man=$(curl -s "${url%%/\?*}/api/manifest?k=${url##*k=}")
+echo "$man" | grep -q '"mode":"files"' || fail "a file: mode" "$man"
+echo "$man" | grep -q '"as":"psrc074"' || fail "a file: its name as a record" "$man"
+[ ! -d .comtrader ] || fail "a file: no project made beside it"
+kill "$pid" 2>/dev/null
+wait "$pid" 2>/dev/null
+pid=
+
+# a live run (with the ring's test writer): what it is, and its frames
+writer=${3-}
+if [ -n "$writer" ] && [ -x "$writer" ] && [ -d /dev/shm ]; then
+    ring=/dev/shm/openhil.ct-serve-$$
+    "$ct" view --live "$ring" sel --no-browser --page "$tmp/page.html" >/dev/null 2>err.txt </dev/null && fail "live and records together should fail"
+    grep -q "not the two together" err.txt || fail "live and records together: the reason" "$(cat err.txt)"
+    rm -f out.txt
+    "$ct" view --live "$ring" --no-browser --json --port 0 --page "$tmp/page.html" > out.txt 2>err.txt &
+    pid=$!
+    started
+    url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' out.txt)
+    [ -n "$url" ] || fail "live: no address printed" "$(cat out.txt err.txt)"
+    base=${url%%/\?*}
+    key=${url##*k=}
+    grep -q '"mode":"live"' out.txt || fail "live: mode" "$(cat out.txt)"
+    # before the run: the page is told to wait, not refused
+    curl -s "$base/api/live/info?k=$key" | grep -q '"error":"no live run' || fail "live: no run yet" "$(curl -s "$base/api/live/info?k=$key")"
+    [ "$(code "$base/api/live/stream?k=$key")" = 404 ] || fail "live: no stream before the run"
+    [ "$(code "$base/api/live/info")" = 403 ] || fail "live: no key: 403"
+    # a ring its writer has not finished making (its size, no magic yet): no run yet, and the server goes on
+    head -c 8192 /dev/zero > "$ring"
+    curl -s "$base/api/live/info?k=$key" | grep -q '"error":"no live run' || fail "live: a half-made ring is a run not started" "$(curl -s "$base/api/live/info?k=$key")"
+    [ "$(code "$base/api/live/stream?k=$key")" = 404 ] || fail "live: no stream from a half-made ring"
+    curl -s "$base/api/manifest?k=$key" | grep -q '"mode":"live"' || fail "live: the server is still there after a half-made ring"
+    # and view started at that moment waits for the run, as it does before the program starts
+    (cd "$tmp" && timeout 5 "$ct" view --live "$ring" --no-browser --port 0 > half.txt 2>&1; true)
+    grep -q "not started yet" "$tmp/half.txt" || fail "live: view started on a half-made ring waits" "$(cat "$tmp/half.txt")"
+    : > "$ring"
+    curl -s "$base/api/live/info?k=$key" | grep -q '"error":"no live run' || fail "live: a ring just made, empty, is a run not started"
+    # a ring a program of another version left there: a run not started yet, said with its version
+    { printf 'OHILRING\001\000\000\000'; head -c 8180 /dev/zero; } > "$ring"
+    curl -s "$base/api/live/info?k=$key" | grep -q '"error":"no live run of version 2 at .*: the ring there is of version 1"' \
+        || fail "live: a ring of another version is a run not started" "$(curl -s "$base/api/live/info?k=$key")"
+    (cd "$tmp" && timeout 5 "$ct" view --live "$ring" --no-browser --port 0 > old.txt 2>&1; true)
+    grep -q "not started yet: the page waits for it (the ring there is of version 1)" "$tmp/old.txt" \
+        || fail "live: view started on a ring of another version waits, and says why" "$(cat "$tmp/old.txt")"
+    # something else under that name is said to be so
+    head -c 8192 /dev/urandom > "$ring"
+    curl -s "$base/api/live/info?k=$key" | grep -q '"error":".*is not a live ring' || fail "live: a file that is not a ring" "$(curl -s "$base/api/live/info?k=$key")"
+    rm -f "$ring"
+    "$writer" "$ring" 2000 3 -1 60 &
+    wpid=$!
+    sleep 0.7
+    info=$(curl -s "$base/api/live/info?k=$key")
+    echo "$info" | grep -q '"name":"bench"' || fail "live: the run's name" "$info"
+    echo "$info" | grep -q '"dt":0.0005' || fail "live: its step" "$info"
+    echo "$info" | grep -q '"frequency":60' || fail "live: its frequency" "$info"
+    echo "$info" | grep -q '{"group":"L1.i","kind":2,"label":"L1.c.i","member":"c","set":"ac3","unit":"A"}' || fail "live: its channels, what each one is" "$info"
+    echo "$info" | grep -q '"state":"running"' || fail "live: running" "$info"
+    # a second of its frames, from half a second back: blocks of 40 bytes and rows of 6 values, in order
+    curl -s -m 1 "$base/api/live/stream?k=$key&back=0.5" -o stream.bin
+    size=$(wc -c < stream.bin)
+    [ "$size" -gt 100000 ] || fail "live: a second of the stream (2000 frames of 48 bytes a second, and half a second back)" "$size bytes"
+    [ "$(head -c 4 stream.bin)" = "OHB1" ] || fail "live: the stream starts with a block"
+    wait $wpid
+    sleep 0.3
+    curl -s "$base/api/live/info?k=$key" | grep -q '"state":"ended"' || fail "live: the run ended"
+    [ "$(code "$base/api/file?k=$key&path=$ring")" = 404 ] || fail "live: the ring is not a file to hand out"
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+    pid=
+    rm -f "$ring"
+    echo "ok    view --live: the run, its frames, and the wait before it starts"
+fi
+
+cd /
+rm -rf "$tmp" "$away"
+echo "ok    view: the page, the project's files, and the refusals"

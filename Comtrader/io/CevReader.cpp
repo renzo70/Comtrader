@@ -95,10 +95,11 @@ std::string comtradeStamp(double epoch) {
     const unsigned d = doy - (153 * mp + 2) / 5 + 1;
     const unsigned m = mp < 10 ? mp + 3 : mp - 9;
     const long y = static_cast<long>(yoe) + era * 400 + (m <= 2);
-    long micro = std::lround(sod * 1e6);
-    if (micro >= 86400000000L) micro = 86400000000L - 1;
-    const long hh = micro / 3600000000L, mm = (micro / 60000000L) % 60;
-    const double ss = static_cast<double>(micro % 60000000L) / 1e6;
+    // (the microseconds of a day do not fit a 32-bit long)
+    long long micro = std::llround(sod * 1e6);
+    if (micro >= 86400000000LL) micro = 86400000000LL - 1;
+    const long hh = static_cast<long>(micro / 3600000000LL), mm = static_cast<long>((micro / 60000000LL) % 60);
+    const double ss = static_cast<double>(micro % 60000000LL) / 1e6;
     char b[48];
     std::snprintf(b, sizeof b, "%02u/%02u/%04ld,%02ld:%02ld:%09.6f", d, m, y, hh, mm, ss);
     return b;

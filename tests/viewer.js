@@ -1,0 +1,312 @@
+// The viewer, in a browser: the page opened as its users open it, the
+// pointer moved over it, what it shows read back.
+//
+//     node tests/viewer.js web/dist/comtrader.html build/comtrader examples [build/test_ring_writer] [--shots DIR]
+//
+// Needs Firefox (tests/web/bidi.js drives it, with no window). Four ways in:
+// the page from the disk with files chosen in it, a record's file given to
+// `comtrader view`, a project served while it changes in the terminal, and
+// (with the ring's test writer) a live run followed, frozen and measured.
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+const { Browser } = require('./web/bidi.js');
+
+const argv = process.argv.slice(2);
+const shots = argv.indexOf('--shots') >= 0 ? path.resolve(argv[argv.indexOf('--shots') + 1]) : '';
+const plainArgs = argv.filter((a, i) => a !== '--shots' && argv[i - 1] !== '--shots');
+const [page, ct, examples] = plainArgs.slice(0, 3).map((p) => path.resolve(p));
+const writer = plainArgs[3] ? path.resolve(plainArgs[3]) : '';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let failed = 0;
+function check(ok, what) {
+  if (!ok) failed++;
+  console.log((ok ? 'ok    ' : 'FAIL  ') + what);
+}
+
+// `comtrader view` on a free port: {srv, url}
+const serve = (args, cwd) => new Promise((resolve, reject) => {
+  const srv = spawn(ct, ['view', '--no-browser', '--json', '--port', '0', '--page', page].concat(args), { cwd, stdio: ['ignore', 'pipe', 'inherit'] });
+  srv.stdout.once('data', (d) => resolve({ srv, url: JSON.parse(String(d).split('\n')[0]).url }));
+  srv.once('exit', () => reject(new Error('comtrader view ended')));
+});
+
+(async () => {
+  const b = await Browser.start(9300 + Math.floor(Math.random() * 400), 1400, 900);
+  const S = (expr) => b.json('(() => { const S = comtraderViewer.S; return ' + expr + '; })()');
+  const text = (id) => b.json('document.getElementById("' + id + '").textContent');
+  const center = (sel) => b.json('(() => { const r = (' + sel + ').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()');
+  const until = async (expr, ms) => {
+    const t = Date.now();
+    for (;;) {
+      if (await b.json('!!(' + expr + ')')) return true;
+      if (Date.now() - t > (ms || 15000)) return false;
+      await wait(100);
+    }
+  };
+  const shot = async (name) => { if (shots) { fs.mkdirSync(shots, { recursive: true }); await b.shot(path.join(shots, name + '.png')); } };
+  const procs = [];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-view-'));
+  try {
+    // ---- the page from the disk: no server, files chosen in it
+    await b.go('file://' + page);
+    check((await b.ready()) === '1', 'the page starts from the disk');
+    const choose = async (files) => {
+      const r = await b.send('script.evaluate', { expression: 'document.getElementById("f-open")', target: { context: b.ctx }, awaitPromise: false });
+      await b.send('input.setFiles', { context: b.ctx, element: { sharedId: r.result.sharedId }, files });
+    };
+    const sel = path.join(examples, '1-comtrade/sel421_ag_fault');
+    await choose([sel + '.cfg', sel + '.dat']);
+    check(await until('comtraderViewer.S.records.has("sel421_ag_fault")'), 'a .cfg and its .dat, chosen in the page');
+    check((await S('S.records.get("sel421_ag_fault").analysis.fault.type')) === 'AG', 'its fault is found: AG');
+    const panels = await S('S.panels.map(p => p.kind + ":" + (p.traces ? p.traces.map(t => t.ch + "/" + t.slot).join(",") : p.rows.length))');
+    check(panels[0] === 'analog:VAY/1,VBY/2,VCY/3' && panels[1] === 'analog:IAW/1,IBW/2,ICW/3' && /^digital:/.test(panels[2]),
+          'the fault\'s voltages, its currents and the digitals that change: ' + panels.join(' | '));
+    await choose([path.join(examples, '2-two-records/sel421_ab_1705.cfg')]);
+    check(await until('/needs its .dat/.test(document.getElementById("status").textContent)'), 'a .cfg alone: ' + await text('status'));
+    await shot('disk');
+
+    // ---- a record's file given to the command; its frequency given in the page
+    const one = await serve([path.join(examples, '3-pl4/psrc074.pl4')], tmp);
+    procs.push(one.srv);
+    await b.go(one.url);
+    check((await b.ready(30000)) === '1' && (await S('Array.from(S.records.keys()).join()')) === 'psrc074', 'comtrader view FILE.pl4');
+    check((await S('S.records.get("psrc074").analysis')) === null, 'no analysis of a record that does not say its frequency');
+    await b.click(...(await center('Array.from(document.querySelectorAll("#side .pick button")).find(x => x.textContent === "60 Hz")')));
+    check(await until('comtraderViewer.S.records.get("psrc074").analysis'), '60 Hz, chosen in the page');
+    check((await S('S.records.get("psrc074").analysis.fault.type')) === 'AG', 'then its fault is found: AG');
+    check(/--freq 60$/.test(await b.json('comtraderViewer.commandText()')), 'and the command offered carries it: ' + await b.json('comtraderViewer.commandText()'));
+    await shot('pl4');
+    one.srv.kill();
+
+    // ---- a project, served
+    const dir = path.join(tmp, 'project');
+    fs.mkdirSync(dir);
+    execFileSync(ct, ['init'], { cwd: dir });
+    execFileSync(ct, ['open', sel + '.cfg', '--as', 'sel'], { cwd: dir });
+    const two = await serve([], dir);
+    procs.push(two.srv);
+    await b.go(two.url + '&fault=1');
+    check((await b.ready(30000)) === '1' && (await S('Array.from(S.records.keys()).join()')) === 'sel', 'comtrader view in a project');
+    let view = await S('S.view');
+    check(view[0] > 0.02 && view[0] < 0.09 && view[1] > 0.19 && view[1] < 0.3, 'a link that asks for the fault shows it: ' + view.map((v) => v.toFixed(3)).join(' to ') + ' s');
+    const g = await S('({x0: S.geom.x0, x1: S.geom.x1, panels: S.panels.map(p => [p.y, p.h])})');
+    const box = await b.json('(() => { const r = document.getElementById("plot").getBoundingClientRect(); return [r.left, r.top]; })()');
+    const X = (t, v) => box[0] + g.x0 + (t - v[0]) / (v[1] - v[0]) * (g.x1 - g.x0);
+    const Y = box[1] + g.panels[1][0] + g.panels[1][1] / 2;
+
+    // the pointer: a tooltip with every trace; a click: cursor A, on a sample
+    await b.move(X(0.12, view), Y);
+    check(await until('!document.getElementById("tip").hidden'), 'the pointer over the plot shows the values');
+    const tip = await b.json('document.getElementById("tip").innerText');
+    check(/0\.1200 s/.test(tip) && /VAY/.test(tip) && /ICW/.test(tip) && /TRIP/.test(tip), 'of every trace, and the digitals that are 1: ' + tip.replace(/\s+/g, ' ').slice(0, 90));
+    await b.click(X(0.15251, view), Y);
+    check(Math.abs((await S('S.A')) - 0.1525) < 1e-9, 'a click sets cursor A on the nearest sample: ' + await S('S.A'));
+    await b.send('input.performActions', { context: b.ctx, actions: [
+      { type: 'key', id: 'kbd', actions: [{ type: 'keyDown', value: '' }, { type: 'pause' }, { type: 'pause' }, { type: 'pause' }, { type: 'keyUp', value: '' }] },
+      { type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [{ type: 'pointerMove', x: Math.round(X(0.1865, view)), y: Math.round(Y) }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }, { type: 'pause' }] },
+    ] });
+    check(Math.abs((await S('S.B')) - 0.1865) < 1e-9, 'a click with shift sets cursor B: ' + await S('S.B'));
+    check(/B − A 34 ms \(1\.7 cycles\)/.test((await text('times')).replace(/34\.00/, '34').replace(/1\.70/, '1.7')), 'the time between them: ' + await text('times'));
+
+    // the table: the values at A, and the phasors of the cycle to A, as the native command gives them
+    check(await until('document.querySelector("#readout tbody tr td:nth-child(7)").textContent !== ""'), 'the phasors of the cycle to A come');
+    const rows = await b.json('Array.from(document.querySelectorAll("#readout tbody tr")).map(r => Array.from(r.cells).map(c => c.textContent.trim()))');
+    const cmd = await b.json('comtraderViewer.commandText()');
+    // (in the terminal the channels are selected first: the page read them in its own memory)
+    execFileSync(ct, ['select', 'sel', '-a', 'all'], { cwd: dir });
+    const native = JSON.parse(execFileSync(ct, cmd.split(' ').slice(1).concat(['--json']), { cwd: dir, encoding: 'utf8' }));
+    await wait(1500);   // the page takes the project's change in
+    let same = true;
+    for (const r of rows.slice(0, 6)) {
+      const ph = native['sel.' + r[0]];
+      const ref = native['sel.VAY'];
+      const ang = ((ph.angle_deg - ref.angle_deg + 540) % 360) - 180;
+      if (Math.abs(Number(r[6]) - ph.rms) > 6e-4 * ph.rms || Math.abs(parseFloat(r[7]) - ang) > 0.06) same = false;
+    }
+    check(same, 'they are those of `' + cmd + '` run in the terminal (IAW ' + rows[3][6] + ' A at ' + rows[3][7] + ')');
+    await shot('cursors');
+
+    // the wheel zooms about the pointer, a drag moves the window, the keys move the cursor
+    await b.wheel(X(0.1525, view), Y, -600);
+    await wait(200);
+    const v2 = await S('S.view');
+    const kept = (0.1525 - v2[0]) / (v2[1] - v2[0]) - (0.1525 - view[0]) / (view[1] - view[0]);
+    check(v2[1] - v2[0] < 0.5 * (view[1] - view[0]) && Math.abs(kept) < 0.01, 'the wheel zooms about the pointer');
+    await b.drag(X(0.16, v2), Y, X(0.15, v2), Y);
+    await wait(200);
+    const v3 = await S('S.view');
+    check(Math.abs(v3[0] - v2[0] - 0.01) < 0.002 && Math.abs((await S('S.A')) - 0.1525) < 1e-9, 'a drag moves the window and no cursor');
+    await b.keys(['', '']);
+    check(Math.abs((await S('S.A')) - 0.1535) < 1e-9, 'the right arrow, twice: cursor A two samples on');
+    await b.keys(['f']);
+    await wait(100);
+    const v4 = await S('[S.view, S.extent]');
+    check(v4[0][0] === v4[1][0] && v4[0][1] === v4[1][1], 'f: the whole record');
+    await shot('zoom');
+
+    // a channel taken off and put on in the side
+    await b.click(...(await center('Array.from(document.querySelectorAll("#side label.chan")).find(l => l.textContent.indexOf("IAX") === 0).querySelector("input")')));
+    check((await S('S.panels.filter(p => p.kind === "analog").length')) === 3, 'another channel asked for in the side: a panel more');
+
+    // ---- the project changes in the terminal: the page follows, and writes nothing
+    execFileSync(ct, ['open', path.join(examples, '2-two-records/sel421_ab_1705.cfg'), '--as', 'other'], { cwd: dir });
+    check(await until('comtraderViewer.S.records.has("other")', 10000), 'a record opened in the terminal shows in the page');
+    check((await S('Array.from(S.records.get("sel").shownA).indexOf("IAX") >= 0')), 'and what was chosen stays chosen');
+    check(!fs.existsSync(path.join(dir, '.comtrader/signals/other/IAW.f32')), 'the page read it without writing in the project');
+    execFileSync(ct, ['rm', 'sel'], { cwd: dir });
+    check(await until('!comtraderViewer.S.records.has("sel")', 10000), 'a record removed in the terminal leaves the page');
+    await b.eval('comtraderViewer.theme("dark")');
+    await shot('dark');
+    two.srv.kill();
+    check(await until('/has stopped/.test(document.getElementById("status").textContent)', 10000), 'the command ended: the page says so and keeps what it shows');
+
+    // ---- a live run: followed as it goes, frozen, measured, saved, followed again
+    if (writer && fs.existsSync(writer)) {
+      await b.eval('comtraderViewer.theme("light")');
+      const ring = '/dev/shm/openhil.ct-test-' + process.pid;
+      const live = await serve(['--live', ring], tmp);
+      procs.push(live.srv);
+      await b.go(live.url);
+      check((await b.ready(30000)) === '1' && /waiting for/.test(await text('live')), 'comtrader view --live before the run starts: ' + await text('live'));
+      // 4 kHz for 7 s, a fault on phase a at 2 s cleared at 2.1 s; the ring says 50 Hz
+      const run = spawn(writer, [ring, '4000', '7', '2.0', '50'], { stdio: 'inherit' });
+      procs.push(run);
+      check(await until('comtraderViewer.S.live.info && comtraderViewer.S.live.size > 2000', 10000), 'the run starts: the page follows it');
+      const L = (expr) => b.json('(() => { const S = comtraderViewer.S, L = S.live; return ' + expr + '; })()');
+      const now = await L('({name: L.rec.name, rate: 1 / L.dt, t1: L.rec.t1, view: S.view, panels: S.panels.map(p => p.title + ":" + p.traces.map(t => t.ch + "/" + t.slot).join(","))})');
+      check(now.name === 'bench' && Math.abs(now.rate - 4000) < 1e-6, 'it is the run the ring describes: ' + now.name + ', ' + now.rate + ' frames a second');
+      check(now.panels.join(' | ') === 'V:BUS1.a.v/1,BUS1.b.v/2,BUS1.c.v/3 | A:L1.a.i/1,L1.b.i/2,L1.c.i/3', 'its voltages and its currents: ' + now.panels.join(' | '));
+      // the run's groups, as the ring says them: its three-phase sets, and a layout that names a group
+      check(await L('L.rec.sets.map(s => s.kind + ":" + s.ch.join(",")).join(" | ") === "v:BUS1.a.v,BUS1.b.v,BUS1.c.v | i:L1.a.i,L1.b.i,L1.c.i"'), 'its three-phase sets are the groups the ring says');
+      await b.eval('comtraderViewer.setLayout({axes: [{type: "analog", title: "currents", signals: [{ref: "L1.i", label: "I"}]}, {type: "analog", title: "voltages", ylabel: "kV", scale: 0.001, ylim: [-200000, 200000], signals: [{ref: "BUS1.v"}]}]})');
+      const laid = await L('S.panels.map(p => p.name + ":" + p.traces.map(t => t.ch + "/" + t.slot + "/" + t.name).join(","))');
+      check(laid.join(' | ') === 'currents:L1.a.i/1/I A,L1.b.i/2/I B,L1.c.i/3/I C | voltages:BUS1.a.v/1/A,BUS1.b.v/2/B,BUS1.c.v/3/C', 'a layout naming the groups L1.i and BUS1.v: ' + laid.join(' | '));
+      check(JSON.stringify(await L('S.panels[1].ylim')) === '[-200,200]', 'its limits in volts, drawn in kV as the axis scales them: ' + JSON.stringify(await L('S.panels[1].ylim')));
+      await b.eval('comtraderViewer.setLayout(null)');
+      check(Math.abs(now.view[1] - now.t1) < 0.05 && Math.abs(now.view[1] - now.view[0] - 0.2) < 1e-9, 'the window ends now: ' + now.view.map((v) => v.toFixed(3)).join(' to ') + ' s');
+      await wait(300);
+      const later = await L('({t1: L.rec.t1, view: S.view})');
+      check(later.t1 > now.t1 + 0.2 && later.view[1] > now.view[1] + 0.2, 'and moves with the run');
+      check(/^live/.test(await text('live')), 'the page says so: ' + await text('live'));
+      // as a scope: each sweep is held on the trigger, so the picture and the axis stand still
+      const sweepOf = () => L('(() => { const c = L.rec.cols.get("BUS1.a.v"), k = (L.tref - c.start) * c.rate, i = Math.floor(k); return { sweep: L.sweep, by: L.trigBy, tref: L.tref, view: S.view, t1: L.rec.t1, at: c.data[i] + (k - i) * (c.data[i + 1] - c.data[i]), rising: c.data[i + 1] > c.data[i], auto: document.getElementById("s-trig").options[0].textContent, choices: document.getElementById("s-trig").options.length }; })()');
+      const sw1 = await sweepOf();
+      check(sw1.sweep === 'trig' && sw1.by === 'BUS1.a.v' && sw1.choices === 8, 'the sweep is triggered, by the first voltage: ' + sw1.auto);
+      check(Math.abs(sw1.at) < 0.01 * 187794 && sw1.rising, 'the trigger is where that voltage rises through zero: ' + sw1.at.toFixed(1) + ' V there');
+      check(Math.abs(sw1.view[0] - (sw1.tref - 0.1)) < 1e-9 && Math.abs(sw1.view[1] - (sw1.tref + 0.1)) < 1e-9 && sw1.view[1] <= sw1.t1 + 1e-9, 'in the middle of the window, which is whole');
+      const turns = (sw1.tref - 0.015) / 0.02;
+      check(Math.abs(turns - Math.round(turns)) < 1e-3, 'at the same point of the wave in every sweep: ' + turns.toFixed(5) + ' cycles from the first');
+      await wait(250);
+      const sw2 = await sweepOf();
+      const gone = (sw2.tref - sw1.tref) / 0.02;
+      check(gone >= 5 && Math.abs(gone - Math.round(gone)) < 1e-3, 'a later sweep is a whole number of cycles on: ' + gone.toFixed(5));
+      // a long window rolls; so does Roll; and another channel can hold the picture
+      await b.eval('comtraderViewer.liveWindow(2)');
+      await wait(150);
+      const roll = await L('({sweep: L.sweep, tref: L.tref, t1: L.rec.t1, view: S.view, auto: document.getElementById("s-trig").options[0].textContent})');
+      check(roll.sweep === 'roll' && Math.abs(roll.view[1] - roll.t1) < 0.03 && Math.abs(roll.view[1] - roll.view[0] - 2) < 1e-9, 'a 2 s window rolls, ending now: ' + roll.auto);
+      await b.eval('comtraderViewer.liveWindow(0.2); comtraderViewer.liveTrigBy("roll")');
+      await wait(150);
+      check((await L('L.sweep')) === 'roll', 'Roll chosen: no trigger');
+      await b.eval('comtraderViewer.liveTrigBy("L1.b.i")');
+      await wait(150);
+      const other = await L('({sweep: L.sweep, by: L.trigBy})');
+      check(other.sweep === 'trig' && other.by === 'L1.b.i', 'another channel chosen holds the picture: ' + other.by);
+      await b.eval('comtraderViewer.liveTrigBy("auto")');
+      await wait(150);
+      // every frame, in order: the samples the page holds are the writer's (phase b:
+      // the writer's fault, which a slow machine may already be in, is on phase a)
+      const held = await L('(() => { const c = L.cols[1], k = c.size - 50, t = c.start + k / c.rate; return [c.data[k], 187794 * Math.cos(2 * Math.PI * 50 * t - 2 * Math.PI / 3), L.first]; })()');
+      check(held[2] === 0 && Math.abs(held[0] - held[1]) < 1e-3 * 187794 && (await L('L.size === L.next')), 'the frames it holds are the run\'s, none lost ' + JSON.stringify(await L('({first: L.first, size: L.size, next: L.next, reads: L.reads, how: L.how, held: ' + JSON.stringify(held) + '})')));
+      await shot('live');
+
+      // past the fault: frozen, the stretch is a record and the engine finds the fault in it
+      await until('comtraderViewer.S.live.rec.t1 > 2.6', 10000);
+      await b.keys([' ']);
+      check(await until('comtraderViewer.S.live.frozen && comtraderViewer.S.records.get("bench") && !comtraderViewer.S.records.get("bench").live', 10000), 'space freezes it: the stretch is a record');
+      const fz = await L('(() => { const r = S.records.get("bench"); return { fault: r.analysis && r.analysis.fault && r.analysis.fault.type, onset: r.analysis && r.analysis.onset && r.analysis.onset.t, cleared: r.analysis && r.analysis.clearing && r.analysis.clearing.t, t0: r.t0, t1: r.t1, view: S.view, order: r.analog.join() }; })()');
+      check(fz.fault === 'AG' && Math.abs(fz.onset - 2.0) < 0.003, 'the engine finds its fault: ' + fz.fault + ' at ' + (fz.onset || 0).toFixed(4) + ' s of the run');
+      check(fz.cleared !== undefined && Math.abs(fz.cleared - 2.1) < 0.006, 'and its clearing: ' + (fz.cleared || 0).toFixed(4) + ' s');
+      check(fz.t0 === 0 && fz.t1 > 2.6 && /^BUS1\.a\.v,BUS1\.b\.v,BUS1\.c\.v,L1\./.test(fz.order), 'the record keeps the run\'s time and the order of its channels');
+      const frozenAt = fz.t1;
+      await wait(500);
+      check((await L('S.records.get("bench").t1')) === frozenAt && /^frozen/.test(await text('live')), 'frozen, it does not move: ' + await text('live'));
+      // a cursor in the fault: the phasors of the cycle that ends there
+      await b.eval('comtraderViewer.setView(1.9, 2.25)');
+      await wait(200);
+      const g2 = await L('({x0: S.geom.x0, x1: S.geom.x1, y: S.panels[1].y + S.panels[1].h / 2, view: S.view})');
+      const box2 = await b.json('(() => { const r = document.getElementById("plot").getBoundingClientRect(); return [r.left, r.top]; })()');
+      await b.click(box2[0] + g2.x0 + (2.08 - g2.view[0]) / (g2.view[1] - g2.view[0]) * (g2.x1 - g2.x0), box2[1] + g2.y);
+      check(await until('document.querySelector("#readout tbody tr:nth-child(4) td:nth-child(7)").textContent !== ""'), 'a cursor in the fault: the phasors come');
+      const row = await b.json('Array.from(document.querySelector("#readout tbody tr:nth-child(4)").cells).map(c => c.textContent.trim())');
+      check(row[0] === 'L1.a.i' && Math.abs(Number(row[6]) - 4200 / Math.SQRT2) < 3, 'the faulted phase: ' + row[6] + ' A RMS (the writer\'s 4200 A peak)');
+      await shot('frozen');
+      // saved: one COMTRADE file, by the engine's own export
+      await b.eval('comtraderViewer.liveSave()');
+      const saved = await L('L.saved');
+      check(saved && /^bench_0\.000s\.cff$/.test(saved.name) && saved.bytes > 6 * 4 * 4000 * 2.5, 'saved as one COMTRADE file: ' + (saved ? saved.name + ', ' + saved.bytes + ' bytes' : 'nothing'));
+      // and on again
+      await b.keys([' ']);
+      check(await until('comtraderViewer.S.live.running && comtraderViewer.S.live.rec.t1 > ' + (frozenAt + 0.5), 10000), 'space again: the page follows the run from where it is now');
+      check((await L('S.records.get("bench").live === true && S.A === null')), 'the frozen record is put away');
+      const ended = await until('/ended/.test(document.getElementById("live").textContent)', 30000);
+      check(ended, 'the run ends: ' + await text('live') + (ended ? '' : ' ' + JSON.stringify(await L('({state: L.state, quiet: performance.now() - L.heard, gone: !!L.gone, size: L.size, t1: L.rec.t1, reads: L.reads, how: L.how, st: document.getElementById("status").textContent})'))));
+      // the program starts again, another rate: the page takes the new run
+      const run2 = spawn(writer, [ring, '2000', '3', '-1', '50'], { stdio: 'inherit' });
+      procs.push(run2);
+      const again = await until('comtraderViewer.S.live.dt === 1 / 2000 && comtraderViewer.S.live.size > 500', 30000);
+      check(again, 'the program starts again: the page follows the new run' + (again ? '' : ' ' + JSON.stringify(await L('({dt: L.dt, size: L.size, state: L.state, quiet: performance.now() - L.heard, gone: !!L.gone, running: L.running, run: L.info.run, next: L.next})')) + ' | ' + await text('live') + ' | ' + await text('status')));
+      check((await L('L.first === 0 && L.rec.t1 < 3.1')), 'from its own beginning');
+
+      // ---- a continuous run that has been going for thirty days (frame numbers past 2^32)
+      run2.kill();
+      const OLD = 2592000, K0 = OLD * 4000;
+      const run3 = spawn(writer, [ring, '4000', '8', '1.5', '50', String(OLD)], { stdio: 'inherit' });
+      procs.push(run3);
+      const longRun = await until('comtraderViewer.S.live.dt === 1 / 4000 && comtraderViewer.S.live.next > ' + (K0 + 2000), 10000);
+      check(longRun, 'a run thirty days old: the page follows it' + (longRun ? '' : ' ' + JSON.stringify(await L('({dt: L.dt, next: L.next, first: L.first, size: L.size})')) + ' | ' + await text('live')));
+      const far = await L('(() => { const c = L.cols[0], k = c.size - 50, t = c.start + k / c.rate; return { v: c.data[k], want: 187794 * Math.cos(2 * Math.PI * 50 * t), first: L.first, next: L.next, size: L.size, t1: L.rec.t1, view: S.view }; })()');
+      check(far.first >= K0 - 16384 && far.first + far.size === far.next && Math.abs(far.v - far.want) < 1e-3 * 187794, 'from what the ring still holds on, none lost, the writer\'s values at frame ' + far.next);
+      check(far.t1 > OLD && Math.abs(far.view[1] - far.t1) < 0.05 && Math.abs(far.view[1] - far.view[0] - 0.2) < 1e-6, 'its time is the run\'s: the window ends at ' + far.view[1].toFixed(3) + ' s');
+      check(await until('/^live\\s+720:00:0\\d\\.\\d$/.test(document.getElementById("live").textContent)', 5000), 'said as a clock: ' + await text('live'));
+      const sw3 = await L('({sweep: L.sweep, by: L.trigBy, tref: L.tref})');
+      check(sw3.sweep === 'trig' && sw3.by === 'BUS1.a.v' && Math.abs((sw3.tref - 0.015) / 0.02 - Math.round((sw3.tref - 0.015) / 0.02)) < 1e-2, 'and triggered there as at the start: ' + sw3.tref.toFixed(6) + ' s');
+      await shot('long');
+      await until('comtraderViewer.S.live.rec.t1 > ' + (OLD + 2.1), 10000);
+      await b.keys([' ']);
+      check(await until('comtraderViewer.S.live.frozen && comtraderViewer.S.records.get("bench") && !comtraderViewer.S.records.get("bench").live', 10000), 'frozen: a record of that stretch');
+      const fz3 = await L('(() => { const r = S.records.get("bench"); return { fault: r.analysis && r.analysis.fault && r.analysis.fault.type, onset: r.analysis && r.analysis.onset && r.analysis.onset.t, cleared: r.analysis && r.analysis.clearing && r.analysis.clearing.t, t0: r.t0, t1: r.t1, said: r.said }; })()');
+      check(fz3.fault === 'AG' && Math.abs(fz3.onset - (OLD + 1.5)) < 0.003 && Math.abs(fz3.cleared - (OLD + 1.6)) < 0.006,
+        'the engine finds the fault at its time of the run: ' + fz3.fault + ' at ' + (fz3.onset || 0).toFixed(4) + ' s, cleared at ' + (fz3.cleared || 0).toFixed(4) + ' s' + (fz3.fault ? '' : ' ' + JSON.stringify(fz3)));
+      await b.eval('comtraderViewer.setView(' + (OLD + 1.4) + ', ' + (OLD + 1.75) + ')');
+      await wait(200);
+      const g3 = await L('({x0: S.geom.x0, x1: S.geom.x1, y: S.panels[1].y + S.panels[1].h / 2, view: S.view})');
+      const box3 = await b.json('(() => { const r = document.getElementById("plot").getBoundingClientRect(); return [r.left, r.top]; })()');
+      await b.click(box3[0] + g3.x0 + (OLD + 1.58 - g3.view[0]) / (g3.view[1] - g3.view[0]) * (g3.x1 - g3.x0), box3[1] + g3.y);
+      check(await until('document.querySelector("#readout tbody tr:nth-child(4) td:nth-child(7)").textContent !== ""'), 'a cursor there: the phasors come');
+      const row3 = await b.json('Array.from(document.querySelector("#readout tbody tr:nth-child(4)").cells).map(c => c.textContent.trim())');
+      check(Math.abs(Number(row3[6]) - 4200 / Math.SQRT2) < 3, 'the faulted phase, thirty days in: ' + row3[6] + ' A RMS');
+      await shot('long-frozen');
+      await b.eval('comtraderViewer.liveSave()');
+      const saved3 = await L('L.saved');
+      check(saved3 && /^bench_25919\d\d\.\d{3}s\.cff$/.test(saved3.name) && saved3.bytes > 6 * 4 * 4000 * 2, 'saved: ' + (saved3 ? saved3.name + ', ' + saved3.bytes + ' bytes' : 'nothing'));
+      // following again (a frozen page does not listen), the command ends
+      await b.keys([' ']);
+      await until('comtraderViewer.S.live.running', 5000);
+      live.srv.kill();
+      check(await until('/has stopped/.test(document.getElementById("status").textContent)', 10000), 'the command ended: the page keeps what it shows');
+      fs.rmSync(ring, { force: true });
+    }
+    check(b.log.filter((l) => /^error/.test(l)).length === 0, 'nothing in the browser\'s console' + (b.log.length ? ': ' + b.log.slice(0, 3).join('; ') : ''));
+  } finally {
+    await b.stop();
+    for (const p of procs) p.kill();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  console.log(failed === 0 ? 'all passed' : failed + ' FAILED');
+  process.exit(failed === 0 ? 0 : 1);
+})().catch((e) => { console.log('FAIL  ' + (e && e.stack ? e.stack : e)); process.exit(1); });

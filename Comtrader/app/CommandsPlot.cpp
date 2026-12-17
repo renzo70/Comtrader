@@ -8,6 +8,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -19,21 +20,10 @@
 #include "measure/Measure.hpp"
 #include "store/Store.hpp"
 
-#ifdef COMTRADER_HAS_PLOT
-#include <cairomm/cairomm.h>
-#include <cairo/cairo-ft.h>
-#include <cairo/cairo-pdf.h>
-#include <ctime>
-#include <ft2build.h>
-#include FT_FREETYPE_H
-
-// Fonts compiled into the binary (see CMake embed_font). Loading these via
-// FreeType bypasses fontconfig, so the rendered PDF is identical on every OS.
-extern const unsigned char kFontSans[];
-extern const std::size_t kFontSans_len;
-extern const unsigned char kFontMono[];
-extern const std::size_t kFontMono_len;
-#endif
+#include "draw/Canvas.hpp"
+// the fonts compiled into the binary: no system font is consulted, so a
+// figure is the same on every machine
+#include "draw/Embedded.hpp"
 
 namespace commands {
 
@@ -42,37 +32,7 @@ using cli::Args;
 using ctjson::Json;
 using namespace cmdutil;
 
-#ifdef COMTRADER_HAS_PLOT
 namespace {
-
-// Owns the FreeType faces and their cairo wrappers for the lifetime of a
-// render. cairo keeps a borrowed reference to each FT_Face (it does not copy
-// it), so a FontSet must outlive the surface it draws onto -- declare it before
-// the surface and it tears down in the correct (reverse) order.
-struct FontSet {
-    FT_Library lib = nullptr;
-    FT_Face ftSans = nullptr, ftMono = nullptr;
-    cairo_font_face_t* sans = nullptr;
-    cairo_font_face_t* mono = nullptr;
-    FontSet() {
-        if (FT_Init_FreeType(&lib)) throw std::runtime_error("FreeType init failed");
-        if (FT_New_Memory_Face(lib, kFontSans, static_cast<FT_Long>(kFontSans_len), 0, &ftSans))
-            throw std::runtime_error("failed to load bundled sans font");
-        if (FT_New_Memory_Face(lib, kFontMono, static_cast<FT_Long>(kFontMono_len), 0, &ftMono))
-            throw std::runtime_error("failed to load bundled mono font");
-        sans = cairo_ft_font_face_create_for_ft_face(ftSans, 0);
-        mono = cairo_ft_font_face_create_for_ft_face(ftMono, 0);
-    }
-    ~FontSet() {
-        if (sans) cairo_font_face_destroy(sans);
-        if (mono) cairo_font_face_destroy(mono);
-        if (ftSans) FT_Done_Face(ftSans);
-        if (ftMono) FT_Done_Face(ftMono);
-        if (lib) FT_Done_FreeType(lib);
-    }
-    FontSet(const FontSet&) = delete;
-    FontSet& operator=(const FontSet&) = delete;
-};
 
 // ISO 80000 style y-axis label "Quantity/unit". Map the common electrical
 // units to their quantity symbol; an unknown unit is shown on its own.
@@ -219,19 +179,61 @@ double jsonNumberAt(const std::string& file, const std::string& path_in) {
     return v->asDouble(0.0);
 }
 
-bool channelIsAnalog(const Json& meta, const std::string& ch) {
-    return (meta.getValue("analog") && meta.getValue("analog")->getValue(ch)) ||
-           (meta.getValue("derived") && meta.getValue("derived")->getValue(ch));
+// an analog or derived channel, or a sum of them (IAW+IAX)
+bool channelIsAnalog(const Json& meta, const std::string& ch) { return store::hasColumn(meta, ch); }
+
+// A signal of a spec that names a group ("P.v") is its members, one trace
+// each: labelled by the phase (A, B, C; "label" before it when given),
+// coloured by the phase unless the spec gives a colour.
+Json groupsInSpec(const Project& project, const Json& spec) {
+    const Json* axes = spec.getValue("axes");
+    if (axes == nullptr || !axes->isArray()) return spec;
+    static const char* const kPhase[3] = {"#C0392B", "#2E86C1", "#239B56"};
+    Json out = spec, all = Json::array();
+    for (const Json& aj : axes->arrayItems()) {
+        const Json* sigs = aj.getValue("signals");
+        if (!aj.isObject() || sigs == nullptr || !sigs->isArray()) { all.push(aj); continue; }
+        Json ax = aj, list = Json::array();
+        for (const Json& sj : sigs->arrayItems()) {
+            const std::string ref = sj.getString("ref", "");
+            std::vector<std::string> members;
+            ChannelRef r;
+            if (!ref.empty()) {
+                r = parseRef(project, ref);
+                if (!r.record.empty()) {
+                    try { members = groupMembers(metaFromStore(project, r.record), r.channel); } catch (const std::exception&) {}
+                }
+            }
+            if (members.empty()) { list.push(sj); continue; }
+            const Json meta = metaFromStore(project, r.record);
+            const Json* g = meta.getValue("groups")->getValue(r.channel);
+            const bool ac3 = g->getString("set", "") == "ac3";
+            const Json* m = g->getValue("channels");
+            for (const auto& item : m->objectItems()) {
+                const std::string ch = m->getString(item.first);
+                if (ch.empty()) continue;
+                std::string phase = item.first;
+                if (ac3) for (char& c : phase) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                Json one = sj;
+                one.put("ref", qualify(r.record, ch));
+                const std::string given = sj.getString("label", "");
+                one.put("label", given.empty() ? phase : given + " " + phase);
+                if (sj.getString("color", "").empty() && ac3 && phase.size() == 1 && phase[0] >= 'A' && phase[0] <= 'C')
+                    one.put("color", kPhase[phase[0] - 'A']);
+                list.push(one);
+            }
+        }
+        ax.put("signals", list);
+        all.push(ax);
+    }
+    out.put("axes", all);
+    return out;
 }
 
 }  // namespace
-#endif  // COMTRADER_HAS_PLOT
 
 int plot(const Args& args) {
     const bool json = args.json();
-#ifndef COMTRADER_HAS_PLOT
-    return cli::emit(cli::fail("plot support was not built (cairomm missing at build time)", "plot"), json);
-#else
     std::optional<Project> project = Project::discover();
     if (!project) {
         return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "plot"), json);
@@ -254,6 +256,7 @@ int plot(const Args& args) {
         const std::string spec_path = args.value("--spec", "");
         if (!spec_path.empty()) {
             spec = Json::parseObject(readFile(spec_path));
+            spec = groupsInSpec(*project, spec);
         } else {
             std::vector<std::string> tokens =
                 args.positionals({"-o", "--out", "--window", "--width", "--height", "--title", "--spec", "--preset", "--scale", "--ydigits", "--soe", "--ref-mark"});
@@ -499,6 +502,33 @@ int plot(const Args& args) {
                     // instrument transformer's secondary to its primary
                     if (const double g = sj.getDouble("gain", 1.0); g != 1.0)
                         for (double& v : t.col.values) v *= g;
+                    // "transform": "rms" -- the RMS of the last cycle (of the record's
+                    // frequency) at each sample: how a magnitude rises and falls,
+                    // without the wave; nothing before the first whole cycle
+                    if (const std::string tf = sj.getString("transform", ""); !tf.empty()) {
+                        if (tf != "rms") throw std::runtime_error("transform \"" + tf + "\": \"rms\" is the one there is");
+                        // the signal's "freq" when the record does not say it (a .pl4)
+                        const double f0 = sj.getDouble("freq", 0.0) > 0.0 ? sj.getDouble("freq", 0.0)
+                                                                           : fundamentalHz("", metaOf(rec));
+                        const std::size_t N = f0 > 0 && t.col.sample_rate > 0
+                                                  ? static_cast<std::size_t>(std::lround(t.col.sample_rate / f0)) : 0;
+                        if (N < 2 || t.col.values.size() < N)
+                            throw std::runtime_error(ref + ": too short for the RMS of a cycle");
+                        const std::vector<double>& x = t.col.values;
+                        std::vector<double> r(x.size(), std::numeric_limits<double>::quiet_NaN());
+                        double acc = 0.0;
+                        for (std::size_t i = 0; i < x.size(); ++i) {
+                            if (i % N == 0 && i >= N) {          // summed afresh once a cycle: no drift
+                                acc = 0.0;
+                                for (std::size_t k = i + 1 - N; k < i; ++k) acc += x[k] * x[k];
+                            } else if (i >= N) {
+                                acc -= x[i - N] * x[i - N];
+                            }
+                            acc += x[i] * x[i];
+                            if (i + 1 >= N) r[i] = std::sqrt(std::max(acc, 0.0) / static_cast<double>(N));
+                        }
+                        t.col.values = std::move(r);
+                    }
                     t.i0 = 0; t.i1 = t.col.values.size();
                     if (xcdf) {
                         std::vector<double> v;
@@ -805,9 +835,6 @@ int plot(const Args& args) {
         std::string out = args.value("-o", args.value("--out", "plot.pdf"));
         std::string ext = fs::path(out).extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-        // Declared before the surface so it outlives it (cairo borrows the FT
-        // faces until the surface is finalized).
-        FontSet fonts;
         const bool png = (ext == ".png");
         // PNG is raster, so render it supersampled (default 3x) to keep text and
         // thin lines crisp; PDF/SVG are vector and need no scaling. --scale tunes it.
@@ -817,32 +844,19 @@ int plot(const Args& args) {
             pngScale = sv.empty() ? 3.0 : std::strtod(sv.c_str(), nullptr);
             if (pngScale < 1.0) pngScale = 1.0;
         }
-        Cairo::RefPtr<Cairo::Surface> surface;
-        Cairo::RefPtr<Cairo::ImageSurface> image;
-        if (png) { image = Cairo::ImageSurface::create(Cairo::FORMAT_ARGB32, (int)(W * pngScale), (int)(H * pngScale)); surface = image; }
-        else if (ext == ".svg") surface = Cairo::SvgSurface::create(out, W, H);
-        else {
-            surface = Cairo::PdfSurface::create(out, W, H);
-            // The PDF carries its creation date, so the same figure differs
-            // run to run. SOURCE_DATE_EPOCH (the reproducible-builds
-            // convention) fixes it: the same data then give the same bytes.
-            if (const char* sde = std::getenv("SOURCE_DATE_EPOCH")) {
-                const std::time_t t = static_cast<std::time_t>(std::strtoll(sde, nullptr, 10));
-                if (const std::tm* u = std::gmtime(&t)) {
-                    char iso[32];
-                    std::strftime(iso, sizeof iso, "%Y-%m-%dT%H:%M:%SZ", u);
-                    cairo_pdf_surface_set_metadata(surface->cobj(), CAIRO_PDF_METADATA_CREATE_DATE, iso);
-                }
-            }
-        }
-        auto cr = Cairo::Context::create(surface);
+        // Drawn by draw::Context (no library); the PDF carries its creation
+        // date, SOURCE_DATE_EPOCH if set (the reproducible-builds convention):
+        // the same data then give the same bytes.
+        const draw::Format fmt = png ? draw::Format::Png : ext == ".svg" ? draw::Format::Svg : draw::Format::Pdf;
+        auto cr = std::make_unique<draw::Context>(fmt, png ? std::round(W * pngScale) : W,
+                                                  png ? std::round(H * pngScale) : H, draw::embeddedFonts());
         if (png) cr->scale(pngScale, pngScale);  // draw in points; pixels follow
         cr->set_source_rgb(1, 1, 1);
         cr->paint();
         // Proportional sans for text, monospaced for numbers (tabular digits
         // keep stacked tick values column-aligned). Switch with these helpers.
-        auto useSans = [&] { cairo_set_font_face(cr->cobj(), fonts.sans); };
-        auto useMono = [&] { cairo_set_font_face(cr->cobj(), fonts.mono); };
+        auto useSans = [&] { cr->set_font(draw::FontId::Sans); };
+        auto useMono = [&] { cr->set_font(draw::FontId::Mono); };
         useSans();
 
         // Resolve each analog axis's unit label up front (spec ylabel, else derived
@@ -958,7 +972,7 @@ int plot(const Args& args) {
             // Gutter = left pad + N digits + gap + the longest tick mark. Fixed
             // for a given digit budget, so two figures lay out identically.
             useMono(); cr->set_font_size(fTick);
-            Cairo::TextExtents ce; cr->get_text_extents("0", ce);
+            draw::TextExtents ce; cr->get_text_extents("0", ce);
             const double charW = ce.x_advance > 0 ? ce.x_advance : ce.width;
             useSans();
             double numW = ydigits * charW;
@@ -968,7 +982,7 @@ int plot(const Args& args) {
                 for (const LAxis& ax : axes) {
                     if (ax.type == "digital" || ax.analog.empty()) continue;
                     for (double v : axisTicks(ax)) {
-                        Cairo::TextExtents te; cr->get_text_extents(tickLabel(ax, v), te);
+                        draw::TextExtents te; cr->get_text_extents(tickLabel(ax, v), te);
                         numW = std::max(numW, te.x_advance);
                         if (ax.has_right) {
                             cr->get_text_extents(fmtTick(v * ax.ratio2 * ax.yscale2), te);
@@ -985,11 +999,11 @@ int plot(const Args& args) {
                 cr->set_font_size(fLab);
                 for (const LAxis& ax : axes) {
                     if (ax.ylabel.empty()) continue;
-                    Cairo::TextExtents te; cr->get_text_extents(ax.ylabel, te);
+                    draw::TextExtents te; cr->get_text_extents(ax.ylabel, te);
                     gL = std::max(gL, 0.3 * t + te.x_bearing + te.width + std::max(1.0, 0.4 * t));
                 }
                 useMono(); cr->set_font_size(fTick);
-                Cairo::TextExtents te; cr->get_text_extents(xlab, te);
+                draw::TextExtents te; cr->get_text_extents(xlab, te);
                 gL = std::max(gL, 0.3 * t + te.x_advance + 0.80 * t + 0.35 * t);
                 useSans();
             }
@@ -1022,7 +1036,7 @@ int plot(const Args& args) {
                 if (state != 0) out += ":" + fmt(seg) + "-" + fmt(s1);
                 d.spans = out;
                 useMono(); cr->set_font_size(fDig);
-                Cairo::TextExtents te; cr->get_text_extents(out, te);
+                draw::TextExtents te; cr->get_text_extents(out, te);
                 spanW = std::max(spanW, te.x_advance);
                 useSans();
             }
@@ -1035,8 +1049,8 @@ int plot(const Args& args) {
         const double avail = hdrR - L;
         const bool titleEmpty = title.empty();
         // Does the whole band fit on one line?
-        useMono(); cr->set_font_size(fTitle); Cairo::TextExtents tt; cr->get_text_extents(title, tt);
-        cr->set_font_size(fHead); Cairo::TextExtents ls, rs;
+        useMono(); cr->set_font_size(fTitle); draw::TextExtents tt; cr->get_text_extents(title, tt);
+        cr->set_font_size(fHead); draw::TextExtents ls, rs;
         cr->get_text_extents(srcLine, ls); cr->get_text_extents(tsLine, rs);
         const bool oneLine = titleEmpty || (ls.width + tt.width + rs.width + 4.0 * t) <= avail;
         const int factRows = facts.empty() ? 0 : (static_cast<int>(facts.size()) + factCols - 1) / factCols;
@@ -1059,7 +1073,7 @@ int plot(const Args& args) {
         if (!xmarks.empty()) {
             cr->set_font_size(fTick);
             for (const XMark& m : xmarks) {
-                Cairo::TextExtents te; cr->get_text_extents(m.label, te);
+                draw::TextExtents te; cr->get_text_extents(m.label, te);
                 xmBand = std::max(xmBand, te.x_advance);
             }
             xmBand += 0.6 * t;
@@ -1081,7 +1095,7 @@ int plot(const Args& args) {
         // to fit (down to a floor) rather than overflow/overlap.
         useMono();
         auto fitSize = [&](const std::string& s, double base, double maxw) {
-            cr->set_font_size(base); Cairo::TextExtents e; cr->get_text_extents(s, e);
+            cr->set_font_size(base); draw::TextExtents e; cr->get_text_extents(s, e);
             return (e.width <= maxw || e.width <= 0) ? base : std::max(0.8 * t, base * maxw / e.width);
         };
         if (!showHeader) {
@@ -1091,7 +1105,7 @@ int plot(const Args& args) {
             // Shrink the side items so source (left) + time (right) never collide.
             const double pf = fitSize(srcLine + "      " + tsLine, fHead, avail);
             cr->set_font_size(pf); cr->set_source_rgb(0.4, 0.4, 0.4);
-            Cairo::TextExtents re; cr->get_text_extents(tsLine, re);
+            draw::TextExtents re; cr->get_text_extents(tsLine, re);
             cr->move_to(areaL, by); cr->show_text(srcLine);
             cr->move_to(hdrR - re.width, by); cr->show_text(tsLine);
             if (!titleEmpty) {
@@ -1105,7 +1119,7 @@ int plot(const Args& args) {
             // Provenance line: shrink so source (left) and time (right) never collide.
             const double pf = fitSize(srcLine + "    " + tsLine, fHead, avail);
             cr->set_font_size(pf); cr->set_source_rgb(0.4, 0.4, 0.4);
-            Cairo::TextExtents re; cr->get_text_extents(tsLine, re);
+            draw::TextExtents re; cr->get_text_extents(tsLine, re);
             cr->move_to(areaL, 4.2 * t); cr->show_text(srcLine);
             cr->move_to(hdrR - re.width, 4.2 * t); cr->show_text(tsLine);
         }
@@ -1137,7 +1151,7 @@ int plot(const Args& args) {
                 std::vector<double> w(factCols, 0.0);
                 for (int c = 0; c < factCols; ++c)
                     for (const std::string& l : lines[c]) {
-                        Cairo::TextExtents te; cr->get_text_extents(l, te);
+                        draw::TextExtents te; cr->get_text_extents(l, te);
                         w[c] = std::max(w[c], te.x_advance);
                     }
                 return w;
@@ -1189,7 +1203,7 @@ int plot(const Args& args) {
                 cr->move_to(x, ai == 0 ? ay0 : drawTop); cr->line_to(x, ay1); cr->stroke();
                 if (ai != 0 || m.label.empty()) continue;
                 cr->set_font_size(fTick); useSans();
-                Cairo::TextExtents te; cr->get_text_extents(m.label, te);
+                draw::TextExtents te; cr->get_text_extents(m.label, te);
                 cr->save();
                 cr->move_to(x + 0.35 * te.height, ay0 - 0.3 * t);
                 cr->rotate(-std::numbers::pi / 2.0);
@@ -1220,7 +1234,7 @@ int plot(const Args& args) {
                     // Ruler style shows every tick value (including the leftmost):
                     // "t/unit" no longer sits here, it moves to the left gutter below.
                     const std::string s = fmtTick(xt[k]);
-                    Cairo::TextExtents te; cr->get_text_extents(s, te);
+                    draw::TextExtents te; cr->get_text_extents(s, te);
                     // A value centred on its tick, except where that would run
                     // past the box: the last one is then flush with the right
                     // edge, so the figure needs no margin for it (and the box
@@ -1238,7 +1252,7 @@ int plot(const Args& args) {
                 // on the baseline of the x-tick values, and in the column of the
                 // y-tick values (against the ruler when those are)
                 const std::string tl = xlab;
-                Cairo::TextExtents tle; cr->get_text_extents(tl, tle);
+                draw::TextExtents tle; cr->get_text_extents(tl, tle);
                 cr->move_to(tickRight ? ax0 - 0.80 * t - 0.35 * t - tle.x_advance : mL + 0.3 * t, ay1 + 1.1 * t);
                 cr->show_text(tl);
             }
@@ -1289,7 +1303,7 @@ int plot(const Args& args) {
                     cr->move_to(ax0 + 0.5 * t, labY); cr->show_text(d.label);
                     if (!d.spans.empty()) {
                         useMono(); cr->set_font_size(fDig); cr->set_source_rgb(0.25, 0.25, 0.25);
-                        Cairo::TextExtents se; cr->get_text_extents(d.spans, se);
+                        draw::TextExtents se; cr->get_text_extents(d.spans, se);
                         cr->move_to(ax1 + 0.4 * t, yc - (se.y_bearing + se.height / 2.0));
                         cr->show_text(d.spans);
                         useSans();
@@ -1303,7 +1317,7 @@ int plot(const Args& args) {
                 const double fy0 = FY(ax.ymin), fy1 = FY(ax.ymax);
                 // clipped a few axis heights past the box: a value far outside
                 // ylim (a ratio whose divisor falls to zero) would otherwise
-                // overflow Cairo's fixed-point coordinates and erase the trace
+                // reach coordinates no viewer draws (Cairo's fixed point erased the trace)
                 auto AY = [&](double v) {
                     const double y = ay1 - (FY(v) - fy0) / (fy1 - fy0) * (ay1 - drawTop);
                     const double span = 4.0 * (ay1 - drawTop);
@@ -1336,7 +1350,7 @@ int plot(const Args& args) {
                             cr->move_to(ax0, y); cr->line_to(ax1, y); cr->stroke();
                         }
                         const std::string s = tickLabel(ax, v);
-                        Cairo::TextExtents te; cr->get_text_extents(s, te);
+                        draw::TextExtents te; cr->get_text_extents(s, te);
                         cr->set_source_rgb(colL.r, colL.g, colL.b);
                         cr->move_to(tickRight ? ax0 - tMaj - 0.35 * t - te.x_advance : labelX,
                                     y - (te.y_bearing + te.height / 2.0));
@@ -1346,7 +1360,7 @@ int plot(const Args& args) {
                             // the same tick, read on the right: a mark outside the
                             // box and the value RIGHT-aligned in the right gutter
                             const std::string s2 = fmtTick(v * ax.ratio2 * ax.yscale2);
-                            Cairo::TextExtents t2; cr->get_text_extents(s2, t2);
+                            draw::TextExtents t2; cr->get_text_extents(s2, t2);
                             cr->set_line_width(lw);
                             cr->move_to(ax1, y); cr->line_to(ax1 + tMaj, y); cr->stroke();
                             cr->move_to(tickRight ? ax1 + tMaj + 0.35 * t : W - mR - 0.3 * t - t2.x_advance,
@@ -1394,7 +1408,7 @@ int plot(const Args& args) {
                         }
                         cr->set_source_rgb(0.2, 0.2, 0.2);
                         const std::string s = fmtTick(v * ax.yscale);
-                        Cairo::TextExtents te; cr->get_text_extents(s, te);
+                        draw::TextExtents te; cr->get_text_extents(s, te);
                         // Rotated 90deg (reads bottom-to-top): the left margin then equals
                         // the text *height* (constant), not its width -- so the figure's
                         // geometry no longer depends on how many digits a value has.
@@ -1434,7 +1448,7 @@ int plot(const Args& args) {
                         cr->set_source_rgb(0.3 * c.r, 0.3 * c.g, 0.3 * c.b);
                         cr->move_to(ax1, l.y); cr->line_to(ax1 + 0.4 * t, l.y);
                         cr->line_to(ax1 + 0.7 * t, l.ty); cr->stroke();
-                        Cairo::TextExtents te; cr->get_text_extents(l.b->label, te);
+                        draw::TextExtents te; cr->get_text_extents(l.b->label, te);
                         cr->move_to(ax1 + 0.9 * t, l.ty - (te.y_bearing + te.height / 2.0));
                         cr->show_text(l.b->label);
                     }
@@ -1467,7 +1481,7 @@ int plot(const Args& args) {
                     cr->set_source_rgb(t.color.r, t.color.g, t.color.b); cr->set_line_width(t.width * lw);
                     // a mitred corner of a thick trace reaches past the sample, up to ten
                     // half widths: a sharp peak would be drawn higher than it is
-                    cairo_set_line_join(cr->cobj(), CAIRO_LINE_JOIN_ROUND);
+                    cr->set_line_join(draw::Join::Round);
                     // Per-trace dash: a dashed/dotted reference under a solid
                     // result reads at any zoom (overlay comparisons).
                     if (t.dash == "dashed")
@@ -1538,7 +1552,7 @@ int plot(const Args& args) {
                     }
                     cr->stroke();
                     cr->unset_dash();
-                    cairo_set_line_join(cr->cobj(), CAIRO_LINE_JOIN_MITER);
+                    cr->set_line_join(draw::Join::Miter);
                 }
                 cr->restore();
                 // Horizontal legend on a single line at the top-right of the box
@@ -1552,7 +1566,7 @@ int plot(const Args& args) {
                     // (several curves that one entry already names).
                     for (const LTrace& tr : (ax.has_legend ? ax.legend : ax.analog)) {
                         if (tr.label.empty()) continue;
-                        Cairo::TextExtents te; cr->get_text_extents(tr.label, te);
+                        draw::TextExtents te; cr->get_text_extents(tr.label, te);
                         total += markerW + mtGap + te.width + lgap;
                     }
                     total -= lgap;  // no trailing gap
@@ -1560,7 +1574,7 @@ int plot(const Args& args) {
                     double lx = ax1 - 0.9 * t - total;
                     for (const LTrace& tr : (ax.has_legend ? ax.legend : ax.analog)) {
                         if (tr.label.empty()) continue;
-                        Cairo::TextExtents te; cr->get_text_extents(tr.label, te);
+                        draw::TextExtents te; cr->get_text_extents(tr.label, te);
                         cr->set_source_rgb(tr.color.r, tr.color.g, tr.color.b);
                         const double my = ly - 0.33 * t, mx = lx + 0.5 * markerW, mr = 0.30 * fTick;
                         if (tr.marker == "dot") {
@@ -1609,13 +1623,13 @@ int plot(const Args& args) {
                 if (ax.has_right)
                     for (const LTrace& tr : ax.analog)
                         if (!tr.right) { cr->set_source_rgb(tr.color.r, tr.color.g, tr.color.b); break; }
-                Cairo::TextExtents te; cr->get_text_extents(ax.ylabel, te);
+                draw::TextExtents te; cr->get_text_extents(ax.ylabel, te);
                 // Keep a clear gap (>= ~1px) between the label and the axis line.
                 cr->move_to(ax0 - te.x_bearing - te.width - std::max(1.0, 0.4 * t), laby);
                 cr->show_text(ax.ylabel);
             } else if (!ax.ylabel.empty()) {
                 cr->set_source_rgb(0.3, 0.3, 0.3); cr->set_font_size(fLab);
-                Cairo::TextExtents te; cr->get_text_extents(ax.ylabel, te);
+                draw::TextExtents te; cr->get_text_extents(ax.ylabel, te);
                 cr->move_to(labx, laby); cr->show_text(ax.ylabel);
                 labx += te.width + 0.9 * t;
             }
@@ -1677,7 +1691,7 @@ int plot(const Args& args) {
             }
             double sx = areaL;
             auto tok = [&](const std::string& s, RGB c) {
-                Cairo::TextExtents te; cr->get_text_extents(s, te);
+                draw::TextExtents te; cr->get_text_extents(s, te);
                 cr->set_source_rgb(c.r, c.g, c.b); cr->move_to(sx, soeBandY); cr->show_text(s);
                 sx += te.x_advance;
             };
@@ -1688,19 +1702,26 @@ int plot(const Args& args) {
             }
         }
 
-        if (png) image->write_to_png(out);
-        else cr->show_page();
+        cr->write(out);
 
         Json response = cli::ok();
         response.put("output", out);
         response.put("axes", static_cast<double>(axes.size()));
+        // what each axis draws: its traces by their labels (a group, one a phase)
+        Json drawn = Json::array();
+        for (const LAxis& ax : axes) {
+            Json names = Json::array();
+            for (const LTrace& t : ax.analog) names.push(t.label);
+            for (const LDig& d : ax.digital) names.push(d.label);
+            drawn.push(names);
+        }
+        response.put("traces", drawn);
         if (json) return cli::emit(response, true);
         std::cout << "wrote " << out << " (" << axes.size() << " axes)\n";
         return 0;
     } catch (const std::exception& ex) {
         return cli::emit(cli::fail(ex.what(), "plot"), json);
     }
-#endif  // COMTRADER_HAS_PLOT
 }
 
 }  // namespace commands

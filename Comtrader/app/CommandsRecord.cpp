@@ -240,7 +240,13 @@ int open(const Args& args) {
     const bool json = args.json();
     std::optional<Project> project = Project::discover();
     if (!project) {
-        return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "open"), json);
+        // the first record makes the project: no init needed before it
+        try {
+            project = Project::create(fs::current_path());
+        } catch (const std::exception& ex) {
+            return cli::emit(cli::fail(ex.what(), "open"), json);
+        }
+        if (!json) std::cout << "Initialized empty comtrader project in " << project->dir().string() << '\n';
     }
 
     const std::vector<std::string> files = args.positionals({"--as", "--dtype"});

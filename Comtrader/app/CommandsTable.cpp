@@ -82,11 +82,8 @@ double valueAt(const Series& s, double t, bool& ok) {
     return ok ? s.col.values[static_cast<std::size_t>(idx)] : 0.0;
 }
 
-bool isAnalog(const Json& meta, const std::string& channel) {
-    if (const Json* a = meta.getValue("analog"); a && a->getValue(channel)) return true;
-    if (const Json* d = meta.getValue("derived"); d && d->getValue(channel)) return true;
-    return false;
-}
+// an analog or derived channel, or a sum of them (IAW+IAX)
+bool isAnalog(const Json& meta, const std::string& channel) { return store::hasColumn(meta, channel); }
 
 }  // namespace
 

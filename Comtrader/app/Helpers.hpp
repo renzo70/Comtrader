@@ -2,6 +2,7 @@
 #define COMTRADER_APP_HELPERS_HPP
 
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -67,9 +68,27 @@ inline Json metaFromStore(const app::Project& project, const std::string& record
     return Json::parseObject(readFile(path));
 }
 
+// The channels a group of a record stands for, in its order (a CTP run's
+// "P.v" -> P.a.v, P.b.v, P.c.v; DESIGN 5.3); empty when the record has no
+// group of that name, or has a channel of that name itself.
+inline std::vector<std::string> groupMembers(const Json& meta, const std::string& name) {
+    std::vector<std::string> out;
+    for (const char* kind : {"analog", "digital"})
+        if (const Json* m = meta.getValue(kind); m != nullptr && m->contains(name)) return out;
+    if (const Json* d = meta.getValue("digital"); d != nullptr)
+        if (const Json* c = d->getValue("channels"); c != nullptr && c->contains(name)) return out;
+    const Json* gs = meta.getValue("groups");
+    const Json* g = gs != nullptr ? gs->getValue(name) : nullptr;
+    const Json* m = g != nullptr ? g->getValue("channels") : nullptr;
+    if (m != nullptr && m->isObject())
+        for (const auto& item : m->objectItems())
+            if (const std::string c = m->getString(item.first); !c.empty()) out.push_back(c);
+    return out;
+}
+
 // A channel reference "REC.CH": the record, a dot, the channel (r.VA), as in
 // object.member paths. The old "REC:CH" is still read. The channel's own
-// name may hold dots and colons (V:B1.a), so what is before the first
+// name may hold dots and colons (P.a.v), so what is before the first
 // separator is a record only if a record of that name exists; a name that is a
 // prefix of another (relay, relay2) is resolved by the longest match.
 struct ChannelRef {
@@ -123,17 +142,54 @@ inline bool splitRef(const app::Project& project, const std::string& token, Chan
     return true;
 }
 
+// A sum of channels, "IAW+IAX" (store::readColumn), is of one record: named
+// once, "REC.IAW+IAX"; a term that names it again ("REC.IAW+REC.IAX") loses
+// the name, one of another record is refused.
+inline void oneRecordSum(const app::Project& project, ChannelRef& r) {
+    if (r.channel.find('+') == std::string::npos) return;
+    std::string joined;
+    std::size_t from = 0;
+    while (true) {
+        const std::size_t at = r.channel.find('+', from);
+        std::string term = r.channel.substr(from, at == std::string::npos ? std::string::npos : at - from);
+        ChannelRef t;
+        if (splitRef(project, term, t)) {
+            if (t.record != r.record)
+                throw std::runtime_error("a sum is of channels of one record: " + r.record + "." + r.channel);
+            term = t.channel;
+        }
+        joined += (joined.empty() ? "" : "+") + term;
+        if (at == std::string::npos) break;
+        from = at + 1;
+    }
+    r.channel = joined;
+}
+
 // "REC.CH", or "CH" against the active record. With no active record, what is
 // before the first separator is taken as the record (and fails later by name).
 inline ChannelRef parseRef(const app::Project& project, const std::string& token) {
     ChannelRef r;
-    if (splitRef(project, token, r)) return r;
-    const std::string active = activeRecord(project);
-    if (active.empty()) {
+    if (!splitRef(project, token, r)) {
+        const std::string active = activeRecord(project);
         const auto pos = token.find_first_of(".:");
-        if (pos != std::string::npos) return {token.substr(0, pos), token.substr(pos + 1)};
+        if (active.empty() && pos != std::string::npos) r = {token.substr(0, pos), token.substr(pos + 1)};
+        else r = {active, token};
     }
-    return {active, token};
+    oneRecordSum(project, r);
+    return r;
+}
+
+// The record's entry of an analog channel (its unit, its ratio); of a sum,
+// that of its first term. Null for a name that is not one.
+inline const Json* analogEntry(const Json& meta, const std::string& channel) {
+    const Json* analog = meta.getValue("analog");
+    if (analog == nullptr) return nullptr;
+    if (const Json* e = analog->getValue(channel)) return e;
+    try {
+        return analog->getValue(store::sumTerms(meta, channel).front());
+    } catch (const std::exception&) {
+        return nullptr;
+    }
 }
 
 // Is `token` (REC.CH, REC:CH or a bare CH) this channel of this record?
@@ -248,7 +304,22 @@ inline std::vector<std::pair<std::string, std::string>> expandRefs(
             }
         }
     }
-    return out;
+    for (auto& [rec, ch] : out) {
+        ChannelRef r{rec, ch};
+        oneRecordSum(project, r);
+        ch = r.channel;
+    }
+    // a group stands for its members (P.v: P.a.v, P.b.v, P.c.v)
+    std::vector<std::pair<std::string, std::string>> each;
+    for (const auto& [rec, ch] : out) {
+        std::vector<std::string> members;
+        if (!rec.empty()) {
+            try { members = groupMembers(metaFromStore(project, rec), ch); } catch (const std::exception&) {}
+        }
+        if (members.empty()) each.emplace_back(rec, ch);
+        for (const std::string& m : members) each.emplace_back(rec, m);
+    }
+    return each;
 }
 
 // A list "REC.A,B,C" as fully qualified references (REC.A, REC.B, REC.C).
@@ -282,6 +353,68 @@ inline std::string isoFromEpoch(double e) {
     std::snprintf(b, sizeof(b), "%04d-%02d-%02d %02d:%02d:%02d.%06d", tm.tm_year + 1900,
                   tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, us);
     return b;
+}
+
+// The multiplier of a unit's SI prefix: kV -> 1e3, mA -> 1e-3, V -> 1.
+inline double unitPrefix(const std::string& unit) {
+    if (unit.size() < 2) return 1.0;
+    switch (unit[0]) {
+        case 'k': return 1e3;
+        case 'M': return 1e6;
+        case 'm': return 1e-3;
+        case 'u': return 1e-6;
+        default: return 1.0;
+    }
+}
+
+// "MAG,DEG" (or "MAG": at 0 degrees) as a complex number.
+inline std::complex<double> polarOf(const std::string& text, const char* flag) {
+    const std::vector<std::string> p = splitCsv(text);
+    if (p.empty() || p.size() > 2) throw std::runtime_error(std::string(flag) + " takes MAG,DEG");
+    return std::polar(std::stod(p[0]), (p.size() > 1 ? std::stod(p[1]) : 0.0) * 3.14159265358979323846 / 180.0);
+}
+
+// The mutual factor of a line on the same towers, k0m = Z0m / (3 Z1): given
+// (--k0m MAG,DEG), or from the lines' --z0m and --z1. False when neither.
+inline bool mutualFactor(const std::string& k0m_arg, const std::string& z0m_arg, const std::string& z1_arg,
+                         std::complex<double>& k0m) {
+    if (!k0m_arg.empty()) {
+        k0m = polarOf(k0m_arg, "--k0m");
+        return true;
+    }
+    if (z0m_arg.empty()) return false;
+    if (z1_arg.empty()) throw std::runtime_error("--z0m goes with --z1 (k0m = Z0m / (3 Z1)); or give --k0m MAG,DEG");
+    k0m = polarOf(z0m_arg, "--z0m") / (3.0 * polarOf(z1_arg, "--z1"));
+    return true;
+}
+
+// --parallel: the residual current of the line on the same towers, as one
+// channel ("IN2") or its three phases ("IA2,IB2,IC2"), which are added. One
+// channel name (a sum, for three) of one record.
+inline ChannelRef parallelRef(const app::Project& project, const std::string& arg) {
+    const std::vector<std::string> refs = qualifiedList(project, arg);
+    if (refs.size() != 1 && refs.size() != 3)
+        throw std::runtime_error("--parallel takes the other line's residual current (IN2), or its three phases (IA2,IB2,IC2)");
+    ChannelRef out = parseRef(project, refs[0]);
+    for (std::size_t k = 1; k < refs.size(); ++k) {
+        const ChannelRef r = parseRef(project, refs[k]);
+        if (r.record != out.record) throw std::runtime_error("--parallel: the three phases are of one record");
+        out.channel += "+" + r.channel;
+    }
+    return out;
+}
+
+// What takes a channel's values to primary units with no prefix (V, A): its
+// unit's prefix, and its ratio if the record holds secondary values.
+inline double toPrimary(const Json& meta, const std::string& channel, const std::string& unit) {
+    double f = unitPrefix(unit);
+    if (const Json* e = analogEntry(meta, channel))
+        if (const Json* ct = e->getValue("comtrade")) {
+            const std::string ps = ct->getString("ps", "");
+            const double pr = ct->getDouble("primary", 1.0), se = ct->getDouble("secondary", 1.0);
+            if ((ps == "S" || ps == "s") && pr > 0 && se > 0) f *= pr / se;
+        }
+    return f;
 }
 
 // Convert a project-time window to sample indices of `col`.

@@ -1,0 +1,153 @@
+// The web page's engine, under node: the same answers as the command.
+//
+//     node tests/engine.js build-wasm/comtrader_engine.js examples build/comtrader
+//
+// Runs commands in the WebAssembly module on the examples' records and holds
+// what they print against the native command's; reads channels and their
+// envelopes and holds them against the samples themselves.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const [engineJs, examples, native] = process.argv.slice(2).map((p) => path.resolve(p));
+const Comtrader = require(path.resolve(__dirname, '../web/engine.js'));
+const ComtraderEngine = require(engineJs);
+
+let failed = 0;
+function check(ok, what) {
+  if (!ok) failed++;
+  console.log((ok ? 'ok    ' : 'FAIL  ') + what);
+}
+
+// Two JSON values, numbers within a relative 1e-9 (the two builds' math
+// libraries differ in the last bit of a sine).
+function same(a, b, where, out) {
+  if (typeof a === 'number' && typeof b === 'number') {
+    const tol = 1e-9 * Math.max(Math.abs(a), Math.abs(b)) + 1e-12;
+    if (!(Math.abs(a - b) <= tol) && !(Number.isNaN(a) && Number.isNaN(b))) out.push(where + ': ' + a + ' / ' + b);
+  } else if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) out.push(where + ': ' + a.length + ' / ' + b.length + ' items');
+    else a.forEach((x, i) => same(x, b[i], where + '[' + i + ']', out));
+  } else if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const ka = Object.keys(a).sort(), kb = Object.keys(b).sort();
+    if (ka.join() !== kb.join()) out.push(where + ': keys ' + ka.join() + ' / ' + kb.join());
+    else ka.forEach((k) => same(a[k], b[k], where + '.' + k, out));
+  } else if (a !== b) {
+    out.push(where + ': ' + JSON.stringify(a) + ' / ' + JSON.stringify(b));
+  }
+  return out;
+}
+
+function nativeJson(args, cwd) {
+  let text;
+  try {
+    text = execFileSync(native, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch (e) {
+    text = e.stdout || '';
+  }
+  return JSON.parse(text.trim().split('\n').pop());
+}
+
+(async () => {
+  const ct = await Comtrader.create(ComtraderEngine);
+  const put = (file) => ct.writeFile('/in/' + path.basename(file), fs.readFileSync(file));
+
+  // ---- commands on files: the same JSON as the native command
+  const sel = path.join(examples, '1-comtrade/sel421_ag_fault');
+  put(sel + '.cfg');
+  put(sel + '.dat');
+  const pl4 = path.join(examples, '3-pl4/psrc074.pl4');
+  put(pl4);
+  const cases = [
+    [['analyze', 'sel421_ag_fault.cfg', '--json'], 'analyze on a COMTRADE file'],
+    [['analyze', 'sel421_ag_fault.cfg', '--z1', '40,80', '--z0', '120,75', '--json'], 'analyze with the line'],
+    [['channels', 'sel421_ag_fault.cfg', '--json'], 'channels'],
+    [['soe', 'sel421_ag_fault.cfg', '--json'], 'soe'],
+    [['analyze', 'psrc074.pl4', '--freq', '60', '--json'], 'analyze on a .pl4'],
+    [['analyze', 'psrc074.pl4', '--json'], 'analyze on a .pl4 with no frequency (an error)'],
+    [['nosuch', '--json'], 'an unknown command'],
+  ];
+  const cev = fs.readdirSync(path.join(examples, '5-sel-cev')).find((f) => /\.cev$/i.test(f));
+  if (cev) {
+    put(path.join(examples, '5-sel-cev', cev));
+    cases.push([['analyze', cev, '--json'], 'analyze on a .cev']);
+    cases.push([['soe', cev, '--json'], 'soe on a .cev']);
+  }
+  ct.chdir('/in');
+  for (const [args, what] of cases) {
+    const here = ct.run(args);
+    const dir = /psrc/.test(args[1] || '') ? path.dirname(pl4) : /\.cev$/i.test(args[1] || '') ? path.join(examples, '5-sel-cev') : path.dirname(sel);
+    const there = nativeJson(args, dir);
+    const diff = here.json ? same(here.json, there, '', []) : ['no JSON: ' + here.out + here.err];
+    check(diff.length === 0, what + (diff.length ? ': ' + diff.slice(0, 3).join('; ') : ''));
+  }
+  check(ct.list('/tmp').length === 0, 'the commands on files leave nothing in /tmp');
+
+  // ---- a project, in the engine's memory
+  ct.chdir('/work');
+  check(ct.run(['init']).code === 0, 'init');
+  check(ct.run(['open', '/in/sel421_ag_fault.cfg', '--as', 'sel']).code === 0, 'open');
+  const status = ct.ask(['status']);
+  check(status.records && Object.keys(status.records).join() === 'sel', 'status names the record');
+  const a = ct.ask(['analyze', 'sel']);
+  const r = a.records.sel;
+  check(r.fault.type === 'AG' && Math.abs(r.onset.t - 0.0925) < 1e-9 && Math.abs(r.clearing.t - 0.1865) < 1e-4,
+        'analyze in the project: AG, 0.0925 s, cleared 0.1865 s');
+
+  // ---- a channel: its samples and its envelope
+  const ia = ct.column('sel', 'IAW');
+  check(ia.size > 0 && ia.rate === 2000 && ia.unit === 'A', 'column: ' + ia.size + ' samples at ' + ia.rate + ' Hz, ' + ia.unit);
+  const x = Array.from(ct.samples(ia));
+  const stats = ct.ask(['stats', 'sel.IAW']);
+  const peak = x.reduce((p, v) => Math.max(p, Math.abs(v)), 0);
+  const s = JSON.stringify(stats);
+  check(s.indexOf(String(peak).slice(0, 8)) >= 0, 'the samples\' peak is the one stats gives (' + peak.toFixed(3) + ')');
+  const t = (i) => ia.start + i / ia.rate;
+  let bad = 0, tried = 0;
+  for (const [t0, t1, n] of [[t(0), t(ia.size), 100], [t(0), t(ia.size), 7], [t(-50), t(ia.size + 50), 333],
+                             [t(100.3), t(480.7), 40], [t(200), t(210), 50], [0.09, 0.2, 1200]]) {
+    const env = ct.envelope(ia, t0, t1, n);
+    const a0 = (t0 - ia.start) * ia.rate, b0 = (t1 - ia.start) * ia.rate, w = (b0 - a0) / n;   // in samples
+    for (let k = 0; k < n; k++) {
+      const first = (pos) => Math.min(ia.size, Math.max(0, Math.ceil(pos)));
+      const i0 = first(a0 + k * w), i1 = first(a0 + (k + 1) * w);
+      let lo = Infinity, hi = -Infinity;
+      for (let i = Math.max(0, i0 - 1); i < i1; i++) { lo = Math.min(lo, x[i]); hi = Math.max(hi, x[i]); }
+      tried++;
+      if (i1 <= i0) { if (!Number.isNaN(env.data[2 * k]) || !Number.isNaN(env.data[2 * k + 1])) bad++; continue; }
+      if (env.data[2 * k] !== Math.fround(lo) || env.data[2 * k + 1] !== Math.fround(hi)) bad++;
+    }
+  }
+  check(bad === 0, 'the envelope is the least and the greatest of each column (' + tried + ' columns)');
+  const sum = ct.column('sel', 'IAW+IAX'), iax = ct.column('sel', 'IAX');
+  const xs = ct.samples(sum), xw = ct.samples(ia), xx = ct.samples(iax);
+  let off = 0;
+  for (let i = 0; i < sum.size; i++) off = Math.max(off, Math.abs(xs[i] - (xw[i] + xx[i])));
+  check(sum.size === ia.size && off < 1e-9, 'a sum of channels, sample by sample');
+  check(ct.column('sel', 'IAW').id === ia.id, 'a channel read twice is kept once');
+
+  // ---- what cannot be done says so, and the engine goes on
+  let said = '';
+  try { ct.column('sel', 'NOPE'); } catch (e) { said = e.message; }
+  check(/NOPE/.test(said), 'an unknown channel: ' + said.slice(0, 60));
+  try { ct.column('nosuch', 'IAW'); said = ''; } catch (e) { said = e.message; }
+  check(said !== '', 'an unknown record: ' + said.slice(0, 60));
+  ct.writeFile('/in/alone.cfg', fs.readFileSync(sel + '.cfg'));
+  const alone = ct.run(['analyze', '/in/alone.cfg', '--json']);
+  check(alone.code !== 0 && !ct.dead, 'a .cfg with no .dat is refused: ' + ((alone.json && alone.json.error) || alone.err).slice(0, 70));
+  ct.writeFile('/in/junk.cfg', new TextEncoder().encode('this is not a record\n'));
+  ct.writeFile('/in/junk.dat', new Uint8Array(10));
+  const junk = ct.run(['analyze', '/in/junk.cfg', '--json']);
+  check(junk.code !== 0 && !ct.dead, 'a file that is no record is refused: ' + ((junk.json && junk.json.error) || junk.err).slice(0, 70));
+  const loc = ct.run(['locate', '--json']);
+  check(loc.code !== 0 && /not in the web build/.test(loc.json.error), 'locate is not in the web build');
+  let again = true;
+  for (let k = 0; k < 100 && again; k++) again = ct.run(['analyze', 'sel', '--json']).json.records.sel.fault.type === 'AG';
+  check(again, 'a hundred commands in a row');
+  ct.forget();
+  check(ct.column('sel', 'IAW').size === ia.size, 'forget, and read again');
+
+  console.log(failed === 0 ? 'all passed' : failed + ' FAILED');
+  process.exit(failed === 0 ? 0 : 1);
+})().catch((e) => { console.log('FAIL  ' + (e && e.stack ? e.stack : e)); process.exit(1); });

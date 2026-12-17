@@ -1,6 +1,8 @@
 #include "app/Commands.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <complex>
 #include <exception>
 #include <iostream>
@@ -144,8 +146,12 @@ int power(const Args& args) {
         Json phases = Json::array();
         double P = 0, Q = 0;
         for (std::size_t k = 0; k < vrefs.size(); ++k) {
-            const Complex v = phasorOf(args, *project, vrefs[k], vunit);
-            const Complex i = phasorOf(args, *project, irefs[k], iunit);
+            // in volts and amperes, whatever prefix the record's units carry
+            // (kV, A): the power in W, var and VA
+            Complex v = phasorOf(args, *project, vrefs[k], vunit);
+            Complex i = phasorOf(args, *project, irefs[k], iunit);
+            v *= unitPrefix(vunit);
+            i *= unitPrefix(iunit);
             const Complex s = v * std::conj(i);  // complex power per phase
             P += s.real();
             Q += s.imag();
@@ -163,6 +169,11 @@ int power(const Args& args) {
         result.put("S", S);
         result.put("pf", pf);
         result.put("per_phase", phases);
+        Json units = Json::object();
+        units.put("P", "W");
+        units.put("Q", "var");
+        units.put("S", "VA");
+        result.put("units", units);
 
         if (args.has("--save")) {
             Json entry = Json::object();
@@ -177,7 +188,14 @@ int power(const Args& args) {
         Json response = result;
         response.put("ok", true);
         if (json) return cli::emit(response, true);
-        std::cout << "P = " << P << " W\nQ = " << Q << " var\nS = " << S << " VA\npf = " << pf << '\n';
+        // one prefix for the three, by the size of S: 177.9 MVA, not 1.779e+08 VA
+        const double top = std::max(S, std::max(std::abs(P), std::abs(Q)));
+        const char* prefix = top >= 1e9 ? "G" : top >= 1e6 ? "M" : top >= 1e3 ? "k" : "";
+        const double div = top >= 1e9 ? 1e9 : top >= 1e6 ? 1e6 : top >= 1e3 ? 1e3 : 1.0;
+        char b[200];
+        std::snprintf(b, sizeof b, "P = %.4g %sW\nQ = %.4g %svar\nS = %.4g %sVA\npf = %.4f\n", P / div, prefix, Q / div, prefix,
+                      S / div, prefix, pf);
+        std::cout << b;
         return 0;
     } catch (const std::exception& ex) {
         return cli::emit(cli::fail(ex.what(), "power"), json);

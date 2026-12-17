@@ -1,7 +1,13 @@
 #ifndef COMTRADER_APP_COMMANDS_HPP
 #define COMTRADER_APP_COMMANDS_HPP
 
+#include <optional>
+#include <string>
+#include <vector>
+
 #include "app/Cli.hpp"
+
+namespace app { class Project; }
 
 namespace commands {
 
@@ -39,6 +45,12 @@ int exportCmd(const cli::Args& args);
 int table(const cli::Args& args);
 int plot(const cli::Args& args);
 int look(const cli::Args& args);
+int analyze(const cli::Args& args);
+int view(const cli::Args& args);
+int capture(const cli::Args& args);
+
+// `analyze REC` for a command that has just made REC: its JSON (and its text)
+ctjson::Json analyzeOf(std::optional<app::Project>& project, const std::string& rec, std::vector<std::string>* lines);
 
 }  // namespace commands
 

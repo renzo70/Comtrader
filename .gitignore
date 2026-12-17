@@ -1,5 +1,6 @@
 # Build
 build/
+build-wasm/
 cmake-build-*/
 
 # Project state (the .comtrader/ machinery is ephemeral, like .git/)

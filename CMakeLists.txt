@@ -4,36 +4,23 @@ project(Comtrader VERSION 0.2.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Optional plotting backend (Cairo). The analyzer builds and runs without it.
-find_package(PkgConfig QUIET)
-if(PkgConfig_FOUND)
-    pkg_check_modules(CAIROMM QUIET cairomm-1.0)
-    if(NOT CAIROMM_FOUND)
-        pkg_check_modules(CAIROMM QUIET cairomm-1.16)
-    endif()
+# The web build (emcmake cmake ...): C++ exceptions as WebAssembly's own, in
+# every object and at the link.
+if(EMSCRIPTEN)
+    add_compile_options(-fwasm-exceptions)
+    add_link_options(-fwasm-exceptions)
 endif()
 
-add_executable(comtrader
-        Comtrader/main.cpp
-        Comtrader/app/Project.cpp
-        Comtrader/app/CommandsCore.cpp
-        Comtrader/app/CommandsRecord.cpp
-        Comtrader/app/CommandsStore.cpp
-        Comtrader/app/CommandsDerive.cpp
-        Comtrader/app/CommandsMeasure.cpp
-        Comtrader/app/CommandsLocate.cpp
-        Comtrader/app/CommandsIntervals.cpp
-    Comtrader/app/CommandsLook.cpp
-        Comtrader/app/CommandsQuery.cpp
-        Comtrader/app/CommandsAlign.cpp
-        Comtrader/app/CommandsAnalysis.cpp
-        Comtrader/app/CommandsTable.cpp
-        Comtrader/app/CommandsPlot.cpp
-        Comtrader/app/CommandsExport.cpp
-        Comtrader/app/Findings.cpp
+# The library: readers, the canonical store, writers and measurements. No
+# command line, no project state, no drawing: what another program links to
+# read a record and measure it (tests/library_use.cpp is the smallest one).
+add_library(comtrader_lib STATIC
+        Comtrader/lib/Record.cpp
         Comtrader/store/Store.cpp
         Comtrader/measure/Measure.cpp
-        # Reused core (parser), headless-safe (no Cairo dependency)
+        Comtrader/measure/Fault.cpp
+        Comtrader/measure/Envelope.cpp
+        # Reused core (parser), headless-safe (no drawing)
         Comtrader/core/Comtrade.cpp
         Comtrader/core/cfg_analog.cpp
         Comtrader/core/cfg_digital.cpp
@@ -45,45 +32,197 @@ add_executable(comtrader
         Comtrader/io/ComtradeWriter.cpp
         Comtrader/io/Pl4Reader.cpp
         Comtrader/io/CevReader.cpp)
+set_target_properties(comtrader_lib PROPERTIES OUTPUT_NAME comtrader)
+target_include_directories(comtrader_lib PUBLIC Comtrader)
 
-target_include_directories(comtrader PRIVATE Comtrader)
+# The figures (plot) are drawn by Comtrader/draw/: PDF, SVG and PNG written
+# here, no library. Their two fonts go into the binary as byte arrays, read
+# by draw::Font: no system font is consulted, so a figure is the same on
+# every machine.
+set(FONT_GEN_DIR ${CMAKE_BINARY_DIR}/generated)
+file(MAKE_DIRECTORY ${FONT_GEN_DIR})
+function(embed_font var ttf out)
+    add_custom_command(
+        OUTPUT ${out}
+        COMMAND ${CMAKE_COMMAND}
+                -DFONT_IN=${ttf} -DFONT_OUT=${out} -DVAR=${var}
+                -P ${CMAKE_SOURCE_DIR}/cmake/EmbedFont.cmake
+        DEPENDS ${ttf} ${CMAKE_SOURCE_DIR}/cmake/EmbedFont.cmake
+        COMMENT "Embedding font ${ttf}")
+endfunction()
+embed_font(kFontSans ${CMAKE_SOURCE_DIR}/Comtrader/app/fonts/DejaVuSans.ttf ${FONT_GEN_DIR}/font_sans.cpp)
+embed_font(kFontMono ${CMAKE_SOURCE_DIR}/Comtrader/app/fonts/JetBrainsMono-Regular.ttf ${FONT_GEN_DIR}/font_mono.cpp)
 
-if(CAIROMM_FOUND)
-    # FreeType + the cairo-ft bridge: load our own bundled fonts directly,
-    # bypassing fontconfig so the PDF renders identically on every OS.
-    pkg_check_modules(CAIRO_FT QUIET cairo-ft)
-    pkg_check_modules(FREETYPE2 QUIET freetype2)
-
-    # Compile the bundled .ttf files into the binary as byte arrays. The plot
-    # code loads these via FreeType, so no system font is ever consulted.
-    set(FONT_GEN_DIR ${CMAKE_BINARY_DIR}/generated)
-    file(MAKE_DIRECTORY ${FONT_GEN_DIR})
-    function(embed_font var ttf out)
-        add_custom_command(
-            OUTPUT ${out}
-            COMMAND ${CMAKE_COMMAND}
-                    -DFONT_IN=${ttf} -DFONT_OUT=${out} -DVAR=${var}
-                    -P ${CMAKE_SOURCE_DIR}/cmake/EmbedFont.cmake
-            DEPENDS ${ttf} ${CMAKE_SOURCE_DIR}/cmake/EmbedFont.cmake
-            COMMENT "Embedding font ${ttf}")
-    endfunction()
-    embed_font(kFontSans
-        ${CMAKE_SOURCE_DIR}/Comtrader/app/fonts/DejaVuSans.ttf
-        ${FONT_GEN_DIR}/font_sans.cpp)
-    embed_font(kFontMono
-        ${CMAKE_SOURCE_DIR}/Comtrader/app/fonts/JetBrainsMono-Regular.ttf
-        ${FONT_GEN_DIR}/font_mono.cpp)
-    target_sources(comtrader PRIVATE
+# The commands, all but the fault locators: what the command line and the
+# web page's engine both hold.
+set(COMTRADER_COMMAND_SOURCES
+        Comtrader/main.cpp
+        Comtrader/app/Project.cpp
+        Comtrader/app/CommandsCore.cpp
+        Comtrader/app/CommandsRecord.cpp
+        Comtrader/app/CommandsStore.cpp
+        Comtrader/app/CommandsDerive.cpp
+        Comtrader/app/CommandsAnalyze.cpp
+        Comtrader/app/CommandsMeasure.cpp
+        Comtrader/app/CommandsIntervals.cpp
+        Comtrader/app/CommandsLook.cpp
+        Comtrader/app/CommandsQuery.cpp
+        Comtrader/app/CommandsAlign.cpp
+        Comtrader/app/CommandsAnalysis.cpp
+        Comtrader/app/CommandsTable.cpp
+        Comtrader/app/CommandsPlot.cpp
+        Comtrader/app/CommandsExport.cpp
+        Comtrader/app/Findings.cpp
+        Comtrader/app/FileMode.cpp
+        Comtrader/draw/Font.cpp
+        Comtrader/draw/Deflate.cpp
+        Comtrader/draw/Canvas.cpp
+        Comtrader/draw/Embedded.cpp
+        Comtrader/view/Scope.cpp
         ${FONT_GEN_DIR}/font_sans.cpp
         ${FONT_GEN_DIR}/font_mono.cpp)
 
-    target_compile_definitions(comtrader PRIVATE COMTRADER_HAS_PLOT)
-    target_include_directories(comtrader PRIVATE
-        ${CAIROMM_INCLUDE_DIRS} ${CAIRO_FT_INCLUDE_DIRS} ${FREETYPE2_INCLUDE_DIRS})
-    target_link_directories(comtrader PRIVATE
-        ${CAIROMM_LIBRARY_DIRS} ${CAIRO_FT_LIBRARY_DIRS} ${FREETYPE2_LIBRARY_DIRS})
-    target_link_libraries(comtrader PRIVATE
-        ${CAIROMM_LIBRARIES} ${CAIRO_FT_LIBRARIES} ${FREETYPE2_LIBRARIES})
+# The web page's engine: the commands and the library as one WebAssembly
+# module, in one .js file that carries it (Comtrader/wasm/Api.cpp,
+# web/engine.js). Built with Emscripten:
+#     emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release
+#     cmake --build build-wasm
+# No fault locators. tests/engine.js runs it
+# under node.
+if(EMSCRIPTEN)
+    add_executable(comtrader_engine ${COMTRADER_COMMAND_SOURCES} Comtrader/wasm/Api.cpp)
+    target_compile_definitions(comtrader_engine PRIVATE COMTRADER_NO_MAIN)
+    target_include_directories(comtrader_engine PRIVATE Comtrader)
+    target_link_libraries(comtrader_engine PRIVATE comtrader_lib)
+    target_link_options(comtrader_engine PRIVATE
+            --no-entry
+            -sMODULARIZE=1 -sEXPORT_NAME=ComtraderEngine -sSINGLE_FILE=1
+            -sENVIRONMENT=web,worker,node -sFORCE_FILESYSTEM=1
+            -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=4194304
+            -sEXPORTED_FUNCTIONS=_malloc,_free
+            -sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap,UTF8ToString,HEAPF32,HEAPF64,HEAPU8)
+
+    # The page: the viewer (web/) with the engine written into it, one file
+    # that opens from the disk and that `comtrader view` serves. The native
+    # build takes it from web/dist/ into the binary.
+    set(VIEWER_PAGE ${CMAKE_SOURCE_DIR}/web/dist/comtrader.html)
+    add_custom_command(
+        OUTPUT ${VIEWER_PAGE}
+        COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/web/build.js
+                $<TARGET_FILE:comtrader_engine> ${VIEWER_PAGE}
+        DEPENDS comtrader_engine ${CMAKE_SOURCE_DIR}/web/build.js ${CMAKE_SOURCE_DIR}/web/viewer.html
+                ${CMAKE_SOURCE_DIR}/web/viewer.css ${CMAKE_SOURCE_DIR}/web/viewer.js ${CMAKE_SOURCE_DIR}/web/engine.js
+        COMMENT "Putting the page together")
+    add_custom_target(comtrader_page ALL DEPENDS ${VIEWER_PAGE})
+
+    # Its tests run against the native command (the same answers, and the
+    # one that serves the page): -DCOMTRADER_NATIVE=path/to/comtrader, by
+    # default the one in build/. The page's needs a Firefox.
+    set(COMTRADER_NATIVE ${CMAKE_SOURCE_DIR}/build/comtrader CACHE FILEPATH "The native comtrader, for the engine's tests")
+    enable_testing()
+    if(EXISTS ${COMTRADER_NATIVE})
+        add_test(NAME engine COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/tests/engine.js
+                 $<TARGET_FILE:comtrader_engine> ${CMAKE_SOURCE_DIR}/examples ${COMTRADER_NATIVE})
+        find_program(FIREFOX NAMES firefox firefox-esr)
+        if(FIREFOX)
+            # (with the ring's test writer beside the native command, the live mode too)
+            get_filename_component(NATIVE_DIR ${COMTRADER_NATIVE} DIRECTORY)
+            add_test(NAME viewer COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/tests/viewer.js
+                     ${VIEWER_PAGE} ${COMTRADER_NATIVE} ${CMAKE_SOURCE_DIR}/examples ${NATIVE_DIR}/test_ring_writer)
+            set_tests_properties(viewer PROPERTIES ENVIRONMENT "FIREFOX=${FIREFOX}" TIMEOUT 300)
+        endif()
+    endif()
+    return()
+endif()
+
+# The command: the project (.comtrader/), the commands and the plots, on
+# the library.
+add_executable(comtrader
+        ${COMTRADER_COMMAND_SOURCES}
+        Comtrader/app/CommandsLocate.cpp
+        Comtrader/app/CommandsView.cpp
+        Comtrader/app/CommandsCapture.cpp)
+target_link_libraries(comtrader PRIVATE comtrader_lib)
+
+# The page of `comtrader view` (web/dist/comtrader.html, made by the web
+# build: see comtrader_engine above) goes into the binary when it is there.
+# Without it the command still runs with --page FILE.
+set(VIEWER_PAGE ${CMAKE_SOURCE_DIR}/web/dist/comtrader.html)
+if(EXISTS ${VIEWER_PAGE})
+    set(PAGE_GEN_DIR ${CMAKE_BINARY_DIR}/generated)
+    file(MAKE_DIRECTORY ${PAGE_GEN_DIR})
+    add_custom_command(
+        OUTPUT ${PAGE_GEN_DIR}/viewer_page.cpp
+        COMMAND ${CMAKE_COMMAND} -DFONT_IN=${VIEWER_PAGE} -DFONT_OUT=${PAGE_GEN_DIR}/viewer_page.cpp
+                -DVAR=kViewerPage -P ${CMAKE_SOURCE_DIR}/cmake/EmbedFont.cmake
+        DEPENDS ${VIEWER_PAGE} ${CMAKE_SOURCE_DIR}/cmake/EmbedFont.cmake
+        COMMENT "Embedding the viewer's page")
+    target_sources(comtrader PRIVATE ${PAGE_GEN_DIR}/viewer_page.cpp)
+    target_compile_definitions(comtrader PRIVATE COMTRADER_HAS_PAGE)
 else()
-    message(WARNING "cairomm not found; plot/report support will be unavailable")
+    message(STATUS "web/dist/comtrader.html not found: 'comtrader view' will need --page FILE")
+endif()
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(comtrader PRIVATE Threads::Threads)
+endif()
+
+target_include_directories(comtrader PRIVATE Comtrader)
+
+# tests: ctest in the build directory
+enable_testing()
+
+# the fault analysis of the library on faults made in the test, whose answers
+# are known (every type, the phases turning a-c-b, cleared here or elsewhere)
+add_executable(test_fault_analysis tests/fault_analysis.cpp)
+target_link_libraries(test_fault_analysis PRIVATE comtrader_lib)
+add_test(NAME fault_analysis COMMAND test_fault_analysis)
+
+# draw/: the fonts, the subsets, deflate, PNG, PDF and SVG
+add_executable(test_draw tests/draw.cpp Comtrader/draw/Font.cpp Comtrader/draw/Deflate.cpp Comtrader/draw/Canvas.cpp)
+target_include_directories(test_draw PRIVATE Comtrader)
+add_test(NAME draw COMMAND test_draw ${CMAKE_SOURCE_DIR}/Comtrader/app/fonts/DejaVuSans.ttf
+         ${CMAKE_SOURCE_DIR}/Comtrader/app/fonts/JetBrainsMono-Regular.ttf)
+
+# the envelope a screen draws, against going over every sample
+add_executable(test_envelope tests/envelope.cpp)
+target_link_libraries(test_envelope PRIVATE comtrader_lib)
+add_test(NAME envelope COMMAND test_envelope)
+
+# the library alone, as another program would use it
+add_executable(test_library_use tests/library_use.cpp)
+target_link_libraries(test_library_use PRIVATE comtrader_lib)
+add_test(NAME library_use COMMAND test_library_use
+         ${CMAKE_SOURCE_DIR}/examples/1-comtrade/sel421_ag_fault.cfg)
+
+# analyze on the examples' records, as files and in a project
+if(NOT WIN32)
+    add_test(NAME analyze_file COMMAND sh ${CMAKE_SOURCE_DIR}/tests/analyze_file.sh $<TARGET_FILE:comtrader>
+             ${CMAKE_SOURCE_DIR}/examples)
+endif()
+
+# a run's store as CTP writes it: channels named as the case names them, in
+# groups (P.v: P.a.v, P.b.v, P.c.v) that every list of channels takes
+if(NOT WIN32)
+    add_executable(test_store_writer tests/store_writer.cpp)
+    add_test(NAME ctp_store COMMAND sh ${CMAKE_SOURCE_DIR}/tests/ctp_store.sh $<TARGET_FILE:comtrader>
+             $<TARGET_FILE:test_store_writer> plot)
+endif()
+
+# view: what its server hands out and what it refuses (with curl); and a
+# live ring written to the specification, for the live mode's tests
+if(NOT WIN32)
+    add_executable(test_ring_writer tests/ring_writer.cpp)
+    target_link_libraries(test_ring_writer PRIVATE Threads::Threads)
+    add_test(NAME view_serve COMMAND sh ${CMAKE_SOURCE_DIR}/tests/view_serve.sh $<TARGET_FILE:comtrader>
+             ${CMAKE_SOURCE_DIR}/examples $<TARGET_FILE:test_ring_writer>)
+    set_tests_properties(view_serve PROPERTIES TIMEOUT 120)
+    add_test(NAME capture COMMAND sh ${CMAKE_SOURCE_DIR}/tests/capture.sh $<TARGET_FILE:comtrader> $<TARGET_FILE:test_ring_writer>)
+    set_tests_properties(capture PROPERTIES TIMEOUT 120)
+endif()
+
+# look and soe on a record's file, outside any project
+if(NOT WIN32)
+    add_test(NAME look_file COMMAND sh ${CMAKE_SOURCE_DIR}/tests/look_file.sh $<TARGET_FILE:comtrader>
+             ${CMAKE_SOURCE_DIR}/examples/1-comtrade/sel421_ag_fault.cfg)
 endif()

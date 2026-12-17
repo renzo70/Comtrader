@@ -4,6 +4,7 @@
 
 #include "app/Cli.hpp"
 #include "app/Commands.hpp"
+#include "app/FileMode.hpp"
 #include "core/Json.hpp"
 
 using cli::Args;
@@ -63,14 +64,15 @@ const std::vector<CommandSpec>& catalog() {
         {"stats", "Scalar measurements of analog signals",
          "comtrader stats REC.CH... [--metric ...] [--save]", true},
         {"phasor", "Fundamental phasor (point) or sliding-phasor time series",
-         "comtrader phasor REC.CH... [--at t] [--freq f0] [--harmonic h] [--save] | --series [REC.CH...|--abc A,B,C] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
+         "comtrader phasor REC.CH... [--at t] [--freq f0] [--harmonic h] [--save] | --series [REC.CH...|--abc A,B,C] [--filter cosine|fourier|none] [--stride cyc] [--as P]", true},
         {"impedance", "Apparent impedance of a loop (ab, bc, ca, ag, bg, cg), at t or as a series",
-         "comtrader impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC [--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--mho ANG [--memory TAU]] [--secondary] [--at t] [--filter cosine|fourier] [--stride cyc] [--as P]", true},
+         "comtrader impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC [--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--parallel IN2 --k0m MAG,DEG | --z0m MAG,DEG] [--mho ANG [--memory TAU]] [--secondary] [--at t] [--filter cosine|fourier|none] [--stride cyc] [--as P]", true},
         {"intervals", "Where a current flows and where not: pole closes and clears, dead times",
          "comtrader intervals REC.CH[,CH...] [--above LEVEL] [--as NAME]", true},
         {"locate", "Fault location from one end (reactance, Takagi, I2/I0) or both (negative sequence)",
          "comtrader locate --loop ag|..|ab --v REC.VA,VB,VC --i REC.IA,IB,IC --z1 MAG,DEG [--z0 MAG,DEG] --at t\n"
-         "                 [--length KM] [--ratios CTR,PTR] [--prefault t] [--remote-v REC.VA,VB,VC --remote-i REC.IA,IB,IC [--remote-at t]]", true},
+         "                 [--length KM] [--ratios CTR,PTR] [--prefault t] [--remote-v REC.VA,VB,VC --remote-i REC.IA,IB,IC [--remote-at t]]\n"
+         "                 [--filter cosine|fourier|none] [--remote-filter ...]", true},
         {"note", "Append a free-text conclusion to findings.jsonl",
          "comtrader note \"text\" [--refs f2,f3]", true},
         {"export", "Export to CSV / PKG / COMTRADE",
@@ -78,14 +80,18 @@ const std::vector<CommandSpec>& catalog() {
          "                 | --cff FILE.cff [--dat float32|int16] [--hdr TEXT_FILE] | --csv DIR | --pkg DIR", true},
         {"table", "Tabulate signals at binary-change instants (+ optional grid)",
          "comtrader table [REC.A,B ...] [--window a,b] [--dt SEC | --points N] [--transpose] [--bare]", true},
-        {"plot", "Render a waveform plot from the store (Cairo: PDF/PNG/SVG)",
+        {"plot", "Render a waveform plot from the store (PDF/PNG/SVG)",
          "comtrader plot [REC.A,B ...] [-o FILE.pdf] [--window a,b] [--title T] | --spec FILE.json [--record REC]", true},
         {"report", "Generate a PDF/Markdown report (optionally from a template)",
          "comtrader report [--auto|--spec F|--template T] [-o OUT]", false},
-        {"look", "A first look at a record: its channels on a page, no spec (and the spec, to refine)",
-         "comtrader look [REC ...] [-o FILE.png] [--window a,b]", true},
-        {"view", "Open a read-only live viewer that watches the project",
-         "comtrader view [--watch]", false},
+        {"look", "A first look: the record's channels on a page and the fault on a second, no spec; several records on one page",
+         "comtrader look [REC ... | FILE.cfg ...] [-o FILE.png|.pdf|.svg] [--window a,b] [--digitals key|all|none|N] [--freq f0] [--each] [--json]", true},
+        {"analyze", "A fault read from a record, no spec: its type, onset and clearing, the trip, the phasors before, in and after it, the largest currents, the loop's impedance",
+         "comtrader analyze [REC ... | FILE.cfg ...] [--v VA,VB,VC] [--i IA,IB,IC] [--trip NAME] [--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--parallel IN2 --k0m MAG,DEG | --z0m MAG,DEG] [--secondary] [--window a,b] [--freq f0] [--save] [--json]", true},
+        {"view", "Show the project's records, or a record's file, in the browser: read only, following the project's changes",
+         "comtrader view [REC ... | FILE.cfg ... | --live NAME] [--spec FIG.json] [--port N] [--no-browser] [--json]", true},
+        {"capture", "A stretch of a live run, taken when a channel changes (or rises above a level), kept as a record of the project and analyzed",
+         "comtrader capture --live NAME --on CH [--above LEVEL] [--pre S] [--post S] [--hold S] [--freq F] [--as BASE] [--follow [--count N]] [--timeout S] [--json]", true},
         {"version", "Print the comtrader version", "comtrader version", true},
         {"help", "List commands", "comtrader help [--json]", true},
     };
@@ -141,7 +147,9 @@ const CommandSpec* findCommand(const std::string& name) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+// The command line, as a function: what main is, and what a program that
+// holds the commands in itself calls (the web page's engine, wasm/Api.cpp).
+int comtraderMain(int argc, char** argv) {
     const Args args(argc, argv);
     const std::string& command = args.command();
     const bool json_mode = args.json();
@@ -151,6 +159,28 @@ int main(int argc, char** argv) {
     }
     if (command == "version" || command == "--version" || command == "-v") {
         return runVersion(json_mode);
+    }
+
+    // a record given as its file, to a command that reads one: a project of
+    // its own for the length of the command (app/FileMode.hpp)
+    {
+        int (*on_file)(const Args&) = command == "look"     ? &commands::look
+                                    : command == "analyze"  ? &commands::analyze
+                                    : command == "soe"      ? &commands::soe
+                                    : command == "events"   ? &commands::events
+                                    : command == "timing"   ? &commands::timing
+                                    : command == "channels" ? &commands::channels
+                                                            : nullptr;
+        if (on_file != nullptr) {
+            std::vector<std::string> tokens;
+            for (int i = 1; i < argc; ++i) tokens.emplace_back(argv[i]);
+            try {
+                const int rc = app::runOnFiles(tokens, on_file);
+                if (rc >= 0) return rc;
+            } catch (const std::exception& ex) {
+                return cli::emit(cli::fail(ex.what(), command), json_mode);
+            }
+        }
     }
 
     if (command == "init") {
@@ -231,8 +261,17 @@ int main(int argc, char** argv) {
     if (command == "look") {
         return commands::look(args);
     }
+    if (command == "analyze") {
+        return commands::analyze(args);
+    }
     if (command == "plot") {
         return commands::plot(args);
+    }
+    if (command == "view") {
+        return commands::view(args);
+    }
+    if (command == "capture") {
+        return commands::capture(args);
     }
 
     const CommandSpec* spec = findCommand(command);
@@ -246,3 +285,7 @@ int main(int argc, char** argv) {
     // Implemented commands beyond help/version arrive in later phases.
     return cli::emit(cli::fail("not implemented", command), json_mode);
 }
+
+#ifndef COMTRADER_NO_MAIN
+int main(int argc, char** argv) { return comtraderMain(argc, argv); }
+#endif

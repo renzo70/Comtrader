@@ -1,0 +1,1691 @@
+// Comtrader's viewer: the records of a project, drawn, with a cursor that
+// reads them. It never changes the project: what is found here with the
+// cursor is measured with the commands, and the page says which.
+//
+// The engine (engine.js, the commands and the library in WebAssembly) holds
+// the records and answers; this file draws and listens. Records come from
+// files dropped on the page, or from the program that serves it
+// (`comtrader view`: the project's own files, kept up to date).
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------- helpers
+  const $ = (id) => document.getElementById(id);
+
+  // An element: h('div', {class: 'x', text: 'y', onclick: f}, child, ...).
+  // Names and values from a record always go in as text, never as markup.
+  function h(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'text') e.textContent = v;
+      else if (k === 'class') e.className = v;
+      else if (k === 'style') e.style.cssText = v;
+      else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids) {
+      if (kid === undefined || kid === null || kid === false) continue;
+      e.appendChild(typeof kid === 'string' ? document.createTextNode(kid) : kid);
+    }
+    return e;
+  }
+
+  // A number in four significant figures, without an exponent where one is not needed.
+  function sig(v, n) {
+    if (v === undefined || v === null || Number.isNaN(v)) return '';
+    if (v === 0) return '0';
+    const a = Math.abs(v);
+    if (a >= 1e6 || a < 1e-3) return v.toExponential((n || 4) - 1);
+    const digits = Math.max(0, (n || 4) - 1 - Math.floor(Math.log10(a)));
+    return v.toFixed(Math.min(digits, 6));
+  }
+
+  // A long time (a run that has been going for hours) reads as a clock: h:mm:ss.
+  const LONG = 1000;
+  const fmtClock = (t, digits) => {
+    const scale = Math.pow(10, digits), units = Math.round(Math.abs(t) * scale);
+    const frac = units % scale, sec = (units - frac) / scale;
+    const two = (v) => String(v).padStart(2, '0');
+    return (t < 0 ? '-' : '') + Math.floor(sec / 3600) + ':' + two(Math.floor(sec % 3600 / 60)) + ':' + two(sec % 60) +
+      (digits ? '.' + String(frac).padStart(digits, '0') : '');
+  };
+  const fmtTime = (t) => (Math.abs(t) >= LONG ? fmtClock(t, 4) : t.toFixed(4) + ' s');
+  // The pointer's time: of the record, or while a run goes, from the sweep's instant.
+  const fmtAt = (t) => {
+    const L = S.live;
+    if (!L || !L.running || !L.info || !L.size) return fmtTime(t);
+    const d = t - L.tref, ms = Math.abs(d) < 2;
+    return (d > 0 ? '+' : d < 0 ? '\u2212' : '') + Math.abs(ms ? d * 1e3 : d).toFixed(ms ? 3 : 4) + (ms ? ' ms' : ' s') + (L.sweep === 'trig' ? ' from the trigger' : ' from now');
+  };
+  // A number as it is, without the zeros that say nothing: 50, 2000, 15625.5
+  const plain = (v) => String(Number(Number(v).toPrecision(7)));
+
+  // ------------------------------------------------------------- state
+  const S = {
+    ct: null,          // the engine
+    served: null,      // {k, manifest, cache} when a program serves the page
+    records: new Map(),// name -> record (see loadRecord)
+    panels: [],        // what is drawn (buildPanels)
+    extent: null,      // [t0, t1] of everything shown
+    view: null,        // [t0, t1] on screen
+    hover: null,       // time under the pointer
+    A: null, B: null,  // the cursors
+    autoY: false,
+    colors: null,
+    geom: null,        // the last layout
+    freq: new Map(),   // record -> the frequency given here, for one that does not say its own
+    phasors: null,     // {t, ref, values} of the cycle to cursor A
+    dirty: true,
+    nextIn: 1,
+  };
+
+  function status(text, bad) {
+    const s = $('status');
+    s.textContent = text || '';
+    s.className = bad ? 'bad' : '';
+  }
+
+  // ------------------------------------------------------------- records
+  const inSet = (set, ch) => set.indexOf(ch);
+
+  // What the page knows of a record, asked of the engine once.
+  function loadRecord(name) {
+    const ct = S.ct;
+    const root = ct.m.FS.cwd();
+    const meta = JSON.parse(ct.readText(root + '/.comtrader/signals/' + name + '/meta.json'));
+    const chans = ct.ask(['channels', name]);
+    const rec = {
+      name, meta,
+      analog: chans.analog || [],
+      digital: chans.digital || [],
+      units: {},
+      f0: meta.line_frequency || 0,
+      events: {}, analysis: null, text: '', sets: [], cols: new Map(),
+      shownA: new Set(), shownD: new Set(), t0: 0, t1: 0, said: '',
+    };
+    for (const ch of rec.analog) rec.units[ch] = (meta.analog && meta.analog[ch] && meta.analog[ch].unit) || '';
+    if (rec.digital.length > 0) {
+      try { rec.events = ct.ask(['events', name]).channels || {}; } catch (e) { rec.said = e.message; }
+    }
+    // the fault, if the record holds one: its channels are the first shown
+    const given = S.freq.get(name) ? ['--freq', String(S.freq.get(name))] : [];
+    rec.freqArgs = given;
+    if (S.freq.get(name)) rec.f0 = S.freq.get(name);
+    const an = ct.run(['analyze', name, '--json'].concat(given));
+    if (an.json && an.json.ok && an.json.records && an.json.records[name]) {
+      rec.analysis = an.json.records[name];
+      rec.text = ct.run(['analyze', name].concat(given)).out;
+    } else {
+      rec.said = (an.json && an.json.error) || an.err || rec.said;
+    }
+    const a = rec.analysis;
+    if (a && a.frequency) rec.f0 = a.frequency;
+    if (a && a.channels) {
+      if (a.channels.v) rec.sets.push({ kind: 'v', ch: a.channels.v });
+      if (a.channels.i) rec.sets.push({ kind: 'i', ch: a.channels.i });
+      for (const kind of ['v', 'i'])
+        for (const ch of (a.channels.other && a.channels.other[kind]) || []) rec.sets.push({ kind, ch });
+    }
+    // shown at first: the fault's voltages and currents, or the first channels of the record
+    const first = rec.sets.filter((s, i) => i < 2 && a && ((a.channels.v === s.ch) || (a.channels.i === s.ch)));
+    if (first.length > 0) for (const s of first) for (const ch of s.ch) if (rec.analog.indexOf(ch) >= 0) rec.shownA.add(ch);
+    if (rec.shownA.size === 0) for (const ch of rec.analog.slice(0, 6)) rec.shownA.add(ch);
+    // the digitals that change, the ones the analysis names first
+    const named = a && a.digitals ? a.digitals.map((d) => d.name) : [];
+    rec.changing = Object.keys(rec.events).filter((n) => rec.events[n].transitions.length > 0);
+    rec.changing.sort((p, q) => {
+      const ip = named.indexOf(p), iq = named.indexOf(q);
+      if ((ip >= 0) !== (iq >= 0)) return ip >= 0 ? -1 : 1;
+      if (ip >= 0 && ip !== iq) return ip - iq;
+      return rec.events[p].transitions[0][0] - rec.events[q].transitions[0][0];
+    });
+    for (const n of rec.changing.slice(0, 8)) rec.shownD.add(n);
+    layoutShow(rec);
+    // its stretch of time, from a channel (or, with none, from the header)
+    let t0 = Infinity, t1 = -Infinity;
+    for (const ch of rec.shownA) {
+      try {
+        const c = column(rec, ch);
+        t0 = Math.min(t0, c.start);
+        t1 = Math.max(t1, c.start + (c.size - 1) / c.rate);
+      } catch (e) { rec.said = e.message; rec.shownA.delete(ch); }
+    }
+    if (!(t1 > t0)) { t0 = 0; t1 = meta.duration || 1; }
+    rec.t0 = t0;
+    rec.t1 = t1;
+    S.records.set(name, rec);     // (a record read again keeps its place among the others)
+    return rec;
+  }
+
+  function column(rec, ch) {
+    let c = rec.cols.get(ch);
+    if (!c) {
+      c = S.ct.column(rec.name, ch);
+      rec.cols.set(ch, c);
+    }
+    return c;
+  }
+
+  // A column's samples come from the engine, or, for a live run, from the
+  // page's own memory (see "a live run").
+  const envOf = (col, t0, t1, n) => S.ct.envelope(col, t0, t1, n).data;
+  const samplesOf = (col, i0, i1) => (col.live ? col.data.subarray(i0, i1) : S.ct.samples(col, i0, i1));
+
+  // The sample of a column nearest to a time, or NaN outside it.
+  function valueAt(col, t) {
+    if (t === null || t === undefined) return NaN;
+    const i = Math.round((t - col.start) * col.rate);
+    if (i < 0 || i >= col.size) return NaN;
+    return samplesOf(col, i, i + 1)[0];
+  }
+
+  function stateAt(ev, t) {
+    if (t === null || t === undefined || !ev) return NaN;
+    let s = ev.initial;
+    for (const [tt, v] of ev.transitions) {
+      if (tt > t) break;
+      s = v;
+    }
+    return s;
+  }
+
+  // ------------------------------------------------------------- a layout
+  // The spec of a figure (the JSON `comtrader plot --spec` draws, DESIGN §14)
+  // lays the page out too: its analog axes are the panels, in its order, with
+  // its signals, labels, colours, gains, scales, limits and heights. So a
+  // case is looked at here -- a record of it, or its run as it goes -- as it
+  // is drawn on paper. A signal with no record ("P.a.v", not "run1.P.a.v")
+  // is that channel of every record shown; one of a record that is not shown
+  // is taken by its channel alone (a layout made on another record of the
+  // case). What only the figure draws (the RMS of a cycle, a phasor, one
+  // column against another) stays in the figure. Channels asked for in the
+  // side that the layout does not name get their own panels, as without one.
+  function setLayout(spec, why) {
+    let axes = null, left = 0;
+    const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+    if (spec && Array.isArray(spec.axes) && !(spec.x && (spec.x.column || spec.x.cdf))) {
+      axes = [];
+      for (const a of spec.axes) {
+        const sigs = Array.isArray(a.signals) ? a.signals.filter((g) => g && typeof g.ref === 'string') : [];
+        if (a.type === 'digital') { axes.push({ digital: true, signals: sigs.map((g) => ({ ref: g.ref })) }); continue; }
+        if (sigs.length === 0 || a.right || sigs.some((g) => g.transform || g.phasor || g.x)) { left++; continue; }
+        axes.push({
+          title: typeof a.title === 'string' ? a.title : '', ylabel: typeof a.ylabel === 'string' ? a.ylabel : '',
+          scale: num(a.scale, 1), weight: Math.min(4, Math.max(0.3, num(a.height, 1))),
+          // the limits in the data's units, as plot takes them; the page draws in the unit shown (x scale)
+          ylim: Array.isArray(a.ylim) && a.ylim.length >= 2 && a.ylim[1] > a.ylim[0]
+            ? [a.ylim[0] * num(a.scale, 1), a.ylim[1] * num(a.scale, 1)].sort((x, y) => x - y) : null,
+          signals: sigs.map((g) => ({ ref: g.ref, label: typeof g.label === 'string' ? g.label : '', color: /^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '', gain: num(g.gain, 1) })),
+        });
+      }
+      if (!axes.some((a) => !a.digital)) axes = null;
+    }
+    const key = JSON.stringify(axes);
+    if (key === S.layoutKey) return;
+    S.layoutKey = key;
+    S.layout = axes;
+    for (const rec of S.records.values()) layoutShow(rec);
+    if (S.records.size > 0) refreshAll();
+    if (why) status(why, true);
+    else if (spec && !axes) status('the layout given has no axis of waveforms: the page lays itself out', true);
+    else if (axes) status('laid out as the figure: ' + axes.filter((a) => !a.digital).length + ' axes' + (left ? ' (' + left + ' more only the figure draws)' : ''));
+  }
+  // The channel of a record a layout's signal names, or null.
+  function layoutChannel(rec, ref, list) {
+    if (list.indexOf(ref) >= 0) return ref;
+    const dot = ref.indexOf('.');
+    if (dot <= 0) return null;
+    const of = ref.slice(0, dot), ch = ref.slice(dot + 1);
+    if (list.indexOf(ch) < 0) return null;
+    return of === rec.name || !S.records.has(of) ? ch : null;
+  }
+  // The channels of a record a layout's signal stands for: the channel it
+  // names, or the members of the group it names (P.v: P.a.v, P.b.v, P.c.v,
+  // each called by its phase, after the signal's label when it has one).
+  function layoutRefs(rec, g, list) {
+    const ch = layoutChannel(rec, g.ref, list);
+    if (ch !== null) return [{ ch, label: g.label, color: g.color, slot: 0 }];
+    const groups = (rec.meta && rec.meta.groups) || {};
+    let name = g.ref;
+    if (!groups[name]) {
+      const dot = g.ref.indexOf('.');
+      const of = dot > 0 ? g.ref.slice(0, dot) : '';
+      name = of === rec.name || (of && !S.records.has(of)) ? g.ref.slice(dot + 1) : '';
+    }
+    const grp = groups[name];
+    if (!grp || !grp.channels) return [];
+    const ac3 = grp.set === 'ac3';
+    return Object.keys(grp.channels).map((m, i) => ({ ch: grp.channels[m], m, i }))
+      .filter((x) => list.indexOf(x.ch) >= 0)
+      .map((x) => {
+        const phase = ac3 ? x.m.toUpperCase() : x.m;
+        return { ch: x.ch, label: g.label ? g.label + ' ' + phase : phase, color: g.color, slot: ac3 && !g.color ? x.i + 1 : 0 };
+      });
+  }
+  // What a record shows at first under a layout: what the layout names of it.
+  function layoutShow(rec) {
+    if (!S.layout) return;
+    const a = new Set(), d = new Set();
+    let digital = false;
+    for (const ax of S.layout) {
+      if (ax.digital) digital = true;
+      for (const g of ax.signals)
+        for (const r of layoutRefs(rec, g, ax.digital ? rec.digital : rec.analog)) (ax.digital ? d : a).add(r.ch);
+    }
+    if (a.size > 0) rec.shownA = a;
+    if (digital && !rec.live) rec.shownD = d;
+  }
+
+  // ------------------------------------------------------------- panels
+  // One panel for each three-phase set shown, one for the other channels of
+  // each unit (eight to a panel), one for each record's digitals. A channel
+  // keeps its colour whatever else is shown: the phase's in a set (a, b, c:
+  // the first three), its place among its unit's channels otherwise.
+  function buildPanels() {
+    const panels = [];
+    let t0 = Infinity, t1 = -Infinity;
+    for (const rec of S.records.values()) {
+      t0 = Math.min(t0, rec.t0);
+      t1 = Math.max(t1, rec.t1);
+      const done = new Set();
+      if (S.layout) {
+        // the layout's axes first, in its order
+        for (const ax of S.layout) {
+          if (ax.digital) continue;
+          const traces = [];
+          ax.signals.forEach((g) => {
+            for (const r of layoutRefs(rec, g, rec.analog)) {
+              if (!rec.shownA.has(r.ch) || done.has(r.ch)) continue;
+              done.add(r.ch);
+              traces.push({ rec, ch: r.ch, slot: r.slot || traces.length + 1, color: r.color, name: r.label || r.ch, k: g.gain * ax.scale });
+            }
+          });
+          if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: rec.units[traces[0].ch], title: ax.ylabel || rec.units[traces[0].ch] || '', name: ax.title, ylim: ax.ylim, weight: ax.weight, traces });
+        }
+      }
+      for (const set of rec.sets) {
+        const traces = [];
+        set.ch.forEach((ch, k) => {
+          if (!rec.shownA.has(ch) || done.has(ch)) return;
+          done.add(ch);
+          traces.push({ rec, ch, slot: k + 1 });
+        });
+        if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: rec.units[traces[0].ch], title: rec.units[traces[0].ch] || '', traces });
+      }
+      const byUnit = new Map();
+      for (const ch of rec.analog) {
+        if (rec.sets.some((s) => inSet(s.ch, ch) >= 0) || done.has(ch)) continue;
+        const u = rec.units[ch];
+        if (!byUnit.has(u)) byUnit.set(u, []);
+        byUnit.get(u).push(ch);
+      }
+      for (const [u, list] of byUnit) {
+        for (let at = 0; at < list.length; at += 8) {
+          const traces = [];
+          list.slice(at, at + 8).forEach((ch, k) => {
+            if (rec.shownA.has(ch)) traces.push({ rec, ch, slot: k + 1 });
+          });
+          if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: u, title: u || '', traces });
+        }
+      }
+      const rows = rec.changing.concat(rec.digital.filter((n) => rec.changing.indexOf(n) < 0)).filter((n) => rec.shownD.has(n));
+      if (rows.length > 0) panels.push({ kind: 'digital', rec, title: 'digitals', rows });
+    }
+    for (const p of panels) {
+      if (p.kind !== 'analog') continue;
+      p.traces = p.traces.filter((tr) => {
+        try { tr.col = column(tr.rec, tr.ch); return true; } catch (e) { status(e.message, true); tr.rec.shownA.delete(tr.ch); return false; }
+      });
+      p.full = rangeOf(p, t0, t1);
+    }
+    S.panels = panels.filter((p) => p.kind !== 'analog' || p.traces.length > 0);
+    const had = S.extent;
+    S.extent = t1 > t0 ? [t0, t1] : [0, 1];
+    if (!S.view || !had || had[0] !== S.extent[0] || had[1] !== S.extent[1]) S.view = S.extent.slice();
+    document.body.classList.toggle('has', S.records.size > 0);
+    if (S.live && S.live.running) liveFollow();
+    S.dirty = true;
+  }
+
+  // The range a panel needs for a stretch of time: about zero for signals
+  // that cross it, with a little air.
+  function rangeOf(p, t0, t1) {
+    let lo = Infinity, hi = -Infinity;
+    for (const tr of p.traces) {
+      const e = envOf(tr.col, t0, t1, 1), k = tr.k || 1;
+      const a = Math.min(e[0] * k, e[1] * k), b = Math.max(e[0] * k, e[1] * k);
+      if (a < lo) lo = a;
+      if (b > hi) hi = b;
+    }
+    return aired(lo, hi);
+  }
+  function aired(lo, hi) {
+    if (!(hi >= lo)) return [-1, 1];
+    if (lo < 0 && hi > 0) {
+      const m = Math.max(-lo, hi) * 1.08;
+      return [-m, m];
+    }
+    const pad = (hi - lo) * 0.08 || Math.abs(hi) * 0.08 || 1;
+    return [lo - pad, hi + pad];
+  }
+
+  // ------------------------------------------------------------- drawing
+  function readColors() {
+    const cs = getComputedStyle(document.body);
+    const v = (n) => cs.getPropertyValue(n).trim();
+    S.colors = {
+      surface: v('--surface-1'), text: v('--text-primary'), text2: v('--text-secondary'),
+      grid: v('--grid'), line: v('--line'), digital: v('--digital'), accent: v('--accent'),
+      series: [1, 2, 3, 4, 5, 6, 7, 8].map((k) => v('--series-' + k)),
+    };
+  }
+  const colorOf = (slot) => S.colors.series[(slot - 1) % 8];
+  // How light a colour is (0 black, 1 white), for #rgb and #rrggbb; -1 if it is written another way.
+  function lightOf(c) {
+    let m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c || '');
+    if (!m) {
+      const t = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c || '');
+      if (!t) return -1;
+      m = [0, t[1] + t[1], t[2] + t[2], t[3] + t[3]];
+    }
+    const lin = (h) => { const v = parseInt(h, 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * lin(m[1]) + 0.7152 * lin(m[2]) + 0.0722 * lin(m[3]);
+  }
+  // A trace's colour: its place's, or the one its layout gives it -- unless
+  // that would not show on this surface (a figure's black on the dark one).
+  function strokeOf(tr) {
+    if (!tr.color) return colorOf(tr.slot);
+    const a = lightOf(tr.color), b = lightOf(S.colors.surface);
+    if (a < 0 || b < 0) return tr.color;
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 1.8 ? tr.color : S.colors.text;
+  }
+
+  // The plot is drawn by the engine (Comtrader/view/Scope.cpp): the page
+  // gives it the scene (panels, traces, colours, marks) and each frame's
+  // window, cursors and pointer, and puts the pixels it gives on the canvas.
+  // What the engine draws a figure with, it draws the page with.
+  function sceneOf() {
+    const C = S.colors, recs = [], index = new Map();
+    for (const rec of S.records.values()) {
+      if (!S.panels.some((p) => p.rec === rec)) continue;
+      index.set(rec, recs.length);
+      recs.push({ name: rec.name, marks: marksOf(rec) });
+    }
+    const panels = S.panels.map((p) => p.kind === 'analog' ? {
+      kind: 'analog', rec: index.get(p.rec), title: p.title || '', name: p.name || '', weight: p.weight || 1,
+      ylim: p.ylim || null, full: p.full || null, live: !!p.rec.live,
+      traces: p.traces.map((tr) => ({ col: tr.col.id, color: strokeOf(tr), k: tr.k || 1, name: tr.name || tr.ch })),
+    } : {
+      kind: 'digital', rec: index.get(p.rec), title: p.title || '',
+      rows: p.rows.map((name) => {
+        const ev = p.rec.events[name];
+        return ev ? { name, has: true, initial: ev.initial ? 1 : 0, tr: ev.transitions.map(([t, v]) => [t, v ? 1 : 0]) } : { name, has: false };
+      }),
+    });
+    return JSON.stringify({
+      colors: { surface: C.surface, text: C.text, text2: C.text2, grid: C.grid, line: C.line, digital: C.digital, accent: C.accent },
+      names: S.records.size > 1, records: recs, panels,
+    });
+  }
+
+  const xOf = (t) => S.geom.x0 + (t - S.view[0]) / (S.view[1] - S.view[0]) * (S.geom.x1 - S.geom.x0);
+  const tOf = (x) => S.view[0] + (x - S.geom.x0) / (S.geom.x1 - S.geom.x0) * (S.view[1] - S.view[0]);
+
+  // The marks of a record's analysis: where the fault begins, the trip, where it is cleared.
+  function marksOf(rec) {
+    const out = [];
+    const a = rec.analysis;
+    if (!a || !a.found) return out;
+    if (a.onset) out.push({ t: a.onset.t, label: 'onset' });
+    if (a.trip && a.trip.t !== undefined) out.push({ t: a.trip.t, label: a.trip.channel });
+    if (a.clearing && a.clearing.cleared) out.push({ t: a.clearing.t, label: 'cleared' });
+    return out.sort((p, q) => p.t - q.t);
+  }
+
+  function draw() {
+    S.dirty = false;
+    if (S.records.size === 0) return;
+    if (!S.colors) readColors();
+    const wrap = $('plotwrap'), cv = $('plot');
+    const W = wrap.clientWidth, Hc = wrap.clientHeight, dpr = window.devicePixelRatio || 1;
+    const scene = sceneOf();
+    if (scene !== S.scene) { S.ct.scene(scene); S.scene = scene; }
+    // While a run goes the axis counts from the sweep's own instant (the
+    // trigger, or now when it rolls): its numbers stand still, as a scope's.
+    const sweep = S.live && S.live.running && S.live.info && S.live.size ? S.live : null;
+    const f = S.ct.frame(JSON.stringify({
+      W, H: Hc, dpr, view: S.view, A: S.A, B: S.B, hover: S.hover, autoY: S.autoY,
+      band: S.drag && S.drag.band ? [S.drag.x, S.drag.xNow] : null,
+      sweep: sweep ? { tref: sweep.tref, trig: sweep.sweep === 'trig', by: sweep.trigBy } : null,
+    }));
+    const g = f.geometry;
+    if (cv.width !== f.width || cv.height !== f.height) {
+      cv.width = f.width;
+      cv.height = f.height;
+    }
+    cv.style.height = g.H + 'px';
+    cv.getContext('2d').putImageData(new ImageData(f.pixels, f.width, f.height), 0, 0);
+    S.geom = { W: g.W, H: g.H, dpr, x0: g.x0, x1: g.x1, yAxis: g.yAxis };
+    S.panels.forEach((p, i) => { p.y = g.panels[i].y; p.h = g.panels[i].h; });
+  }
+
+  function frame() {
+    if (S.dirty) {
+      try { draw(); } catch (e) { status(e.message, true); S.dirty = false; }
+    }
+    requestAnimationFrame(frame);
+  }
+  const redraw = () => { S.dirty = true; };
+
+
+  // ------------------------------------------------------------- the side: records and channels
+  function slotOf(rec, ch) {
+    for (const p of S.panels)
+      if (p.kind === 'analog')
+        for (const tr of p.traces) if (tr.rec === rec && tr.ch === ch) return tr.slot;
+    return 0;
+  }
+  function traceOf(rec, ch) {
+    for (const p of S.panels)
+      if (p.kind === 'analog')
+        for (const tr of p.traces) if (tr.rec === rec && tr.ch === ch) return tr;
+    return null;
+  }
+
+  function paintKeys() {
+    for (const key of document.querySelectorAll('#side .key')) {
+      const rec = S.records.get(key.dataset.rec);
+      const tr = rec ? traceOf(rec, key.dataset.ch) : null;
+      key.style.borderTopColor = tr ? strokeOf(tr) : 'transparent';
+    }
+  }
+
+  function renderSide() {
+    const side = $('side');
+    side.textContent = '';
+    for (const rec of S.records.values()) {
+      const box = h('div', { class: 'rec' }, h('h2', { text: rec.name }));
+      const a = rec.analysis;
+      const facts = h('div', { class: 'facts' });
+      const fact = (label, value) => facts.appendChild(h('div', {}, label + ' ', h('b', { text: value })));
+      const head = [];
+      if (rec.live) facts.appendChild(h('div', {}, h('b', { text: 'live' }), ': the run as it goes. Freeze it to measure.'));
+      if (rec.f0) head.push(plain(rec.f0) + ' Hz');
+      if (rec.meta.sample_rate) head.push('sampled at ' + plain(rec.meta.sample_rate) + ' Hz');
+      if (head.length) facts.appendChild(h('div', { text: head.join(', ') }));
+      if (a && a.found) {
+        fact('fault', a.fault.type + (a.fault.from ? ' (from the ' + a.fault.from + ')' : ''));
+        if (a.onset) fact('onset', fmtTime(a.onset.t) + ', first in ' + a.onset.channel);
+        if (a.clearing && a.clearing.cleared) fact('cleared', fmtTime(a.clearing.t) + ', ' + sig(a.clearing.duration_ms, 3) + ' ms');
+        else if (a.clearing) fact('cleared', 'not in this record');
+        if (a.trip && a.trip.t !== undefined) fact('trip', a.trip.channel + ' at ' + fmtTime(a.trip.t));
+        if (a.loop && a.loop.z) fact('loop ' + a.loop.name, sig(a.loop.z.mag) + ' ohm at ' + a.loop.z.deg.toFixed(1) + ' deg' + (a.loop.side ? ', ' + a.loop.side : ''));
+      } else if (a) {
+        facts.appendChild(h('div', { text: 'no fault found' + (a.reason ? ': ' + a.reason : '') }));
+      } else if (rec.said) {
+        facts.appendChild(h('div', { text: rec.said }));
+      }
+      if (!rec.meta.line_frequency) {
+        // a record that does not say its frequency (a simulation's): given here
+        const pick = h('div', { class: 'pick' }, 'frequency ');
+        for (const f of [50, 60]) {
+          pick.appendChild(h('button', { type: 'button', 'aria-pressed': S.freq.get(rec.name) === f ? 'true' : 'false', text: f + ' Hz', onclick: () => {
+            S.freq.set(rec.name, f);
+            if (rec.live) { rec.f0 = f; renderSide(); return; }   // (it goes with the stretch when it is frozen)
+            S.ct.forget();
+            const view = S.view;
+            for (const r of S.records.values()) r.cols.clear();
+            loadRecord(rec.name);
+            refreshAll();
+            if (view) setView(view[0], view[1]);
+            askPhasors();
+          } }));
+        }
+        facts.appendChild(pick);
+      }
+      box.appendChild(facts);
+      if (rec.text) box.appendChild(h('details', {}, h('summary', { text: 'comtrader analyze ' + rec.name + (rec.freqArgs.length ? ' ' + rec.freqArgs.join(' ') : '') }), h('pre', { text: rec.text })));
+
+      box.appendChild(h('h3', { text: 'Analog' }));
+      for (const ch of rec.analog) {
+        const input = h('input', { type: 'checkbox' });
+        input.checked = rec.shownA.has(ch);
+        input.addEventListener('change', () => {
+          if (input.checked) rec.shownA.add(ch); else rec.shownA.delete(ch);
+          buildPanels();
+          if (input.checked && !rec.shownA.has(ch)) input.checked = false;   // it could not be read
+          renderReadout();
+          paintKeys();
+        });
+        const key = h('span', { class: 'key' });
+        key.dataset.rec = rec.name;
+        key.dataset.ch = ch;
+        box.appendChild(h('label', { class: 'chan' }, input, key, h('span', { class: 'name', text: ch, title: ch }), h('span', { class: 'unit', text: rec.units[ch] })));
+      }
+
+      if (rec.digital.length > 0) {
+        box.appendChild(h('h3', { text: 'Digitals' }));
+        const list = h('div');
+        const find = h('input', { class: 'find', type: 'search', placeholder: rec.changing.length + ' change, of ' + rec.digital.length + ': find one', 'aria-label': 'Find a digital channel of ' + rec.name });
+        const fill = () => {
+          list.textContent = '';
+          const q = find.value.trim().toUpperCase();
+          const names = q ? rec.digital.filter((n) => n.toUpperCase().indexOf(q) >= 0) : rec.changing;
+          for (const n of names.slice(0, 80)) {
+            const input = h('input', { type: 'checkbox' });
+            input.checked = rec.shownD.has(n);
+            input.addEventListener('change', () => {
+              if (input.checked) rec.shownD.add(n); else rec.shownD.delete(n);
+              buildPanels();
+              renderReadout();
+            });
+            const changes = rec.events[n] ? rec.events[n].transitions.length : 0;
+            list.appendChild(h('label', { class: 'chan' }, input, h('span', { class: 'name', text: n, title: n }), h('span', { class: 'unit', text: changes ? String(changes) : '' })));
+          }
+          if (names.length > 80) list.appendChild(h('div', { class: 'more', text: (names.length - 80) + ' more: narrow the search' }));
+          if (names.length === 0) list.appendChild(h('div', { class: 'more', text: q ? 'none of that name' : 'none changes in this record' }));
+        };
+        find.addEventListener('input', fill);
+        fill();
+        box.appendChild(find);
+        box.appendChild(list);
+      }
+      side.appendChild(box);
+    }
+    paintKeys();
+  }
+
+  // ------------------------------------------------------------- the table: values at the pointer and at the cursors
+  let cells = [];   // {tr | {rec, name}, td: {p, a, b, d, rms, ang}}
+
+  function renderReadout() {
+    const box = $('readout');
+    box.textContent = '';
+    cells = [];
+    if (S.panels.length === 0) return;
+    const caption = h('caption', {}, h('span', { id: 'times' }),
+      h('button', { type: 'button', id: 'b-copy', title: 'The command that measures what cursor A points at', onclick: copyCommand, text: 'Copy the command' }),
+      h('button', { type: 'button', title: 'Take the cursors away (Esc)', onclick: () => { S.A = S.B = null; S.phasors = null; updateReadout(); redraw(); }, text: 'Clear cursors' }));
+    const table = h('table', {}, caption,
+      h('thead', {}, h('tr', {}, ...['Channel', 'Unit', 'Pointer', 'A', 'B', 'B − A', 'RMS, cycle to A', 'Angle'].map((t) => h('th', { scope: 'col', text: t })))));
+    const body = h('tbody');
+    for (const p of S.panels) {
+      if (p.kind === 'analog') {
+        for (const tr of p.traces) {
+          const td = {};
+          const key = h('span', { class: 'key' });
+          key.style.borderTopColor = strokeOf(tr);
+          const row = h('tr', {}, h('td', {}, key, ' ' + (S.records.size > 1 ? tr.rec.name + '.' : '') + tr.ch), h('td', { class: 'u', text: tr.col.unit }));
+          for (const k of ['p', 'a', 'b', 'd', 'rms', 'ang']) row.appendChild(td[k] = h('td'));
+          body.appendChild(row);
+          cells.push({ tr, td });
+        }
+      } else {
+        for (const name of p.rows) {
+          const td = {};
+          const row = h('tr', {}, h('td', {}, h('span', { class: 'dkey' }), ' ' + (S.records.size > 1 ? p.rec.name + '.' : '') + name), h('td', { class: 'u', text: '' }));
+          for (const k of ['p', 'a', 'b', 'd', 'rms', 'ang']) row.appendChild(td[k] = h('td'));
+          body.appendChild(row);
+          cells.push({ dig: { rec: p.rec, name }, td });
+        }
+      }
+    }
+    table.appendChild(body);
+    box.appendChild(table);
+    updateReadout();
+  }
+
+  function updateReadout() {
+    const times = $('times');
+    if (!times) return;
+    const parts = [];
+    if (S.hover !== null) parts.push('Pointer ' + fmtAt(S.hover));
+    if (S.A !== null) parts.push('A ' + fmtTime(S.A));
+    if (S.B !== null) parts.push('B ' + fmtTime(S.B));
+    let f0 = 0;
+    for (const rec of S.records.values()) if (!f0) f0 = rec.f0;
+    if (S.A !== null && S.B !== null) {
+      const d = S.B - S.A;
+      parts.push('B − A ' + sig(d * 1e3, 4) + ' ms' + (f0 ? ' (' + sig(d * f0, 3) + ' cycles)' : ''));
+    }
+    times.textContent = parts.length ? parts.join('   ·   ') : 'Click on the plot for cursor A, shift-click for B.';
+    $('cursors').textContent = S.A === null ? '' : 'A ' + fmtTime(S.A) + (S.B !== null ? '   B ' + fmtTime(S.B) + '   Δ ' + sig((S.B - S.A) * 1e3, 4) + ' ms' : '');
+    for (const c of cells) {
+      if (c.tr) {
+        const p = valueAt(c.tr.col, S.hover), a = valueAt(c.tr.col, S.A), b = valueAt(c.tr.col, S.B);
+        c.td.p.textContent = sig(p);
+        c.td.a.textContent = sig(a);
+        c.td.b.textContent = sig(b);
+        c.td.d.textContent = sig(b - a);
+        const ph = S.phasors && S.phasors.t === S.A ? S.phasors.values.get(c.tr.rec.name + '.' + c.tr.ch) : null;
+        c.td.rms.textContent = ph ? sig(ph.rms) : '';
+        c.td.ang.textContent = ph ? ph.angle.toFixed(1) + '°' : '';
+      } else {
+        const ev = c.dig.rec.events[c.dig.name];
+        const show = (v) => (v !== v ? '' : String(v));
+        c.td.p.textContent = show(stateAt(ev, S.hover));
+        c.td.a.textContent = show(stateAt(ev, S.A));
+        c.td.b.textContent = show(stateAt(ev, S.B));
+      }
+    }
+  }
+
+  // The phasors of the cycle that ends at cursor A, as `comtrader phasor --at`
+  // gives them; the angles from the first voltage shown (or the first channel).
+  let phasorTimer = 0;
+  function askPhasors() {
+    clearTimeout(phasorTimer);
+    if (S.A === null) { S.phasors = null; return; }
+    const at = S.A;
+    phasorTimer = setTimeout(() => {
+      const values = new Map();
+      let ref = null;
+      for (const rec of S.records.values()) {
+        const refs = [];
+        if (rec.live) continue;   // measured once frozen: then it is a record
+        for (const p of S.panels) if (p.kind === 'analog' && p.rec === rec) for (const tr of p.traces) refs.push(rec.name + '.' + tr.ch);
+        if (refs.length === 0) continue;
+        const r = S.ct.run(['phasor', refs.join(','), '--at', String(at), '--json'].concat(rec.freqArgs));
+        if (!r.json || !r.json.ok) continue;
+        for (const name of refs) {
+          const v = r.json[name];
+          if (!v) continue;
+          values.set(name, { rms: v.rms, angle: v.angle_deg });
+          const ch = name.slice(rec.name.length + 1);
+          const isV = rec.sets.some((s) => s.kind === 'v' && s.ch[0] === ch);
+          if (ref === null || (isV && !ref.v)) ref = { angle: v.angle_deg, v: isV, name };
+        }
+      }
+      if (ref) for (const v of values.values()) v.angle = ((v.angle - ref.angle + 540) % 360) - 180;
+      S.phasors = { t: at, values, ref: ref ? ref.name : '' };
+      updateReadout();
+    }, 60);
+  }
+
+  function commandText() {
+    if (S.live) return 'comtrader view --live ' + S.live.name;
+    const refs = [];
+    for (const p of S.panels) if (p.kind === 'analog') for (const tr of p.traces) refs.push(tr.rec.name + '.' + tr.ch);
+    let freq = '';
+    for (const rec of S.records.values()) if (!freq && rec.freqArgs.length) freq = ' ' + rec.freqArgs.join(' ');
+    if (S.A !== null && refs.length > 0) return 'comtrader phasor ' + refs.join(',') + ' --at ' + Number(S.A.toFixed(6)) + freq;
+    const first = S.records.keys().next().value;
+    return 'comtrader analyze ' + (first || '') + freq;
+  }
+  function copyCommand() {
+    const text = commandText();
+    const done = () => status('copied: ' + text);
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => status(text));
+    else status(text);
+  }
+
+  // ------------------------------------------------------------- the pointer
+  function showTip(clientX, clientY) {
+    const tip = $('tip'), wrap = $('plotwrap');
+    if (S.hover === null || S.drag) { tip.hidden = true; return; }
+    tip.textContent = '';
+    tip.appendChild(h('div', { class: 't', text: fmtAt(S.hover) }));
+    let rows = 0, more = 0;
+    const on = [];
+    for (const c of cells) {
+      if (!c.tr) {
+        if (stateAt(c.dig.rec.events[c.dig.name], S.hover) === 1) on.push(c.dig.name);
+        continue;
+      }
+      const v = valueAt(c.tr.col, S.hover);
+      if (v !== v) continue;
+      if (rows >= 12) { more++; continue; }
+      rows++;
+      const key = h('span', { class: 'key' });
+      key.style.borderTopColor = strokeOf(c.tr);
+      tip.appendChild(h('div', { class: 'row' }, key, h('span', { class: 'v', text: sig(v) + ' ' + c.tr.col.unit }), h('span', { class: 'n', text: c.tr.ch })));
+    }
+    if (more) tip.appendChild(h('div', { class: 't', text: more + ' more in the table below' }));
+    // the digitals that are 1 at that instant, in one line
+    if (on.length) tip.appendChild(h('div', { class: 'on' }, h('span', { class: 'dkey' }), ' ' + on.slice(0, 10).join(' ') + (on.length > 10 ? ' +' + (on.length - 10) : '')));
+    tip.hidden = false;
+    // beside the pointer, on the side that has room, and inside the plot
+    const r = wrap.getBoundingClientRect();
+    let x = clientX - r.left + 18, y = clientY - r.top + wrap.scrollTop + 18;
+    if (x + tip.offsetWidth > wrap.clientWidth - 8) x = clientX - r.left - tip.offsetWidth - 18;
+    y = Math.min(y, wrap.scrollTop + wrap.clientHeight - tip.offsetHeight - 8);
+    tip.style.left = Math.max(4, x) + 'px';
+    tip.style.top = Math.max(wrap.scrollTop + 4, y) + 'px';
+  }
+
+  // The time under a pointer: that of the nearest sample of the first trace
+  // (a cursor between two samples would read one and be measured at the other).
+  function snap(t) {
+    const first = S.panels.find((p) => p.kind === 'analog' && p.traces.length > 0);
+    if (first) {
+      const col = first.traces[0].col;
+      const i = Math.min(col.size - 1, Math.max(0, Math.round((t - col.start) * col.rate)));
+      t = col.start + i / col.rate;
+    }
+    return Math.min(S.extent[1], Math.max(S.extent[0], t));
+  }
+  const timeAt = (x) => snap(tOf(x));
+
+  function setView(t0, t1) {
+    const full = S.extent[1] - S.extent[0];
+    let span = Math.min(Math.max(t1 - t0, 1e-6), full * 1.1);
+    let a = t0 + (t1 - t0 - span) / 2;
+    a = Math.min(Math.max(a, S.extent[0] - full * 0.05), S.extent[1] + full * 0.05 - span);
+    S.view = [a, a + span];
+    redraw();
+  }
+  function zoom(factor, about) {
+    if (S.live && S.live.running) return liveWindow(S.live.win * factor);
+    const [t0, t1] = S.view;
+    const c = about === undefined || about === null ? (t0 + t1) / 2 : about;
+    setView(c - (c - t0) * factor, c + (t1 - c) * factor);
+  }
+  function showFault() {
+    for (const rec of S.records.values()) {
+      const a = rec.analysis;
+      if (!a || !a.found || !a.onset) continue;
+      const cyc = 1 / (rec.f0 || 50);
+      const end = a.clearing && a.clearing.cleared ? a.clearing.t : a.onset.t + 6 * cyc;
+      setView(a.onset.t - 3 * cyc, end + 4 * cyc);
+      return;
+    }
+  }
+
+  function wirePlot() {
+    const cv = $('plot');
+    const local = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    cv.addEventListener('pointermove', (e) => {
+      if (!S.geom || S.records.size === 0) return;
+      const [x] = local(e);
+      if (S.drag) {
+        S.drag.xNow = x;
+        if (Math.abs(x - S.drag.x) > 3) S.drag.moved = true;
+        if (S.drag.moved && !S.drag.band) {
+          const dt = (S.drag.x - x) / (S.geom.x1 - S.geom.x0) * (S.drag.view[1] - S.drag.view[0]);
+          setView(S.drag.view[0] + dt, S.drag.view[1] + dt);
+          cv.classList.add('grab');
+        }
+        redraw();
+      }
+      S.hover = x >= S.geom.x0 && x <= S.geom.x1 ? timeAt(x) : null;
+      S.pointer = S.hover === null ? null : [x, e.clientX, e.clientY];
+      updateReadout();
+      showTip(e.clientX, e.clientY);
+      redraw();
+    });
+    cv.addEventListener('pointerleave', () => { S.hover = null; S.pointer = null; $('tip').hidden = true; updateReadout(); redraw(); });
+    cv.addEventListener('pointerdown', (e) => {
+      if (!S.geom || e.button !== 0 || S.records.size === 0) return;
+      const [x] = local(e);
+      if (x < S.geom.x0 || x > S.geom.x1) return;
+      cv.setPointerCapture(e.pointerId);
+      cv.focus({ preventScroll: true });
+      S.drag = { x, xNow: x, view: S.view.slice(), moved: false, band: e.shiftKey };
+      $('tip').hidden = true;
+    });
+    cv.addEventListener('pointerup', (e) => {
+      const d = S.drag;
+      S.drag = null;
+      cv.classList.remove('grab');
+      if (!d) return;
+      const [x] = local(e);
+      if (!d.moved) {
+        // a click: cursor A, or B with shift
+        if (e.shiftKey) S.B = timeAt(x); else S.A = timeAt(x);
+        askPhasors();
+      } else if (d.band) {
+        const a = tOf(Math.min(d.x, x)), b = tOf(Math.max(d.x, x));
+        if (b > a) setView(a, b);
+      }
+      updateReadout();
+      redraw();
+    });
+    cv.addEventListener('pointercancel', () => { S.drag = null; cv.classList.remove('grab'); redraw(); });
+    cv.addEventListener('dblclick', () => { if (S.live && S.live.running) liveRescale(); else setView(S.extent[0], S.extent[1]); });
+    cv.addEventListener('wheel', (e) => {
+      if (!S.geom || S.records.size === 0) return;
+      const [x] = local(e);
+      if (x < S.geom.x0 || x > S.geom.x1) return;
+      if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
+        if (!e.ctrlKey && !e.metaKey && !e.shiftKey && $('plotwrap').scrollHeight > $('plotwrap').clientHeight + 1 && e.altKey) return;
+        e.preventDefault();
+        const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
+        zoom(Math.exp(Math.max(-1.5, Math.min(1.5, e.deltaY * unit * 0.0016))), tOf(x));
+      } else {
+        e.preventDefault();
+        const dt = e.deltaX / (S.geom.x1 - S.geom.x0) * (S.view[1] - S.view[0]);
+        setView(S.view[0] + dt, S.view[1] + dt);
+      }
+      S.hover = timeAt(x);
+      updateReadout();
+    }, { passive: false });
+    cv.addEventListener('keydown', (e) => {
+      if (S.records.size === 0) return;
+      const first = S.panels.find((p) => p.kind === 'analog' && p.traces.length > 0);
+      const step = first ? 1 / first.traces[0].col.rate : (S.view[1] - S.view[0]) / 200;
+      const span = S.view[1] - S.view[0];
+      let used = true;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const dir = e.key === 'ArrowLeft' ? -1 : 1;
+        const which = e.altKey ? 'B' : 'A';
+        const from = S[which] !== null ? S[which] : S.hover !== null ? S.hover : (S.view[0] + S.view[1]) / 2;
+        S[which] = Math.min(S.extent[1], Math.max(S.extent[0], from + dir * step * (e.shiftKey ? 10 : 1)));
+        if (S[which] < S.view[0] || S[which] > S.view[1]) setView(S[which] - span / 2, S[which] + span / 2);
+        askPhasors();
+      } else if (e.key === '+' || e.key === '=') zoom(0.6, S.A);
+      else if (e.key === '-' || e.key === '_') zoom(1 / 0.6, S.A);
+      else if (e.key === '0' || e.key === 'f') { if (S.live && S.live.running) liveRescale(); else setView(S.extent[0], S.extent[1]); }
+      else if (e.key === 'Escape') { if (S.B !== null) S.B = null; else S.A = null; askPhasors(); }
+      else used = false;
+      if (used) { e.preventDefault(); updateReadout(); redraw(); }
+    });
+    window.addEventListener('resize', redraw);
+    if (window.ResizeObserver) new ResizeObserver(redraw).observe($('plotwrap'));
+  }
+
+  // ------------------------------------------------------------- records from files of this computer
+  const plainAlias = (name) => name.replace(/[.:, ]/g, '_');
+
+  // Let the page show what was just written on it, before work that keeps it busy.
+  const paint = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+
+  async function openFiles(fileList) {
+    let files = Array.from(fileList || []);
+    // a figure's spec (.json) lays the page out: the records it comes with,
+    // or those shown already
+    for (const f of files.filter((x) => /\.json$/i.test(x.name))) {
+      try {
+        setLayout(JSON.parse(await f.text()), '');
+      } catch (e) {
+        setLayout(null, f.name + ': ' + e.message);
+      }
+    }
+    files = files.filter((x) => !/\.json$/i.test(x.name));
+    if (files.length === 0) return;
+    status('reading ' + files.length + ' file' + (files.length > 1 ? 's' : '') + '…');
+    await paint();
+    const ct = S.ct;
+    const dir = '/in/' + (S.nextIn++);
+    const byName = new Map();
+    for (const f of files) {
+      ct.writeFile(dir + '/' + f.name, new Uint8Array(await f.arrayBuffer()));
+      byName.set(f.name.toLowerCase(), f.name);
+    }
+    ct.chdir('/work');
+    if (!ct.exists('/work/.comtrader')) ct.ask(['init']);
+    const said = [];
+    let opened = 0;
+    for (const f of files) {
+      const m = /^(.*)\.([^.]+)$/.exec(f.name);
+      const ext = m ? m[2].toLowerCase() : '';
+      if (['cfg', 'cff', 'pl4', 'cev'].indexOf(ext) < 0) {
+        if (['dat', 'hdr', 'inf'].indexOf(ext) < 0) said.push(f.name + ' is not a record');
+        continue;
+      }
+      if (ext === 'cfg' && !byName.has(m[1].toLowerCase() + '.dat')) {
+        said.push(f.name + ' needs its .dat: choose the two together');
+        continue;
+      }
+      let alias = plainAlias(m[1]);
+      for (let k = 2; S.records.has(alias); k++) alias = plainAlias(m[1]) + '_' + k;
+      const r = ct.run(['open', dir + '/' + f.name, '--as', alias, '--json']);
+      if (r.code !== 0) {
+        said.push(f.name + ': ' + ((r.json && r.json.error) || r.err || 'cannot be read'));
+        continue;
+      }
+      try {
+        status('reading ' + f.name + '…');
+        await paint();
+        loadRecord(alias);
+        opened++;
+      } catch (e) {
+        said.push(f.name + ': ' + e.message);
+        S.records.delete(alias);
+        ct.run(['rm', alias]);
+      }
+    }
+    if (opened > 0) refreshAll();
+    status(said.join('; '), said.length > 0);
+  }
+
+  function refreshAll() {
+    buildPanels();
+    renderSide();
+    renderReadout();
+    let found = false;
+    for (const rec of S.records.values()) if (rec.analysis && rec.analysis.found) found = true;
+    $('b-fault').hidden = !found;
+  }
+
+  // ------------------------------------------------------------- records from the program that serves the page
+  // `comtrader view` hands the page the project's own files (api/manifest,
+  // api/file) and says when they change (api/wait). They are written into
+  // the engine's memory at the paths they have on the disk, so the project
+  // there is the project here, and a command copied from this page runs in
+  // the terminal as it ran here. The disk is never written.
+  async function getJson(url) {
+    const r = await fetch(url, { cache: 'no-store' });
+    if (!r.ok) throw new Error((await r.text()) || ('the server answered ' + r.status));
+    return r.json();
+  }
+
+  async function mirror(man) {
+    const sv = S.served, ct = S.ct;
+    let fetched = 0;
+    for (const f of man.files) {
+      const have = sv.cache.get(f.path);
+      if (have && have.stamp === f.stamp) continue;
+      const r = await fetch('api/file?k=' + sv.k + '&path=' + encodeURIComponent(f.path), { cache: 'no-store' });
+      if (!r.ok) throw new Error(f.path + ': ' + (await r.text()));
+      sv.cache.set(f.path, { stamp: f.stamp, bytes: new Uint8Array(await r.arrayBuffer()) });
+      fetched++;
+    }
+    const listed = new Set(man.files.map((f) => f.path));
+    for (const path of Array.from(sv.cache.keys())) if (!listed.has(path)) sv.cache.delete(path);
+    if (man.mode === 'project') {
+      ct.chdir('/');
+      ct.remove(man.root + '/.comtrader');
+      for (const [path, f] of sv.cache) ct.writeFile(path, f.bytes);
+      ct.mkdirs(man.root + '/.comtrader');
+      ct.chdir(man.root);
+    } else {
+      for (const [path, f] of sv.cache) ct.writeFile(path, f.bytes);
+      ct.chdir('/work');
+      ct.remove('/work/.comtrader');
+      ct.ask(['init']);
+      for (const o of man.open) {
+        const r = ct.run(['open', o.path, '--as', o.as, '--json']);
+        if (r.code !== 0) throw new Error(o.path + ': ' + ((r.json && r.json.error) || r.err));
+      }
+    }
+    return fetched;
+  }
+
+  async function loadServed(man) {
+    const before = S.records;
+    status('reading the records…');
+    await paint();
+    S.ct.forget();
+    S.records = new Map();
+    const st = S.ct.ask(['status']);
+    const names = Object.keys(st.records || {});
+    let show = man.mode === 'project' ? (man.show && man.show.length ? man.show : names.length <= 2 ? names : [st.active || names[0]]) : man.open.map((o) => o.as);
+    show = show.filter((n) => names.indexOf(n) >= 0);
+    const said = [];
+    for (const name of show) {
+      try {
+        const rec = loadRecord(name);
+        const old = before.get(name);
+        if (old) {   // what was chosen stays chosen
+          rec.shownA = new Set(Array.from(old.shownA).filter((c) => rec.analog.indexOf(c) >= 0));
+          rec.shownD = new Set(Array.from(old.shownD).filter((c) => rec.digital.indexOf(c) >= 0));
+        }
+      } catch (e) {
+        said.push(name + ': ' + e.message);
+        S.records.delete(name);
+      }
+    }
+    refreshAll();
+    askPhasors();
+    status(said.length ? said.join('; ') : names.length === 0 ? 'the project holds no record yet (comtrader open FILE)' : '', said.length > 0);
+  }
+
+  async function serve(k) {
+    S.served = { k, cache: new Map(), stamp: '' };
+    $('b-open').hidden = true;
+    $('b-open2').hidden = true;
+    let man = await getJson('api/manifest?k=' + k);
+    S.served.stamp = man.stamp;
+    S.served.mode = man.mode;
+    document.title = 'Comtrader — ' + (man.title || '');
+    // the layout the command was given (--spec), before anything is shown
+    const layoutOf = (m) => setLayout(m.layout || null, m.layout_error || '');
+    layoutOf(man);
+    // the changes of the project (and of the layout), as they come
+    const follow = async (live) => {
+      for (;;) {
+        let now;
+        try {
+          now = await getJson('api/wait?k=' + k + '&v=' + encodeURIComponent(S.served.stamp));
+        } catch (e) {
+          if (!live) status('the program that served this page has stopped: what is shown stays', true);
+          return;
+        }
+        if (now.stamp === S.served.stamp) continue;
+        try {
+          man = await getJson('api/manifest?k=' + k);
+          S.served.stamp = man.stamp;
+          layoutOf(man);
+          if (live) continue;
+          await mirror(man);
+          await loadServed(man);
+        } catch (e) {
+          status(e.message, true);
+        }
+      }
+    };
+    if (man.mode === 'live') {
+      if (man.layout || man.layout_error) follow(true);
+      return liveStart(k, man.live);
+    }
+    await mirror(man);
+    await loadServed(man);
+    follow(false);
+  }
+
+
+  // ------------------------------------------------------------- a live run
+  // `comtrader view --live NAME` serves the frames of a program that runs
+  // now (OpenHIL's loop, through its ring in shared memory): api/live/info
+  // says what the run is, api/live/stream gives its frames as they come.
+  // While it runs the page is a scope: the last stretch of the run, moving.
+  // The frames are held here, in the page (the engine has no part in it),
+  // as one more record whose columns are these arrays. Frozen, that stretch
+  // is written as a store into the engine's memory and opened: from then on
+  // it is a record like any other, measured by the same commands.
+  const WINDOWS = [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
+
+  function liveRescale() {
+    const L = S.live;
+    if (!L || !S.view) return;
+    for (const col of L.cols) {
+      const e = S.ct.envelope(col, S.view[0], S.view[1], 1).data;
+      col.lo = e[0] === e[0] ? e[0] : Infinity;
+      col.hi = e[1] === e[1] ? e[1] : -Infinity;
+      S.ct.sync(col);
+    }
+    redraw();
+  }
+
+  // ---- the sweep: what a scope does so that the picture stands still.
+  // The window is placed on the last trigger: the instant the trigger channel
+  // rose through the middle of its swing. A waveform that repeats falls on
+  // itself sweep after sweep, and the axis counts from the trigger, so neither
+  // the curves nor the numbers move. With no trigger (a steady value, a
+  // window too long to wait for, or Roll chosen) it rolls: the window ends
+  // now and the axis counts back from now.
+  const TRIG_MAX = 1;       // s: a longer window rolls
+  const TRIG_AT = 0.5;      // where in the window the trigger is
+  const TRIG_HOLD = 300;    // ms the last sweep stays when the trigger stops coming
+
+  // The last rise of a column through the middle of its recent swing that has
+  // `post` samples after it, looked for `look` samples back: its place among
+  // the samples, with its fraction; null if there is none.
+  function triggerIn(col, n, post, look) {
+    const d = col.data, end = n - 1 - post, from = Math.max(1, end - look);
+    if (end <= from) return null;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = from - 1; i < n; i++) {
+      const v = d[i];
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    const swing = hi - lo;
+    if (!(swing > 1e-6 * Math.max(Math.abs(lo), Math.abs(hi)))) return null;      // a steady value: nothing rises
+    const level = (lo + hi) / 2, low = level - 0.05 * swing;
+    for (let i = end; i >= from; i--) {
+      if (!(d[i] >= level && d[i - 1] < level)) continue;
+      // a rise comes from well below the level, not from a ripple about it
+      let j = i - 1;
+      while (j > from - 1 && d[j] > low && d[j] < level) j--;
+      if (d[j] <= low) return i - 1 + (level - d[i - 1]) / (d[i] - d[i - 1]);
+      if (j <= from - 1) return null;
+      i = j + 1;
+    }
+    return null;
+  }
+
+  // The instant of the sweep's trigger, and by which channel (L.trigBy).
+  function liveTrigger(L) {
+    if (L.trig === 'roll' || L.win > TRIG_MAX || L.size < 8) return null;
+    const post = Math.ceil(L.win * (1 - TRIG_AT) / L.dt), look = Math.ceil(Math.max(2 * L.win, 0.1) / L.dt);
+    const by = (ch) => {
+      const col = L.rec.cols.get(ch);
+      const k = col ? triggerIn(col, L.size, post, look) : null;
+      return k === null ? null : col.start + k / col.rate;
+    };
+    let order;
+    if (L.trig && L.trig !== 'auto') order = [L.trig];
+    else {
+      // auto: the one that triggered last; else the first shown that swings: voltages, currents, the rest
+      const shown = L.rec.analog.filter((ch) => L.rec.shownA.has(ch)), unit = (ch) => L.rec.units[ch];
+      order = shown.filter((ch) => unit(ch) === 'V').concat(shown.filter((ch) => unit(ch) === 'A'), shown.filter((ch) => unit(ch) !== 'V' && unit(ch) !== 'A'));
+      if (L.trigBy && order.indexOf(L.trigBy) > 0) order = [L.trigBy].concat(order.filter((ch) => ch !== L.trigBy));
+    }
+    for (const ch of order) {
+      const t = by(ch);
+      if (t !== null) { L.trigBy = ch; return t; }
+    }
+    return null;
+  }
+
+  function liveFollow() {
+    const L = S.live, now = performance.now();
+    S.extent = [L.rec.t0, Math.max(L.rec.t1, L.rec.t0 + 1e-9)];
+    const t = liveTrigger(L);
+    if (t !== null) {
+      L.sweep = 'trig';
+      L.tref = t;
+      L.trigAt = now;
+      S.view = [t - L.win * TRIG_AT, t + L.win * (1 - TRIG_AT)];
+    } else if (!(L.sweep === 'trig' && L.trig !== 'roll' && L.win <= TRIG_MAX && now - L.trigAt < TRIG_HOLD && S.view)) {
+      L.sweep = 'roll';
+      L.tref = L.rec.t1;
+      S.view = [L.rec.t1 - L.win, L.rec.t1];
+    }
+    // the pointer stays where it is on the screen: the window moved under it
+    if (S.pointer && S.geom) {
+      S.hover = timeAt(S.pointer[0]);
+      if (now - (L.readAt || 0) > 120) {
+        L.readAt = now;
+        updateReadout();
+        showTip(S.pointer[1], S.pointer[2]);
+      }
+    }
+    liveTrigSay(L);
+  }
+  // The trigger's choice, in the toolbar: what Auto took is said beside it.
+  function liveTrigSay(L) {
+    const sel = $('s-trig'), auto = sel.options[0];
+    if (!auto) return;
+    const text = 'Trigger: auto' + (L.trig === 'auto' && L.sweep === 'trig' && L.trigBy ? ' (' + L.trigBy + ')' : L.trig === 'auto' && L.win > TRIG_MAX ? ' (rolls: long window)' : L.trig === 'auto' && L.sweep === 'roll' ? ' (rolls: nothing rises)' : '');
+    if (auto.textContent !== text) auto.textContent = text;
+  }
+  function liveTrigBy(what) {
+    const L = S.live;
+    if (!L || !L.rec) return;
+    L.trig = what === 'roll' || what === 'auto' || L.rec.cols.has(what) ? what : 'auto';
+    L.trigBy = '';
+    L.trigAt = 0;
+    $('s-trig').value = L.trig;
+    if (L.running) { liveFollow(); redraw(); }
+  }
+  function liveWindow(seconds) {
+    const L = S.live;
+    if (!L || !(seconds > 0)) return;
+    L.win = Math.min(Math.max(seconds, 4 * L.dt), L.cap * L.dt);
+    const sel = $('s-win');
+    sel.value = WINDOWS.indexOf(L.win) >= 0 ? String(L.win) : '';
+    if (L.running) { liveFollow(); redraw(); }
+  }
+
+  function liveSay() {
+    const L = S.live, el = $('live');
+    if (!L) { el.hidden = true; return; }
+    el.hidden = false;
+    // no frame for a second: has the run ended? (asked, not waited for: the
+    // stream may hold a small block back)
+    const quiet = performance.now() - L.heard;
+    if (L.info && L.running && !L.gone && L.state !== 2 && quiet > 1000 && performance.now() - (L.asked || 0) > 1000) {
+      L.asked = performance.now();
+      getJson('api/live/info?k=' + L.k).then((info) => {
+        if (info.ok && L.info && info.run === L.info.run && info.state === 'ended') { L.state = 2; liveSay(); }
+      }, () => {});
+    }
+    let text, cls = '';
+    if (!L.info) text = 'waiting for ' + L.name + ': start the run';
+    else if (!L.running) { text = 'frozen at ' + fmtTime(L.rec.t1); cls = 'frozen'; }
+    else if (L.state === 2) text = 'the run ended at ' + fmtTime(L.rec.t1);
+    else if (performance.now() - L.heard > 1500) text = 'no frame for ' + ((performance.now() - L.heard) / 1000).toFixed(0) + ' s';
+    else { text = 'live  ' + (L.rec.t1 >= LONG ? fmtClock(L.rec.t1, 1) : L.rec.t1.toFixed(1) + ' s'); cls = 'on'; }
+    if (el.textContent !== text) el.textContent = text;
+    el.className = cls;
+    $('b-save').hidden = L.running || !L.frozen;
+    $('b-live').textContent = L.running ? 'Freeze' : 'Run';
+    $('b-live').title = L.running ? 'Stop on what is shown, to measure it (space)' : 'Follow the run again (space)';
+  }
+
+  // The run, as the server describes it: a record made of the page's own arrays.
+  function liveBegin(L, info) {
+    L.info = info;
+    L.dt = info.dt;
+    L.n = info.channels.length;
+    // what the page keeps: a minute, and no more than eight million values
+    L.cap = Math.max(1024, Math.min(Math.ceil(60 / L.dt), Math.floor(8e6 / L.n)));
+    L.size = 0;
+    L.first = 0;       // the frame number of the first one held
+    L.next = -1;
+    L.state = 1;
+    L.heard = performance.now();
+    const used = new Set();
+    const names = info.channels.map((c) => {
+      // A channel's name is its label, as in the store CTP writes of the same
+      // case (P.a.v, Lf.a.i, ctl.id): the stretch frozen here and that case run
+      // offline name the same thing the same way.
+      const base = String(c.label || '').replace(/[\u0000-\u001f\u007f]/g, '').trim() || 'CH';
+      let name = base;
+      for (let k = 2; used.has(name); k++) name = base + '#' + k;
+      used.add(name);
+      return name;
+    });
+    const old = S.records.get(L.rec ? L.rec.name : '');
+    const name = plainAlias(info.name || L.name) || 'live';
+    // what the run says of its channels: the groups they are members of
+    const groups = {};
+    info.channels.forEach((c, k) => {
+      if (!c.group) return;
+      const g = groups[c.group] || (groups[c.group] = { set: c.set || '', channels: {} });
+      g.channels[c.member || String(k)] = names[k];
+    });
+    const rec = {
+      name, live: true, meta: { line_frequency: info.frequency || 0, sample_rate: 1 / L.dt, groups },
+      analog: names, digital: [], units: {}, f0: info.frequency || S.freq.get(name) || 0,
+      events: {}, analysis: null, text: '', sets: [], cols: new Map(), changing: [], freqArgs: [],
+      shownA: new Set(), shownD: new Set(), t0: 0, t1: 0, said: '',
+    };
+    // (the samples are kept in the engine's memory, where it draws them from)
+    for (const col of L.cols || []) S.ct.freeColumn(col);
+    L.cols = names.map((ch, c) => {
+      const col = S.ct.liveColumn(L.cap, 1 / L.dt, ch, info.channels[c].unit || '');
+      rec.units[ch] = col.unit;
+      rec.cols.set(ch, col);
+      return col;
+    });
+    // its three-phase sets: the groups of three phases the run says
+    for (const g of Object.values(groups)) {
+      const ch = ['a', 'b', 'c'].map((m) => g.channels[m]);
+      const u = ch[0] ? rec.units[ch[0]] : '';
+      if (g.set === 'ac3' && ch.every((c) => c && rec.units[c] === u) && (u === 'V' || u === 'A')) rec.sets.push({ kind: u === 'V' ? 'v' : 'i', ch });
+    }
+    // what was chosen stays chosen, when the run that starts again has the same channels
+    const kept = old ? Array.from(old.shownA).filter((ch) => names.indexOf(ch) >= 0) : [];
+    for (const ch of kept.length ? kept : names.slice(0, 8)) rec.shownA.add(ch);
+    if (!kept.length) layoutShow(rec);
+    if (L.rec) S.records.delete(L.rec.name);
+    L.rec = rec;
+    L.running = true;
+    S.records.set(name, rec);
+    S.A = S.B = null;
+    S.phasors = null;
+    if (!(L.win > 0)) L.win = WINDOWS.filter((w) => w >= 6 / (rec.f0 || 50))[0];
+    const trig = $('s-trig');
+    trig.textContent = '';
+    trig.appendChild(h('option', { value: 'auto', text: 'Trigger: auto' }));
+    for (const ch of names) trig.appendChild(h('option', { value: ch, text: 'Trigger: ' + ch + ' rising' }));
+    trig.appendChild(h('option', { value: 'roll', text: 'Roll: no trigger' }));
+    if (!(L.trig === 'roll' || names.indexOf(L.trig) >= 0)) L.trig = 'auto';
+    trig.value = L.trig;
+    trig.hidden = false;
+    L.trigBy = '';
+    L.sweep = 'roll';
+    L.tref = 0;
+    L.trigAt = 0;
+    liveWindow(L.win);
+    refreshAll();
+    updateReadout();
+  }
+
+  function liveAppend(L, b) {
+    let n = b.n, skip = 0;
+    const stride = b.nch + b.nst;
+    if (b.first !== L.next || n >= L.cap) {      // frames were skipped: what is held does not join what comes
+      if (n > L.cap) { skip = n - L.cap; n = L.cap; }
+      L.size = 0;
+      L.first = b.first + skip;
+    } else if (L.size + n > L.cap) {             // full: the oldest go
+      const drop = Math.min(L.size, Math.max(L.size + n - L.cap, L.cap >> 3));
+      for (const col of L.cols) col.data.copyWithin(0, drop, L.size);
+      L.size -= drop;
+      L.first += drop;
+    }
+    for (let c = 0; c < L.n; c++) {
+      const col = L.cols[c], d = col.data;
+      let lo = col.lo, hi = col.hi, o = L.size;
+      for (let i = 0, r = skip * stride + c; i < n; i++, r += stride) {
+        const v = b.rows[r];
+        d[o++] = v;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      col.lo = lo;
+      col.hi = hi;
+      col.size = L.size + n;
+      col.start = L.first * L.dt;
+      S.ct.sync(col);
+    }
+    L.size += n;
+    L.next = b.first + b.n;
+    L.rec.t0 = L.first * L.dt;
+    L.rec.t1 = (L.first + L.size - 1) * L.dt;
+    if (L.running) liveFollow();
+    S.dirty = true;
+  }
+
+  async function liveBlock(L, b) {
+    if (!L.info || b.run !== L.info.run || b.nch !== L.n) {     // the program started again
+      const info = await getJson('api/live/info?k=' + L.k);
+      if (!info.ok || info.run !== b.run || info.channels.length !== b.nch) return;   // between two starts: the next block
+      liveBegin(L, info);
+    }
+    const was = L.state;
+    L.state = b.state;
+    if (b.n > 0) {
+      L.heard = performance.now();
+      liveAppend(L, b);
+    }
+    // said when it changes, not at the next tick of a timer (a page in the
+    // background, or a busy one, has its timers held back)
+    if (L.state !== was) liveSay();
+  }
+
+  // Read the stream until it ends or is stopped. 'stopped': by the page;
+  // 'none': no run there; 'gone': the program that serves the page is not there.
+  async function liveRead(L) {
+    const ctl = new AbortController();
+    L.stop = ctl;
+    let res;
+    try {
+      res = await fetch('api/live/stream?k=' + L.k + '&back=' + Math.max(L.win || 0, 1), { signal: ctl.signal, cache: 'no-store' });
+    } catch (e) {
+      return ctl.signal.aborted ? 'stopped' : 'gone';
+    }
+    if (!res.ok || !res.body) return 'none';
+    const reader = res.body.getReader();
+    let buf = new Uint8Array(1 << 16), have = 0;
+    for (;;) {
+      let chunk;
+      try { chunk = await reader.read(); } catch (e) { return ctl.signal.aborted ? 'stopped' : 'gone'; }
+      if (chunk.done) return ctl.signal.aborted ? 'stopped' : 'gone';
+      if (have + chunk.value.length > buf.length) {
+        const more = new Uint8Array(Math.max(2 * buf.length, have + chunk.value.length));
+        more.set(buf.subarray(0, have));
+        buf = more;
+      }
+      buf.set(chunk.value, have);
+      have += chunk.value.length;
+      // the whole blocks it holds
+      let off = 0;
+      while (have - off >= 40) {
+        const dv = new DataView(buf.buffer, off, 40);
+        if (dv.getUint32(0, true) !== 0x3142484f) throw new Error('what came is not the live stream');
+        const n = dv.getUint32(4, true), nch = dv.getUint32(28, true), nst = dv.getUint32(32, true);
+        const size = 40 + n * 8 * (nch + nst);
+        if (have - off < size) break;
+        const block = {
+          n, nch, nst,
+          first: Number(dv.getBigUint64(8, true)),
+          run: dv.getBigUint64(16, true).toString(16).padStart(16, '0'),
+          state: dv.getUint32(24, true),
+          rows: n > 0 ? new Float64Array(buf.slice(off + 40, off + size).buffer) : null,
+        };
+        off += size;
+        if (ctl.signal.aborted) return 'stopped';
+        await liveBlock(L, block);
+      }
+      if (off > 0) { buf.copyWithin(0, off, have); have -= off; }
+    }
+  }
+
+  async function liveStart(k, what) {
+    const L = S.live = { k, name: what.name, info: null, rec: null, running: true, win: 0, cols: [], heard: performance.now(), frozen: '' };
+    $('b-live').hidden = false;
+    $('s-win').hidden = false;
+    $('b-fit').hidden = true;
+    const sel = $('s-win');
+    sel.textContent = '';
+    sel.appendChild(h('option', { value: '', text: 'window' }));
+    for (const w of WINDOWS) sel.appendChild(h('option', { value: String(w), text: w < 1 ? w * 1000 + ' ms' : w + ' s' }));
+    setInterval(liveSay, 200);
+    liveSay();
+    // space freezes and runs, wherever the keyboard is (but in a control of the page)
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== ' ' || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName || '')) return;
+      e.preventDefault();
+      liveToggle();
+    });
+    const nap = (ms) => new Promise((done) => setTimeout(done, ms));
+    (async () => {
+      for (;;) {
+        if (!L.running) { await nap(100); continue; }     // frozen: the run goes on without the page
+        let how;
+        try {
+          if (!L.info) {
+            const info = await getJson('api/live/info?k=' + k);
+            if (!info.ok) { await nap(700); continue; }
+            liveBegin(L, info);
+            status('');
+          }
+          L.reads = (L.reads || 0) + 1;     // (how often the stream was opened, and why it last ended: asked by the tests)
+          how = await liveRead(L);
+          L.how = how;
+        } catch (e) {
+          how = /fetch|network/i.test(e.message || '') ? 'gone' : 'none';
+          if (how === 'none') status(e.message, true);
+        }
+        if (how === 'gone') {
+          status('the program that served this page has stopped: what is shown stays', true);
+          L.gone = true;
+          liveSay();
+          return;
+        }
+        if (how === 'none') { L.info = L.info && L.size ? L.info : null; await nap(700); }
+      }
+    })();
+  }
+
+  // Freeze: the stretch the page holds becomes a record in the engine. Run:
+  // the record is put away and the page follows the run again.
+  function liveToggle() {
+    const L = S.live;
+    if (!L || !L.info) return;
+    if (L.running) {
+      if (L.size < 2) return;
+      L.running = false;
+      if (L.stop) L.stop.abort();
+      try {
+        liveToRecord(L);
+      } catch (e) {
+        status('frozen, and not measured: ' + e.message, true);
+      }
+    } else {
+      if (L.gone) return status('the program that served this page has stopped: what is shown stays', true);
+      if (L.frozen) {
+        const chosen = S.records.get(L.frozen);
+        if (chosen) L.rec.shownA = new Set(Array.from(chosen.shownA).filter((ch) => L.rec.analog.indexOf(ch) >= 0));
+        S.ct.forget();
+        S.ct.run(['rm', L.frozen]);
+        S.ct.remove(L.dir);
+        S.records.delete(L.frozen);
+        L.frozen = '';
+      }
+      for (const col of L.cols) { col.size = 0; col.lo = Infinity; col.hi = -Infinity; S.ct.sync(col); }
+      L.size = 0;
+      L.next = -1;
+      S.records.set(L.rec.name, L.rec);
+      S.A = S.B = null;
+      S.phasors = null;
+      L.running = true;
+      refreshAll();
+      updateReadout();
+      status('');
+    }
+    liveSay();
+  }
+
+  // The frozen stretch, out of the page: one COMTRADE file (the 2013 .cff,
+  // float32), written by the engine's own export and handed to the browser.
+  function liveSave() {
+    const L = S.live;
+    if (!L || !L.frozen) return;
+    const rec = S.records.get(L.frozen);
+    const stem = L.frozen + '_' + L.rec.t0.toFixed(3) + 's';
+    try {
+      S.ct.mkdirs('/out');
+      S.ct.ask(['select', L.frozen, '-a', 'all']);     // (export writes what is selected: all of it)
+      S.ct.ask(['export', L.frozen, '--cff', '/out/' + stem + '.cff'].concat(rec && rec.freqArgs.length ? rec.freqArgs : []));
+      const bytes = S.ct.readFile('/out/' + stem + '.cff');
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+      const a = h('a', { href: url, download: stem + '.cff' });
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      S.ct.remove('/out/' + stem + '.cff');
+      L.saved = { name: stem + '.cff', bytes: bytes.length };
+      status('saved ' + stem + '.cff: open it with comtrader open, or drop it on this page');
+    } catch (e) {
+      status(e.message, true);
+    }
+  }
+
+  function liveToRecord(L) {
+    const ct = S.ct, rec = L.rec, name = rec.name;
+    const f0 = S.freq.get(name) || rec.f0 || 0;
+    L.dir = '/live/' + name;
+    ct.remove(L.dir);
+    const meta = {
+      format: 'comtrader-meta', version: 1, record: name,
+      time: { type: 'uniform', start: L.first * L.dt, step: L.dt, samples: L.size, unit: 's' },
+      analog: {}, digital: {},
+      live: { name: L.name, run: L.info.run, first_frame: L.first, epoch_ms: L.info.epoch_ms },
+    };
+    if (f0) meta.line_frequency = f0;
+    if (L.info.epoch_ms > 0) {
+      // when its first sample was taken, by the clock of the computer that runs it (UTC)
+      const d = new Date(L.info.epoch_ms + L.first * L.dt * 1000), two = (v) => String(v).padStart(2, '0');
+      const micro = String(Math.round(((L.info.epoch_ms + L.first * L.dt * 1000) % 1000 + 1000) % 1000 * 1000)).padStart(6, '0');
+      const stamp = two(d.getUTCDate()) + '/' + two(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear() + ',' +
+        two(d.getUTCHours()) + ':' + two(d.getUTCMinutes()) + ':' + two(d.getUTCSeconds()) + '.' + micro.slice(0, 6);
+      meta.timestamps = { first_sample: stamp, trigger: stamp };
+    }
+    // the kinds of channel CTP tells apart (the ring gives CTP's number), and
+    // the groups the run says, as a CTP store writes them
+    const KINDS = ['node_voltage', 'branch_voltage', 'branch_current', 'tacs', 'models', 'machine'];
+    if (rec.meta.groups && Object.keys(rec.meta.groups).length) meta.groups = rec.meta.groups;
+    const files = new Set();
+    L.cols.forEach((col, c) => {
+      const part = col.data.subarray(0, L.size);
+      // the column's file, by the store's rule (P.a.v -> P.a.v.f64; ':' and ' ' as '_'), and nothing that is a path
+      let stem = col.channel.replace(/[: ]/g, '_').replace(/[\/\\]/g, '_').replace(/^\.+/, '_') || 'CH';
+      for (let k = 2; files.has(stem); k++) stem = stem.replace(/#\d+$/, '') + '#' + k;
+      files.add(stem);
+      const file = stem + '.f64';
+      ct.writeFile(L.dir + '/' + file, new Uint8Array(part.buffer, part.byteOffset, part.byteLength));
+      let lo = Infinity, hi = -Infinity, sum = 0;
+      for (let i = 0; i < part.length; i++) {
+        const v = part[i];
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+        sum += v;
+      }
+      meta.analog[col.channel] = {
+        file, dtype: '<f8', samples: L.size, unit: col.unit, index: c,
+        stats: { abs_max: Math.max(Math.abs(lo), Math.abs(hi)), max: hi, min: lo, mean: sum / part.length },
+      };
+      // (said when it agrees with the unit: 0 is also what a writer that says nothing leaves)
+      const k = L.info.channels[c].kind, kind = KINDS[k];
+      if (kind && (k >= 3 || (col.unit === 'V' && k <= 1) || (col.unit === 'A' && k === 2))) meta.analog[col.channel].kind = kind;
+    });
+    ct.writeFile(L.dir + '/meta.json', new TextEncoder().encode(JSON.stringify(meta)));
+    if (!ct.exists('/work/.comtrader')) ct.ask(['init']);
+    ct.forget();
+    ct.run(['rm', name]);
+    ct.ask(['open', L.dir, '--as', name]);
+    const view = S.view.slice();
+    S.records.delete(name);
+    const made = loadRecord(name);
+    made.analog.sort((p, q) => rec.analog.indexOf(p) - rec.analog.indexOf(q));     // in the run's own order
+    made.shownA = new Set(Array.from(rec.shownA).filter((ch) => made.analog.indexOf(ch) >= 0));
+    L.frozen = name;
+    refreshAll();
+    S.view = view;
+    redraw();
+    status(made.analysis && made.analysis.found ? 'frozen: ' + made.analysis.fault.type + ' fault found in this stretch' : 'frozen: click for a cursor, then measure');
+  }
+
+  // ------------------------------------------------------------- start
+  // A link can say what to show: ?t0=&t1= the window (or fault=1), a= b= the
+  // cursors, autoy=1, show=REC.CH,... more channels, hide=REC.CH,..., freq=60
+  // for a record that does not say its frequency.
+  function applyLink(q) {
+    const num = (name) => (q.get(name) !== null && q.get(name) !== '' && isFinite(Number(q.get(name))) ? Number(q.get(name)) : null);
+    if (num('freq') !== null) {
+      let again = false;
+      for (const rec of Array.from(S.records.values())) {
+        if (rec.meta.line_frequency) continue;
+        S.freq.set(rec.name, num('freq'));
+        rec.cols.clear();
+        again = true;
+      }
+      if (again) {
+        S.ct.forget();
+        for (const rec of Array.from(S.records.values())) { rec.cols.clear(); if (!rec.meta.line_frequency) loadRecord(rec.name); }
+        refreshAll();
+      }
+    }
+    for (const [param, add] of [['show', true], ['hide', false]]) {
+      for (const ref of (q.get(param) || '').split(',').filter(Boolean)) {
+        for (const rec of S.records.values()) {
+          const ch = ref.indexOf(rec.name + '.') === 0 ? ref.slice(rec.name.length + 1) : S.records.size === 1 ? ref : null;
+          if (ch === null) continue;
+          const set = rec.analog.indexOf(ch) >= 0 ? rec.shownA : rec.digital.indexOf(ch) >= 0 ? rec.shownD : null;
+          if (set) { if (add) set.add(ch); else set.delete(ch); }
+        }
+      }
+    }
+    if (q.get('show') || q.get('hide')) refreshAll();
+    if (q.get('autoy') === '1') { S.autoY = true; $('c-autoy').checked = true; }
+    if (num('t0') !== null && num('t1') !== null && S.extent) setView(num('t0'), num('t1'));
+    if (q.get('fault') === '1') showFault();
+    S.A = num('a') === null ? null : snap(num('a'));
+    S.B = num('b') === null ? null : snap(num('b'));
+    askPhasors();
+    updateReadout();
+    redraw();
+  }
+
+  function theme(name) {
+    document.documentElement.dataset.theme = name;
+    readColors();
+    paintKeys();
+    renderReadout();
+    redraw();
+  }
+
+  async function boot() {
+    readColors();
+    if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readColors(); paintKeys(); renderReadout(); redraw(); });
+    wirePlot();
+    $('b-open').addEventListener('click', () => $('f-open').click());
+    $('b-open2').addEventListener('click', () => $('f-open').click());
+    $('f-open').addEventListener('change', (e) => { openFiles(e.target.files).catch((err) => status(err.message, true)); e.target.value = ''; });
+    $('b-fit').addEventListener('click', () => S.extent && setView(S.extent[0], S.extent[1]));
+    $('b-fault').addEventListener('click', showFault);
+    $('c-autoy').addEventListener('change', (e) => { S.autoY = e.target.checked; redraw(); });
+    $('c-table').addEventListener('change', (e) => { $('readout').hidden = !e.target.checked; redraw(); });
+    $('b-live').addEventListener('click', () => liveToggle());
+    $('b-save').addEventListener('click', () => liveSave());
+    $('s-win').addEventListener('change', (e) => liveWindow(Number(e.target.value)));
+    $('s-trig').addEventListener('change', (e) => liveTrigBy(e.target.value));
+    $('b-theme').addEventListener('click', () => {
+      const dark = document.documentElement.dataset.theme
+        ? document.documentElement.dataset.theme === 'dark'
+        : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      theme(dark ? 'light' : 'dark');
+    });
+    let depth = 0;
+    window.addEventListener('dragenter', (e) => { e.preventDefault(); depth++; document.body.classList.add('over'); });
+    window.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; document.body.classList.remove('over'); } });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      depth = 0;
+      document.body.classList.remove('over');
+      if (S.served && S.served.mode !== 'files') return;
+      if (e.dataTransfer && e.dataTransfer.files) openFiles(e.dataTransfer.files).catch((err) => status(err.message, true));
+    });
+    status('starting…');
+    S.ct = await Comtrader.create(ComtraderEngine);
+    status('');
+    const q = new URLSearchParams(location.search);
+    if (/^https?:$/.test(location.protocol) && q.get('k')) await serve(q.get('k'));
+    applyLink(q);
+    requestAnimationFrame(frame);
+    document.body.dataset.ready = '1';
+  }
+
+  // what a test, or a curious reader with the console open, may look at
+  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setLayout };
+  boot().catch((e) => { status(e && e.message ? e.message : String(e), true); document.body.dataset.ready = 'failed'; });
+})();

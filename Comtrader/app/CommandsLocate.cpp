@@ -1,5 +1,6 @@
 #include "app/Commands.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -65,18 +66,21 @@ End readEnd(const Project& project, const std::string& vlist, const std::string&
         const Json meta = metaFromStore(project, cr.record);
         const store::Column col = readColumnProj(project, cr.record, meta, cr.channel);
         const double f0 = fundamentalHz(freq, meta);
-        const measure::PhasorSeries ps =
-            measure::phasorSeries(col.values, col.sample_rate, f0, col.start, 0, col.values.size(), filter, 1);
-        if (ps.t.empty()) throw std::runtime_error(cr.channel + ": shorter than a cycle");
         const double scale = prefixOf(col.unit);
+        const std::size_t history = measure::phasorHistory(col.sample_rate, f0, filter), n = col.values.size();
+        if (n <= history) throw std::runtime_error(cr.channel + ": shorter than a cycle");
         for (std::size_t m = 0; m < times.size(); ++m) {
-            std::size_t best = 0;
-            for (std::size_t j = 1; j < ps.t.size(); ++j)
-                if (std::abs(ps.t[j] - times[m]) < std::abs(ps.t[best] - times[m])) best = j;
-            if (std::abs(ps.t[best] - times[m]) > 1.0 / f0)
+            // the sample nearest the time that has a phasor; only that one
+            const double at = std::round((times[m] - col.start) * col.sample_rate);
+            const std::size_t best = static_cast<std::size_t>(
+                std::clamp(at, static_cast<double>(history), static_cast<double>(n - 1)));
+            const measure::PhasorSeries ps = measure::phasorSeries(col.values, col.sample_rate, f0, col.start,
+                                                                   best - history, best + 1, filter, 1);
+            if (ps.t.empty()) throw std::runtime_error(cr.channel + ": shorter than a cycle");
+            if (std::abs(ps.t[0] - times[m]) > 1.0 / f0)
                 throw std::runtime_error(cr.channel + ": no phasor at t=" + std::to_string(times[m]));
-            end.at[m][k] = Complex(ps.re[best], ps.im[best]) * scale;
-            end.t[m] = ps.t[best];
+            end.at[m][k] = Complex(ps.re[0], ps.im[0]) * scale;
+            end.t[m] = ps.t[0];
         }
     }
     return end;
@@ -139,8 +143,10 @@ int locate(const Args& args) {
         const double t = std::stod(args.value("--at", ""));
         const std::string pre = args.value("--prefault", "");
         const std::string filter_arg = args.value("--filter", "cosine");
-        const measure::PhasorFilter filter =
-            filter_arg == "fourier" ? measure::PhasorFilter::Fourier : measure::PhasorFilter::Cosine;
+        const measure::PhasorFilter filter = measure::phasorFilterFrom(filter_arg);
+        // each end its own: a relay's event report at one end (none), a fault
+        // recorder's raw samples at the other (cosine)
+        const measure::PhasorFilter remote_filter = measure::phasorFilterFrom(args.value("--remote-filter", filter_arg));
         const std::string freq = args.value("--freq", "");
 
         std::vector<double> times{t};
@@ -180,7 +186,7 @@ int locate(const Args& args) {
         if (!args.value("--remote-v", "").empty() || !args.value("--remote-i", "").empty()) {
             const std::string rat = args.value("--remote-at", args.value("--at", ""));
             const End b = readEnd(*project, args.value("--remote-v", ""), args.value("--remote-i", ""),
-                                  {std::stod(rat)}, freq, filter);
+                                  {std::stod(rat)}, freq, remote_filter);
             remote = b.record;
             const Complex v2a = seq(a.at[0][0], a.at[0][1], a.at[0][2], 2);
             const Complex v2b = seq(b.at[0][0], b.at[0][1], b.at[0][2], 2);
@@ -225,7 +231,7 @@ int locate(const Args& args) {
         r.put("estimates", list);
         if (json) return cli::emit(r, true);
 
-        char b[200];
+        char b[260];
         std::snprintf(b, sizeof b, "locate %s loop %s at t=%g (Z1 %.4g ohm @ %.4g deg, Z0 %.4g ohm @ %.4g deg%s)\n",
                       a.record.c_str(), loop.c_str(), a.t[0], std::abs(z1), std::arg(z1) * 180 / kPi,
                       std::abs(z0), std::arg(z0) * 180 / kPi,

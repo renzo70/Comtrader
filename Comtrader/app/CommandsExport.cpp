@@ -51,7 +51,7 @@ std::vector<int> reconstruct(const Json& sig, long n, double step) {
             }
         }
     }
-    std::sort(trs.begin(), trs.end(), [](const Tr& a, const Tr& b) { return a.t < b.t; });
+    std::stable_sort(trs.begin(), trs.end(), [](const Tr& a, const Tr& b) { return a.t < b.t; });
     std::size_t tp = 0;
     for (long i = 0; i < n; ++i) {
         const double t = i * step;
