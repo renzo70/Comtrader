@@ -200,6 +200,39 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
     two.srv.kill();
     check(await until('/has stopped/.test(document.getElementById("status").textContent)', 10000), 'the command ended: the page says so and keeps what it shows');
 
+    // ---- a run of CTP whose case says its pages: a tab each, after one with all of it
+    const stores = plainArgs[3] ? path.join(path.dirname(writer), 'test_store_writer') : '';
+    if (stores && fs.existsSync(stores)) {
+      const pd = path.join(tmp, 'pages');
+      fs.mkdirSync(pd);
+      execFileSync(stores, [pd]);
+      execFileSync(ct, ['init'], { cwd: pd });
+      execFileSync(ct, ['open', 'run.store', '--as', 'run'], { cwd: pd });
+      const run = await serve([], pd);
+      procs.push(run.srv);
+      await b.go(run.url + '&tab=Control');
+      await b.ready(30000);
+      const tabs = () => b.json('Array.from(document.querySelectorAll("#tabs button")).map(x => x.textContent + (x.getAttribute("aria-selected") === "true" ? "*" : "")).join(" ")');
+      const shown = () => S('S.panels.map(p => p.kind === "analog" ? p.name + "=" + p.traces.map(t => t.ch).join() : p.rows.join()).join(" | ")');
+      const tab = (n) => b.json('(Array.from(document.querySelectorAll("#tabs button")).find(x => x.textContent === "' + n + '").click(), 1)');
+      check((await tabs()) === 'All Fault Control*' && (await shown()) === 'ctl.p=ctl.p', 'the pages of a case are tabs, and a link opens one (tab=Control): ' + await tabs());
+      await b.json('(comtraderViewer.setView(0.08, 0.16), 1)');
+      await tab('Fault');
+      check((await shown()) === 'L1.i=L1.a.i,L1.b.i,L1.c.i | P.b.v=P.b.v | BRK.b.closed', 'a page shows what it names, in its order: ' + await shown());
+      check((await S('S.view.join()')) === '0.08,0.16', 'the time stays from one tab to another');
+      await b.json('(S => { S.records.get("run").shownA.delete("P.b.v"); return 1; })(comtraderViewer.S)');
+      await tab('All');
+      check((await S('Array.from(S.records.get("run").shownA).sort().join()')) === 'L1.a.i,L1.b.i,L1.c.i,P.a.v,P.b.v,P.c.v,ctl.p', 'the first tab shows all that the run recorded');
+      await tab('Fault');
+      check((await S('S.records.get("run").shownA.has("P.b.v")')) === false, 'and a tab keeps what was chosen on it');
+      // the case is run again, with a page less
+      const meta = path.join(pd, 'run.store/meta.json');
+      fs.writeFileSync(meta, fs.readFileSync(meta, 'utf8').replace('"Fault"', '"Line"'));
+      execFileSync(ct, ['open', 'run.store', '--as', 'run'], { cwd: pd });
+      check(await until('/^All.*Line/.test(document.getElementById("tabs").textContent)') && (await tabs()) === 'All* Line Control', 'run again with other pages, the tabs follow: ' + await tabs());
+      run.srv.kill();
+    }
+
     // ---- a live run: followed as it goes, frozen, measured, saved, followed again
     if (writer && fs.existsSync(writer)) {
       await b.eval('comtraderViewer.theme("light")');

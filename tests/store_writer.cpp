@@ -10,6 +10,7 @@
 // L1.c.i: the group L1.i); at 0.1 s phase b goes to ground, its current
 // six times what it was and its voltage down to a fifth; at 0.15 s the
 // breaker opens (BRK.b.closed). A control's channel (ctl.p) has no group.
+// Two pages say what is looked at together: Fault and Control.
 // Each channel says its names in an ATP .pl4 (the node PA; the branch from
 // PA to QA). DIR/twin.store: the same voltages and currents, named as the
 // .pl4's reader names them (V_PA, I_PA_QA): what compare pairs the run with.
@@ -90,7 +91,9 @@ int main(int argc, char** argv) {
         << "  \"groups\": {\n"
         << "    \"P.v\": {\"of\": \"bus\", \"set\": \"ac3\", \"channels\": {\"a\": \"P.a.v\", \"b\": \"P.b.v\", \"c\": \"P.c.v\"}},\n"
         << "    \"L1.i\": {\"of\": \"element\", \"set\": \"ac3\", \"channels\": {\"a\": \"L1.a.i\", \"b\": \"L1.b.i\", \"c\": \"L1.c.i\"}}\n"
-        << "  }\n}\n";
+        << "  },\n"
+        << "  \"pages\": [\n    {\"name\": \"Fault\", \"show\": [\"L1.i\", \"P.b.v\", \"BRK.b.closed\"]},\n"
+        << "    {\"name\": \"Control\", \"show\": [\"ctl.p\", \"not.there\"]}\n  ]\n}\n";
     std::ofstream(twin / "meta.json")
         << "{\n  \"format\": \"comtrader-meta\",\n  \"version\": 1,\n  \"record\": \"twin\",\n"
         << "  \"source\": {\"format\": \"pl4\"},\n"

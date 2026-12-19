@@ -806,7 +806,16 @@ JavaScript, ni bibliotecas de terceros en la página.
   archivo cuando cambia y la página lo toma sin recargar; uno que no se puede leer se dice al
   arrancar (`--spec`), o en la página si se rompe después. Lo que solo la figura dibuja (RMS de
   un ciclo, fasores, R–X) queda en la figura.
-- **Enlaces.** `?t0=&t1=` la ventana (o `fault=1`), `a=&b=` los cursores, `show=REC.CH,...`,
+- **Las páginas de un caso son tabs** (2026-12-19). Un store de CTP puede decir qué se mira junto
+  (`"pages": [{"name": "Grid", "show": ["B2.v", "CB2.i", "CB2.a.closed"]}]` en su `meta.json`; en
+  el caso, `record Grid { B2.v, CB2.i; CB2.closed; }`). La página pone un tab por cada una sobre
+  las ondas, después de `All`, que muestra todo lo grabado (hasta 48 canales; el resto, en la
+  lista). Cada nombre es un grupo, un canal o un digital: un panel por cada uno, en su orden, y los
+  digitales abajo. Una señal que solo vale 0 o 1 (un disparo) lleva un panel bajo. Cambiar de tab no
+  mueve la ventana ni los cursores, y cada tab recuerda lo que se eligió en él. La figura de
+  `--spec` es un tab más (`Figure`). Un registro sin `pages` (un COMTRADE, un `.pl4`) no tiene tabs:
+  la página es la de siempre. Es metadata, no layout: CTP no dice colores, escalas ni alturas.
+- **Enlaces.** `?t0=&t1=` la ventana (o `fault=1`), `a=&b=` los cursores, `tab=Grid`, `show=REC.CH,...`,
   `hide=...`, `autoy=1`, `freq=60`: un enlace muestra lo mismo a quien lo abre.
 - **El servidor** (`Comtrader/app/CommandsView.cpp`) es mínimo y no calcula nada: HTTP escrito
   a mano sobre sockets POSIX, solo en `127.0.0.1` (puerto 8765 o el siguiente libre; `--port
@@ -955,7 +964,7 @@ nada de páginas ni de Comtrader.
 - **Falta**: disparo (congelar solo, con pre y post-disparo); capturar desde la terminal
   (`comtrader open` de un tramo del anillo, que sí quedaría en `history`); digitales en vivo
   (palabras de estado); superponer la corrida a un registro de referencia; desde otra máquina
-  hoy solo por túnel SSH al servidor (el anillo es local). Lo que sigue está propuesto en §14.4.
+  todavía no (el anillo es local): llegará por el protocolo de OpenHIL, §14.4.
 
 ### 14.4 La página de la corrida: formas de onda, capturas, estado (BORRADOR)
 
@@ -966,7 +975,7 @@ corrida. Cada proyecto tiene su página y lo que sabe:
 | | sabe de | su página |
 |---|---|---|
 | CTP | el circuito: niveles, puertos, fases | el circuito por hojas, sin datos o con los de una corrida (CTP docs/sld.md §3.7) |
-| OpenHIL | la corrida en tiempo real | la consola, `hil console`: las hojas de CTP con los valores en vivo, las consignas (su buzón), el estado (su DESIGN §3d) |
+| OpenHIL | la corrida en tiempo real | la corrida y sus órdenes: `hil set` (hecho), y la ventana `hil console`: las consignas, el estado, esta página incrustada y, después, las hojas de CTP (su DESIGN §3c-3e) |
 | Comtrader | registros: canales con nombre, unidad, grupo | formas de onda, capturas, análisis |
 
 **El contrato entre las tres páginas son los nombres de los canales** (§5.3: `pl[1].Lf.a.i`,
@@ -975,15 +984,21 @@ la consola o de la página de CTP abre esta con `?show=REC.CH,...&t0=&t1=`. Comt
 nombres de canales, nunca un circuito; sin circuito, todo sigue igual que hoy.
 
 ```
-navegador ──► comtrader view (en la PC target) ──lee──► anillo  ◄── lazo OpenHIL
-          └─► hil console    (en la PC target) ──lee──► anillo
-                                               └─escribe─► buzón ──► lazo (solo con --control)
+PC del ingeniero                                     PC de tiempo real
+  hil console (la ventana de OpenHIL)
+     └─ la página en vivo de Comtrader, dentro ◄─┐
+  comtrader capture ──► proyecto (registros)   ◄─┼─ TCP ─ hil serve ─┬─ lee ───► anillo ◄─ lazo
+  hil set, un agente ────────────────────────────┘                   └─ escribe ► buzón ──► lazo
 ```
 
-- **Dónde corre.** `comtrader view` en la target, junto a OpenHIL; lee el anillo (§14.3) y el
-  proyecto, y no escribe en ninguno. Desde otra máquina: el túnel de hoy, o `--listen ADDR` para
-  la red aislada de un laboratorio (la clave de la dirección viaja en claro sin TLS: una opción
-  explícita, el túnel por defecto).
+- **[decidido 2026-12-19] Una sola ventana, dos programas.** Para mover una consigna y ver qué
+  pasa, la ventana es la de OpenHIL (su DESIGN §3d), con esta página en vivo incrustada. Comtrader
+  no sabe que está dentro de otra ni gana botones de mando; para un registro se abre solo.
+- **Dónde corre.** En la PC de quien mira, con sus registros en su disco. La corrida de otra
+  máquina llega por el protocolo de OpenHIL (su DESIGN §3e), no por SSH: `comtrader view --live
+  lab/tworate` y `comtrader capture --live lab/tworate` leerían de la red lo que hoy leen del
+  anillo, pidiendo solo los canales que usan. Hoy `--live` es solo la misma PC. El servidor de
+  Comtrader sigue escuchando únicamente en `127.0.0.1`.
 - **Lo que suma a la página en vivo:**
   - **Capturas**: con `view --live` en un proyecto, la página lista las capturas que
     `comtrader capture` va escribiendo en él (la página sigue al proyecto, §14.1): hora de la
@@ -993,10 +1008,10 @@ navegador ──► comtrader view (en la PC target) ──lee──► anillo  
     escribe es `capture` (la persona, otro proceso o el agente).
   - **Estado de la corrida**: de la cabecera del anillo: corriendo o terminada, tiempo, pasos o
     ventanas, la peor contra el plazo, atrasos (campos que OpenHIL agregaría en el lugar libre de
-    su cabecera, su DESIGN §3c). Es un dato del anillo, no del circuito.
+    su cabecera, su DESIGN §3c, "Falta"). Es un dato del anillo, no del circuito.
 - **Lo que no es de Comtrader:** dibujar el circuito (CTP) y dar consignas (OpenHIL). Una
   consigna aparece aquí solo como lo que es para un registro: un canal más (las entradas son
-  canales del anillo, tipo 6) y el disparo de una captura.
+  canales del anillo, con su nombre y su unidad) y el disparo de una captura.
 
 **`comtrader capture`** **[hecho 2026-12-16]**, el mismo para la persona, la página y el agente
 (`Comtrader/app/CommandsCapture.cpp`, solo en el nativo):
@@ -1008,7 +1023,7 @@ comtrader capture --live NAME --on CH [--above LEVEL] [--pre S] [--post S] [--ho
 ```
 
 Mira `CH` en el anillo. El disparo es la trama en que `CH` toma otro valor (un interruptor, una
-compuerta, una consigna: cada entrada será también un canal del anillo, tipo 6) o, con
+compuerta, una consigna: cada entrada es también un canal del anillo) o, con
 `--above`, la trama en que `|CH|` pasa de `LEVEL` (una corriente que sube: el disparo de un
 registrador). Toma `--pre` del anillo (por defecto 0,1 s) y espera `--post` (0,3 s; menos si la
 corrida termina antes), y lo escribe en el proyecto como un store, `BASE@T` (`T` el tiempo del
@@ -1038,15 +1053,14 @@ con tiempo muerto, lo que rechaza) y con OpenHIL: el grupo PWM (`conv` a 1 µs, 
 `--on conv.GHA --follow --count 3 --hold 0.02`, tres capturas en las conmutaciones de la
 compuerta, y sus 17 157 valores iguales, bit a bit, a los de `ctp multi` fuera de línea.
 
-- **El agente** es un cliente más, fuera del lazo. Corre donde hay internet (en la PC
-  del ingeniero; la del laboratorio no tiene) y llega a la target por SSH. Usa los mismos
-  comandos con `--json`, y lo que escribe en el proyecto aparece en la página mientras trabaja.
-  Una consigna la da por OpenHIL (`hil set` por SSH), solo si la corrida arrancó con `--control`
-  y su usuario tiene permiso sobre el buzón. Los registros privados no salen hacia el proveedor
-  del modelo sin permiso explícito.
-- **Orden propuesto:** (1) `capture` (hecho) y las capturas en la página; (2) el buzón en OpenHIL y
-  las entradas del `sim` en CTP; (3) la consola de OpenHIL; (4) las hojas del circuito en CTP.
-- **Por decidir:** `--listen`.
+- **El agente** es un cliente más, fuera del lazo, en la PC del ingeniero. Usa los mismos comandos
+  con `--json`, y lo que escribe en el proyecto aparece en la página mientras trabaja. Una orden
+  la da por OpenHIL (`hil set`), solo si la corrida arrancó con `--control`; lo que necesita un
+  instante exacto, con `--at`. Los registros privados no salen hacia el proveedor del modelo sin
+  permiso explícito.
+- **Orden:** (1) `capture` (hecho); (2) las entradas del `sim` en CTP y el buzón de OpenHIL (hecho
+  2026-12-19); (3) el servidor y el protocolo de OpenHIL; (4) `--live` por la red aquí; (5) la
+  ventana de OpenHIL con esta página dentro, y las capturas en la página.
 
 ---
 

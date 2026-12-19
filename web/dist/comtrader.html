@@ -126,6 +126,12 @@ button:focus-visible, input:focus-visible, canvas:focus-visible, summary:focus-v
 #side .more { color: var(--text-secondary); padding: 2px 0; }
 
 #stage { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+#tabs { flex: none; display: flex; overflow-x: auto; scrollbar-width: none; padding: 0 8px; background: var(--surface-1); border-bottom: 1px solid var(--line); }
+#tabs[hidden] { display: none; }
+#tabs button { flex: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 5px 12px 4px; color: var(--text-secondary); white-space: nowrap; }
+#tabs button:hover, #tabs button[aria-selected="true"] { color: var(--text-primary); }
+#tabs button[aria-selected="true"] { border-bottom-color: var(--accent); }
+#tabs button:focus-visible { outline-offset: -2px; }
 #plotwrap { flex: 1; position: relative; overflow-y: auto; overflow-x: hidden; min-height: 0; background: var(--surface-1); }
 #plot { display: block; width: 100%; cursor: crosshair; touch-action: none; }
 #plot.grab { cursor: grabbing; }
@@ -192,6 +198,7 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
 <main id="main">
   <aside id="side" aria-label="Records and channels"></aside>
   <section id="stage">
+    <div id="tabs" role="tablist" aria-label="Pages of the case" hidden></div>
     <div id="plotwrap">
       <canvas id="plot" tabindex="0" role="img" aria-label="Waveforms of the record. The table (Table, in the bar) gives the values at the cursors."></canvas>
       <div id="tip" hidden></div>
@@ -481,6 +488,8 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
     hover: null,       // time under the pointer
     A: null, B: null,  // the cursors
     autoY: false,
+    tab: '',           // the page shown: '' all, '=' the figure given (--spec), else a page's name
+    tabShown: new Map(), // tab + record -> what was chosen on it
     held: new Map(),   // the scales set by hand: a panel's key -> [lo, hi]
     colors: null,
     geom: null,        // the last layout
@@ -596,7 +605,8 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
       rec.pwm = from.pwm;
       rec.shownP = new Set(from.shownP);
     }
-    layoutShow(rec);
+    rec.first = { a: new Set(rec.shownA), d: new Set(rec.shownD), p: new Set(rec.shownP) };
+    tabShow(rec);
     // its stretch of time, from a channel (or, with none, from the header)
     let t0 = Infinity, t1 = -Infinity;
     for (const ch of rec.shownA) {
@@ -679,8 +689,11 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
     const key = JSON.stringify(axes);
     if (key === S.layoutKey) return;
     S.layoutKey = key;
-    S.layout = axes;
-    for (const rec of S.records.values()) layoutShow(rec);
+    S.spec = axes;
+    for (const k of Array.from(S.tabShown.keys())) if (k[0] === '=') S.tabShown.delete(k);
+    S.tab = axes ? '=' : S.tab === '=' ? '' : S.tab;
+    S.layout = tabLayout();
+    for (const rec of S.records.values()) { if (axes) layoutShow(rec); else tabShow(rec); }
     if (S.records.size > 0) refreshAll();
     if (why) status(why, true);
     else if (spec && !axes) status('the layout given has no axis of waveforms: the page lays itself out', true);
@@ -718,6 +731,95 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
         return { ch: x.ch, label: g.label ? g.label + ' ' + phase : phase, color: g.color, slot: ac3 && !g.color ? x.i + 1 : 0 };
       });
   }
+  // ------------------------------------------------------------- the pages of a case
+  // A run of CTP says what is looked at together (meta.json's `pages`, a
+  // `record NAME { }` of the case): each page is a tab over the waveforms,
+  // after one with all the run records. A tab is a layout as a figure's is;
+  // it keeps what is chosen on it, and the time, the cursors and the zoom
+  // stay as one goes from one to another. A record without pages has no tabs.
+  const MANY = 48;                         // channels the first tab shows at most: the side has the rest
+  function pagesOf() {
+    const pages = new Map();
+    for (const rec of S.records.values())
+      for (const p of Array.isArray(rec.meta.pages) ? rec.meta.pages : []) {
+        if (!p || typeof p.name !== 'string' || !p.name || p.name === '=' || !Array.isArray(p.show)) continue;
+        if (!pages.has(p.name)) pages.set(p.name, []);
+        const list = pages.get(p.name);
+        for (const s of p.show) if (typeof s === 'string' && list.indexOf(s) < 0) list.push(s);
+      }
+    return pages;
+  }
+  // A signal that is only ever 0 or 1 (a relay's trip) needs no tall panel.
+  function twoState(rec, ch) {
+    const st = rec.meta.analog && rec.meta.analog[ch] && rec.meta.analog[ch].stats;
+    if (rec.live || rec.units[ch] || !st || !((st.min === 0 || st.min === 1) && (st.max === 0 || st.max === 1))) return false;
+    try {
+      const col = column(rec, ch);
+      for (let i = 0; i < col.size; i += 65536) if (samplesOf(col, i, Math.min(col.size, i + 65536)).some((v) => v !== 0 && v !== 1)) return false;
+      return true;
+    } catch (e) { return false; }
+  }
+  function tabLayout() {
+    if (S.tab === '=') return S.spec;
+    const show = S.tab ? pagesOf().get(S.tab) : null;
+    if (!show) return null;
+    const recs = Array.from(S.records.values()), isDig = (s) => recs.some((r) => r.digital.indexOf(s) >= 0);
+    const axes = show.filter((s) => !isDig(s)).map((s) => ({
+      title: s, ylabel: '', scale: 1, weight: recs.some((r) => twoState(r, s)) ? 0.35 : 1, ylim: null, signals: [{ ref: s, label: '', color: '', gain: 1 }],
+    }));
+    axes.push({ digital: true, signals: show.filter(isDig).map((s) => ({ ref: s })) });
+    axes.page = true;
+    return axes;
+  }
+  // What a record shows on the tab: what was chosen there, or what it starts with.
+  function tabShow(rec) {
+    const kept = S.tabShown.get(S.tab + '\n' + rec.name);
+    const some = (set, has) => new Set(Array.from(set).filter(has));
+    if (kept) {
+      rec.shownA = some(kept.a, (c) => rec.analog.indexOf(c) >= 0);
+      rec.shownD = some(kept.d, (c) => rec.digital.indexOf(c) >= 0);
+      rec.shownP = some(kept.p, (n) => rec.pwm.some((l) => l.name === n));
+      return;
+    }
+    if (S.layout) return layoutShow(rec);
+    const first = rec.first || { a: rec.shownA, d: rec.shownD, p: rec.shownP };
+    rec.shownA = new Set((rec.meta.pages || []).length ? rec.analog.slice(0, MANY) : first.a);
+    rec.shownD = new Set(first.d);
+    rec.shownP = new Set(first.p);
+  }
+  function tabTo(tab) {
+    if (tab === S.tab) return;
+    for (const rec of S.records.values())
+      S.tabShown.set(S.tab + '\n' + rec.name, { a: new Set(rec.shownA), d: new Set(rec.shownD), p: new Set(rec.shownP) });
+    S.tab = tab;
+    S.layout = tabLayout();
+    for (const rec of S.records.values()) tabShow(rec);
+    refreshAll();
+    $('plotwrap').scrollTop = 0;
+  }
+  function renderTabs() {
+    const pages = pagesOf(), bar = $('tabs');
+    const tabs = pages.size ? [['', 'All', 'All that the run records']].concat(Array.from(pages.keys()).map((n) => [n, n, pages.get(n).join(', ')]), S.spec ? [['=', 'Figure', 'The figure given (--spec)']] : []) : [];
+    const key = JSON.stringify([tabs, S.tab]);
+    if (key === S.tabsKey) return;
+    S.tabsKey = key;
+    const held = bar.contains(document.activeElement);
+    bar.hidden = tabs.length === 0;
+    bar.textContent = '';
+    for (const [tab, text, title] of tabs)
+      bar.appendChild(h('button', { type: 'button', role: 'tab', text, title, 'aria-selected': String(tab === S.tab), 'aria-controls': 'plot', tabindex: tab === S.tab ? '0' : '-1', onclick: () => tabTo(tab) }));
+    const on = bar.querySelector('[aria-selected="true"]');
+    if (on) { on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); if (held) on.focus(); }
+  }
+  function tabKey(e) {
+    const all = Array.from($('tabs').children), at = all.findIndex((b) => b.getAttribute('aria-selected') === 'true');
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    all[(to + all.length) % all.length].click();
+  }
+
   // What a record shows at first under a layout: what the layout names of it.
   function layoutShow(rec) {
     if (!S.layout) return;
@@ -731,7 +833,7 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
           if (leg) legs.add(leg.name); else (ax.digital ? d : a).add(r.ch);
         }
     }
-    if (a.size > 0) rec.shownA = a;
+    if (a.size > 0 || S.layout.page) rec.shownA = a;
     if (digital && !rec.live) { rec.shownD = d; rec.shownP = legs; }
   }
 
@@ -759,7 +861,7 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
               traces.push({ rec, ch: r.ch, slot: r.slot || traces.length + 1, color: r.color, name: r.label || r.ch, k: g.gain * ax.scale });
             }
           });
-          if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: rec.units[traces[0].ch], title: ax.ylabel || rec.units[traces[0].ch] || '', name: ax.title, ylim: ax.ylim, weight: ax.weight, traces, key: rec.name + '/axis ' + S.layout.indexOf(ax) });
+          if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: rec.units[traces[0].ch], title: ax.ylabel || rec.units[traces[0].ch] || '', name: ax.title, ylim: ax.ylim, weight: ax.weight, traces, key: rec.name + '/' + S.tab + '/axis ' + S.layout.indexOf(ax) });
         }
       }
       for (const set of rec.sets) {
@@ -796,6 +898,10 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
         }
       }
       const rows = rec.changing.concat(rec.digital.filter((n) => rec.changing.indexOf(n) < 0)).filter((n) => rec.shownD.has(n));
+      if (S.layout && S.layout.page) {      // a page's, in its order
+        const at = (n) => { const k = S.layout[S.layout.length - 1].signals.findIndex((g) => g.ref === n); return k < 0 ? Infinity : k; };
+        rows.sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
+      }
       if (rows.length > 0) panels.push({ kind: 'digital', rec, title: 'digitals', rows });
     }
     for (const p of panels) {
@@ -1587,6 +1693,12 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
   }
 
   function refreshAll() {
+    if (S.tab && S.tab !== '=' && S.records.size > 0 && !pagesOf().has(S.tab)) {   // the page is gone
+      S.tab = '';
+      S.layout = null;
+      for (const rec of S.records.values()) tabShow(rec);
+    }
+    renderTabs();
     buildPanels();
     renderSide();
     renderReadout();
@@ -1665,6 +1777,7 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
         S.records.delete(name);
       }
     }
+    S.layout = tabLayout();
     refreshAll();
     askPhasors();
     status(said.length ? said.join('; ') : names.length === 0 ? 'the project holds no record yet (comtrader open FILE)' : '', said.length > 0);
@@ -2277,6 +2390,7 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
         refreshAll();
       }
     }
+    if (q.get('tab') !== null && (q.get('tab') === '' || pagesOf().has(q.get('tab')))) tabTo(q.get('tab'));
     for (const [param, add] of [['show', true], ['hide', false]]) {
       for (const ref of (q.get(param) || '').split(',').filter(Boolean)) {
         for (const rec of S.records.values()) {
@@ -2315,6 +2429,7 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
     $('b-open').addEventListener('click', () => $('f-open').click());
     $('b-open2').addEventListener('click', () => $('f-open').click());
     $('f-open').addEventListener('change', (e) => { openFiles(e.target.files).catch((err) => status(err.message, true)); e.target.value = ''; });
+    $('tabs').addEventListener('keydown', tabKey);
     $('b-fit').addEventListener('click', showAll);
     $('b-fault').addEventListener('click', showFault);
     $('c-autoy').addEventListener('change', (e) => { S.autoY = e.target.checked; redraw(); });
@@ -2351,7 +2466,7 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
   }
 
   // what a test, or a curious reader with the console open, may look at
-  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setLayout };
+  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setLayout, tabTo };
   boot().catch((e) => { status(e && e.message ? e.message : String(e), true); document.body.dataset.ready = 'failed'; });
 })();
 </script>
