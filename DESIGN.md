@@ -357,7 +357,7 @@ comtrader interval REC.EVENT_A REC.EVENT_B [--save]
 comtrader compare RECA RECB [--ch A,B|all] [--window a,b] [--rtol R] [--atol A] [--save]
 comtrader sequence --abc VA,VB,VC [--at t] [--freq f0] [--harmonic h] [--save]
 comtrader power --v VA,VB,VC --i IA,IB,IC [--save]
-comtrader analyze [REC ... | FILE ...] [--v VA,VB,VC] [--i IA,IB,IC] [--trip NAME] [--k0 M,D | --z1 M,D --z0 M,D] [--save]
+comtrader analyze [REC ... | FILE ...] [--v VA,VB,VC] [--i IA,IB,IC] [--trip NAME] [--k0 M,D | --z1 M,D --z0 M,D] [--save] [--web]
 ```
 
 ### Salidas
@@ -454,6 +454,15 @@ read-only y aceptan `--save` (§10).
   que REF (dos registros de un relé).
 - El marco de los fasores gira con el tiempo del proyecto, no con las muestras del registro:
   dos registros alineados dan fasores comparables (antes sólo dentro de un registro).
+- **Línea doble** (2026-12-15), en `impedance` y en `analyze`: `--parallel CANAL` con `--k0m MAG,DEG`
+  (o `--z0m MAG,DEG` junto a `--z1`; k0m = Z0m/(3 Z1)). La secuencia cero del otro circuito de la torre
+  se acopla en este, y la caída a lo largo de una fase fallada a tierra es
+  m·Z1·(Ifase + k0·IR + k0m·IRp), con IRp la residual de la línea paralela (sus tres fases sumadas),
+  medida en el mismo extremo y con el mismo sentido (hacia la línea). `CANAL` es esa residual: un canal
+  (`IN2`) o las tres fases (`IA2,IB2,IC2`, que se suman). Solo entra en los lazos ag, bg, cg: los lazos
+  entre fases no llevan secuencia cero (`impedance` lo rechaza en ellos, `analyze` lo dice). Sin ella un
+  lazo a tierra de línea doble lee la falla más lejos o más cerca según el sentido de la corriente del
+  otro circuito (en la prueba, 18 % más lejos con k0 solo; 1 % con k0 y k0m). `locate` no la tiene.
 - `impedance --z1 MAG,DEG --z0 MAG,DEG` (2026-12-11): k0 = (Z0 − Z1)/(3 Z1) desde la línea,
   como lo toma `locate` (la razón no cambia entre ohmios primarios y secundarios).
 - **Formas en el plano R–X** (spec, por eje, `"shapes"`): `{"line": "MAG,DEG"}` la línea desde el
@@ -569,15 +578,6 @@ read-only y aceptan `--save` (§10).
   extremos (secuencia negativa por módulos, sin sincronismo; y sincronizado, con registros
   alineados). Z1/Z0 de toda la línea en ohm primarios.
 - CFF (2026-12-09): `export [REC] --cff X.cff [--dat int16|float32] [--hdr TEXTO]` escribe
-- **Línea doble** (2026-12-15), en `impedance` y en `analyze`: `--parallel CANAL` con `--k0m MAG,DEG`
-  (o `--z0m MAG,DEG` junto a `--z1`; k0m = Z0m/(3 Z1)). La secuencia cero del otro circuito de la torre
-  se acopla en este, y la caída a lo largo de una fase fallada a tierra es
-  m·Z1·(Ifase + k0·IR + k0m·IRp), con IRp la residual de la línea paralela (sus tres fases sumadas),
-  medida en el mismo extremo y con el mismo sentido (hacia la línea). `CANAL` es esa residual: un canal
-  (`IN2`) o las tres fases (`IA2,IB2,IC2`, que se suman). Solo entra en los lazos ag, bg, cg: los lazos
-  entre fases no llevan secuencia cero (`impedance` lo rechaza en ellos, `analyze` lo dice). Sin ella un
-  lazo a tierra de línea doble lee la falla más lejos o más cerca según el sentido de la corriente del
-  otro circuito (en la prueba, 18 % más lejos con k0 solo; 1 % con k0 y k0m). `locate` no la tiene.
   el archivo único de C37.111-2013 (secciones CFG, INF, HDR, `DAT BINARY|FLOAT32: n`);
   `open X.cff` lo parte en `source.cfg/.dat/.hdr` dentro del store y lo lee como COMTRADE.
   `select -a all -d all` toma todo el catálogo en el orden del registro.
@@ -761,6 +761,17 @@ JavaScript, ni bibliotecas de terceros en la página.
   punteadas con su rótulo en la banda del registro. Los demás canales se piden en el panel
   lateral; un canal conserva su color aunque se quiten otros. El eje x es el tiempo de
   proyecto (con el `offset` de alineación), así que dos registros alineados se ven alineados.
+- **La salida de `analyze`, en la terminal o en la página** (2026-12-19). Es un solo cálculo:
+  `analyze` imprime en la terminal; con `--save` además queda en `findings.jsonl`, y una página
+  abierta sobre el proyecto lo toma sin recargar; `--web` es `--save` y abrir la página
+  (`view REC`). Cada hallazgo guarda en `args` las opciones que lo repiten (los canales que tomó,
+  `--z1`, `--z0`, ...), y la página lo vuelve a correr con ellas: el resumen y, desplegable, el
+  mismo texto de la terminal. Puede haber varios por registro (los dos extremos de una línea): cada
+  uno con su lugar, sacado de lo que sus tres voltajes tienen en común (`grid.B2`), y sus marcas;
+  de los mismos canales vale el último. Sin ninguno guardado, la página corre `analyze REC` a secas.
+- **El alto es de los paneles** (2026-12-19): se reparten el de la ventana según su peso; solo hay
+  desplazamiento si alguno bajaría de 60 px. La tabla está apagada al abrir (*Table*) y va en una
+  columna a la derecha.
 - **Un registro que no dice su frecuencia** (un `.pl4`): la página la pregunta (50 / 60 Hz) y
   la pasa a `analyze` y `phasor` como `--freq`.
 - **Interacción.** Rueda: acerca sobre el puntero. Arrastrar: mueve la ventana; con mayúscula,
@@ -949,6 +960,7 @@ navegador ──► comtrader view (en la PC target) ──lee──► anillo  
 
 ```
 comtrader capture --live NAME --on CH [--above LEVEL] [--pre S] [--post S] [--hold S] [--freq F]
+                  [--v VA,VB,VC --i IA,IB,IC]... [--k0 M,D | --z1 M,D --z0 M,D] [--trip NAME]
                   [--as BASE] [--follow [--count N]] [--timeout S] [--json]
 ```
 
@@ -961,7 +973,10 @@ disparo en la corrida, con `_` por el punto: `pwm@0_004810`; `BASE`, el nombre d
 su línea en `history` (la captura se puede repetir con lo que dice). El `meta.json` es el que la
 página escribe al congelar, más `capture` (canal, de, a, trama, t, pre, post, hold) y la marca
 de tiempo del disparo; el eje es el tiempo de la corrida, el mismo de `ctp run`, así que no
-hace falta alinear para comparar. Después corre `analyze` sobre la captura y lo da con ella.
+hace falta alinear para comparar. Después corre `analyze --save` sobre la captura y lo da con ella: con
+los voltajes y corrientes que encuentra por sus nombres o, si los nombres no lo dicen (un caso de
+ATP: `grid.W1.i`), con los de `--v` y `--i`, que se repiten para analizar más de un lugar (los dos
+extremos de una línea; con `--json`, el primero en `analyze` y los demás en `analyze_more`).
 
 Con `--json` responde `{record, live, trigger: {channel, above?, from, to, t, frame}, start, end,
 samples, channels, analyze}`; con `--follow`, una línea por captura, sin terminar (o `--count N`
@@ -1100,10 +1115,6 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   referencia de CTP (`pl4bin.py`/`pl4ascii.py`) sobre los goldens. Pendiente: mapeo de
   switches a digitales; dialecto ASCII "wide" (pl4.h de Renzo); multirate no aplica.
   Primer consumidor: `CTP make validate-report` (ATP vs CTP superpuestos por canal).
-- **[fase futura]** `resample` para aritmética inter-registro de distinta tasa.
-- **[fase futura]** `ctplot` standalone sobre la biblioteca de plot.
-- **[fase futura]** Armónicos/THD y características de zona como medidas built-in (§9 Tier 3).
-- **[fase futura]** `Pl4Writer`, otros formatos de export.
 - **[hecho 2026-12-15]** El visor (`comtrader view`, §14.1) y el motor en WebAssembly
   (§14.2). Sustituye a la ventana Cairo `view --watch` prevista: la página sigue al proyecto.
 - **[abierto]** ¿`web/dist/comtrader.html` (generado, 1,4 MB) va en git, como las fuentes, o
@@ -1114,3 +1125,7 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   `select` sobre un store de CTP fallaba buscando un `.cfg` que no existe.
 - **[pendiente]** Del visor: disparo y captura desde la terminal (§14.3); `view` en Windows;
   copiar al navegador solo los canales que se piden; el camino binario del `.dat` al store.
+- **[fase futura]** `resample` para aritmética inter-registro de distinta tasa.
+- **[fase futura]** `ctplot` standalone sobre la biblioteca de plot.
+- **[fase futura]** Armónicos/THD y características de zona como medidas built-in (§9 Tier 3).
+- **[fase futura]** `Pl4Writer`, otros formatos de export.

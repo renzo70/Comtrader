@@ -89,6 +89,33 @@
   // ------------------------------------------------------------- records
   const inSet = (set, ch) => set.indexOf(ch);
 
+  // The analyses of a record kept in the project (findings.jsonl: `analyze
+  // --save`, `capture`), as the flags that give each again: of the same
+  // channels, the last one kept.
+  function savedAnalyses(name) {
+    const ct = S.ct, path = ct.m.FS.cwd() + '/findings.jsonl', found = new Map();
+    if (!ct.exists(path)) return [];
+    for (const line of ct.readText(path).split('\n')) {
+      let f = null;
+      try { f = JSON.parse(line); } catch (e) { continue; }   // (not an entry, or one being written)
+      if (!f || f.subject !== name || f.source !== 'comtrader analyze' || !Array.isArray(f.args)) continue;
+      const args = f.args.map(String);
+      const key = ['--v', '--i', '--window'].map((n) => (args.indexOf(n) < 0 ? '' : args[args.indexOf(n) + 1])).join(' ');
+      found.delete(key);
+      found.set(key, { id: String(f.id || ''), args });
+    }
+    return Array.from(found.values());
+  }
+  // The place an analysis is of, from the names of its channels: what its
+  // three voltages have in common (grid.B2A.v, grid.B2B.v, ...: grid.B2), or
+  // its first current.
+  function placeOf(a) {
+    const of = (a && a.channels) || {}, v = of.v || [];
+    let n = 0;
+    while (v.length === 3 && n < v[0].length && v[1][n] === v[0][n] && v[2][n] === v[0][n]) n++;
+    return (v.length === 3 && v[0].slice(0, n).replace(/[^A-Za-z0-9]+$/, '')) || (of.i && of.i[0]) || v[0] || '';
+  }
+
   // What the page knows of a record, asked of the engine once.
   function loadRecord(name) {
     const ct = S.ct;
@@ -101,7 +128,7 @@
       digital: chans.digital || [],
       units: {},
       f0: meta.line_frequency || 0,
-      events: {}, analysis: null, text: '', sets: [], cols: new Map(),
+      events: {}, analysis: null, analyses: [], sets: [], cols: new Map(),
       shownA: new Set(), shownD: new Set(), t0: 0, t1: 0, said: '',
     };
     for (const ch of rec.analog) rec.units[ch] = (meta.analog && meta.analog[ch] && meta.analog[ch].unit) || '';
@@ -112,23 +139,32 @@
     const given = S.freq.get(name) ? ['--freq', String(S.freq.get(name))] : [];
     rec.freqArgs = given;
     if (S.freq.get(name)) rec.f0 = S.freq.get(name);
-    const an = ct.run(['analyze', name, '--json'].concat(given));
-    if (an.json && an.json.ok && an.json.records && an.json.records[name]) {
-      rec.analysis = an.json.records[name];
-      rec.text = ct.run(['analyze', name].concat(given)).out;
-    } else {
-      rec.said = (an.json && an.json.error) || an.err || rec.said;
+    // those kept in the project, or the one its channels' names give
+    const saved = savedAnalyses(name);
+    for (const { id, args } of saved.length > 0 ? saved : [{ id: '', args: [] }]) {
+      const all = args.concat(args.indexOf('--freq') < 0 ? given : []);
+      const an = ct.run(['analyze', name, '--json'].concat(all));
+      if (an.json && an.json.ok && an.json.records && an.json.records[name]) {
+        const r = an.json.records[name];
+        rec.analyses.push({ id, args: all, a: r, place: placeOf(r), text: ct.run(['analyze', name].concat(all)).out });
+      } else {
+        rec.said = (an.json && an.json.error) || an.err || rec.said;
+      }
     }
+    if (rec.analyses.length > 0) rec.analysis = rec.analyses[0].a;
     const a = rec.analysis;
     if (a && a.frequency) rec.f0 = a.frequency;
-    if (a && a.channels) {
-      if (a.channels.v) rec.sets.push({ kind: 'v', ch: a.channels.v });
-      if (a.channels.i) rec.sets.push({ kind: 'i', ch: a.channels.i });
+    const addSet = (kind, ch, main) => {
+      const had = rec.sets.find((s) => s.ch.some((c) => ch.indexOf(c) >= 0));
+      if (!had) rec.sets.push({ kind, ch, main });
+    };
+    for (const { a: r } of rec.analyses)
+      for (const kind of ['v', 'i']) if (r.channels && r.channels[kind]) addSet(kind, r.channels[kind], true);
+    for (const { a: r } of rec.analyses)
       for (const kind of ['v', 'i'])
-        for (const ch of (a.channels.other && a.channels.other[kind]) || []) rec.sets.push({ kind, ch });
-    }
+        for (const ch of (r.channels && r.channels.other && r.channels.other[kind]) || []) addSet(kind, ch, false);
     // shown at first: the fault's voltages and currents, or the first channels of the record
-    const first = rec.sets.filter((s, i) => i < 2 && a && ((a.channels.v === s.ch) || (a.channels.i === s.ch)));
+    const first = rec.sets.filter((s) => s.main);
     if (first.length > 0) for (const s of first) for (const ch of s.ch) if (rec.analog.indexOf(ch) >= 0) rec.shownA.add(ch);
     if (rec.shownA.size === 0) for (const ch of rec.analog.slice(0, 6)) rec.shownA.add(ch);
     // the digitals that change, the ones the analysis names first
@@ -432,15 +468,25 @@
   const xOf = (t) => S.geom.x0 + (t - S.view[0]) / (S.view[1] - S.view[0]) * (S.geom.x1 - S.geom.x0);
   const tOf = (x) => S.view[0] + (x - S.geom.x0) / (S.geom.x1 - S.geom.x0) * (S.view[1] - S.view[0]);
 
-  // The marks of a record's analysis: where the fault begins, the trip, where it is cleared.
+  // The marks of a record's analyses: where the fault begins, the trip, where
+  // it is cleared. With several (the two ends of a line), each says its
+  // place; what two of them see within a millisecond is one mark.
   function marksOf(rec) {
+    const all = [], found = rec.analyses.filter((x) => x.a.found);
+    for (const { a, place } of found) {
+      const add = (t, what, named) => all.push({ t, what, place: named && found.length > 1 ? place : '' });
+      if (a.onset) add(a.onset.t, 'onset', true);
+      if (a.trip && a.trip.t !== undefined) add(a.trip.t, a.trip.channel, false);
+      if (a.clearing && a.clearing.cleared) add(a.clearing.t, 'cleared', true);
+    }
+    all.sort((p, q) => p.t - q.t);
     const out = [];
-    const a = rec.analysis;
-    if (!a || !a.found) return out;
-    if (a.onset) out.push({ t: a.onset.t, label: 'onset' });
-    if (a.trip && a.trip.t !== undefined) out.push({ t: a.trip.t, label: a.trip.channel });
-    if (a.clearing && a.clearing.cleared) out.push({ t: a.clearing.t, label: 'cleared' });
-    return out.sort((p, q) => p.t - q.t);
+    for (const m of all) {
+      const same = out.find((o) => o.what === m.what && Math.abs(o.t - m.t) < 1e-3);
+      if (same) same.place = '';
+      else out.push(m);
+    }
+    return out.map((m) => ({ t: m.t, label: m.what + (m.place ? ' ' + m.place : '') }));
   }
 
   function draw() {
@@ -506,7 +552,6 @@
     side.textContent = '';
     for (const rec of S.records.values()) {
       const box = h('div', { class: 'rec' }, h('h2', { text: rec.name }));
-      const a = rec.analysis;
       const facts = h('div', { class: 'facts' });
       const fact = (label, value) => facts.appendChild(h('div', {}, label + ' ', h('b', { text: value })));
       const head = [];
@@ -514,18 +559,20 @@
       if (rec.f0) head.push(plain(rec.f0) + ' Hz');
       if (rec.meta.sample_rate) head.push('sampled at ' + plain(rec.meta.sample_rate) + ' Hz');
       if (head.length) facts.appendChild(h('div', { text: head.join(', ') }));
-      if (a && a.found) {
+      for (const { a, place } of rec.analyses) {
+        if (rec.analyses.length > 1) facts.appendChild(h('h3', { text: place }));
+        if (!a.found) {
+          facts.appendChild(h('div', { text: 'no fault found' + (a.reason ? ': ' + a.reason : '') }));
+          continue;
+        }
         fact('fault', a.fault.type + (a.fault.from ? ' (from the ' + a.fault.from + ')' : ''));
         if (a.onset) fact('onset', fmtTime(a.onset.t) + ', first in ' + a.onset.channel);
         if (a.clearing && a.clearing.cleared) fact('cleared', fmtTime(a.clearing.t) + ', ' + sig(a.clearing.duration_ms, 3) + ' ms');
         else if (a.clearing) fact('cleared', 'not in this record');
         if (a.trip && a.trip.t !== undefined) fact('trip', a.trip.channel + ' at ' + fmtTime(a.trip.t));
         if (a.loop && a.loop.z) fact('loop ' + a.loop.name, sig(a.loop.z.mag) + ' ohm at ' + a.loop.z.deg.toFixed(1) + ' deg' + (a.loop.side ? ', ' + a.loop.side : ''));
-      } else if (a) {
-        facts.appendChild(h('div', { text: 'no fault found' + (a.reason ? ': ' + a.reason : '') }));
-      } else if (rec.said) {
-        facts.appendChild(h('div', { text: rec.said }));
       }
+      if (rec.analyses.length === 0 && rec.said) facts.appendChild(h('div', { text: rec.said }));
       if (!rec.meta.line_frequency) {
         // a record that does not say its frequency (a simulation's): given here
         const pick = h('div', { class: 'pick' }, 'frequency ');
@@ -545,7 +592,9 @@
         facts.appendChild(pick);
       }
       box.appendChild(facts);
-      if (rec.text) box.appendChild(h('details', {}, h('summary', { text: 'comtrader analyze ' + rec.name + (rec.freqArgs.length ? ' ' + rec.freqArgs.join(' ') : '') }), h('pre', { text: rec.text })));
+      // what `analyze` prints in the terminal, whole
+      for (const { text, place, args, id } of rec.analyses)
+        box.appendChild(h('details', {}, h('summary', { text: 'analyze' + (rec.analyses.length > 1 ? ' ' + place : '') + (id ? ' (' + id + ')' : ''), title: ['comtrader analyze', rec.name].concat(args).join(' ') }), h('pre', { text })));
 
       box.appendChild(h('h3', { text: 'Analog' }));
       for (const ch of rec.analog) {
@@ -710,8 +759,8 @@
     let freq = '';
     for (const rec of S.records.values()) if (!freq && rec.freqArgs.length) freq = ' ' + rec.freqArgs.join(' ');
     if (S.A !== null && refs.length > 0) return 'comtrader phasor ' + refs.join(',') + ' --at ' + Number(S.A.toFixed(6)) + freq;
-    const first = S.records.keys().next().value;
-    return 'comtrader analyze ' + (first || '') + freq;
+    const first = S.records.values().next().value;
+    return ['comtrader analyze', first ? first.name : ''].concat(first && first.analyses.length > 0 ? first.analyses[0].args : []).join(' ');
   }
   function copyCommand() {
     const text = commandText();
@@ -986,6 +1035,7 @@
     if (man.mode === 'project') {
       ct.chdir('/');
       ct.remove(man.root + '/.comtrader');
+      ct.remove(man.root + '/findings.jsonl');
       for (const [path, f] of sv.cache) ct.writeFile(path, f.bytes);
       ct.mkdirs(man.root + '/.comtrader');
       ct.chdir(man.root);
@@ -1271,7 +1321,7 @@
     const rec = {
       name, live: true, meta: { line_frequency: info.frequency || 0, sample_rate: 1 / L.dt, groups },
       analog: names, digital: [], units: {}, f0: info.frequency || S.freq.get(name) || 0,
-      events: {}, analysis: null, text: '', sets: [], cols: new Map(), changing: [], freqArgs: [],
+      events: {}, analysis: null, analyses: [], sets: [], cols: new Map(), changing: [], freqArgs: [],
       shownA: new Set(), shownD: new Set(), t0: 0, t1: 0, said: '',
     };
     // (the samples are kept in the engine's memory, where it draws them from)

@@ -235,14 +235,17 @@ void Scope::scene(const std::string& text) {
 }
 
 void Scope::Impl::layout() {
-    double fixedH = TOP + BOTTOM, weights = 0;
+    double fixedH = TOP + BOTTOM - (panels.empty() ? 0 : GAP), weights = 0;
     int last = -1;
     for (const Panel& p : panels) {
         fixedH += GAP + (p.digital ? static_cast<double>(p.rows.size()) * ROW + 10 : 0) + (p.rec != last ? BAND : 0);
         last = p.rec;
         if (!p.digital) weights += p.weight > 0 ? p.weight : 1;
     }
-    const double each = weights > 0 ? std::max(130.0, std::floor((Hc - fixedH) / weights)) : 0;
+    // the panels share the height there is, whatever it is, each by its
+    // weight; only when one would be lower than MIN does the page scroll
+    constexpr double MIN = 60;
+    const double each = weights > 0 ? (Hc - fixedH) / weights : 0;
     double y = TOP;
     last = -1;
     for (Record& r : records) r.bandY = NaN;
@@ -250,7 +253,7 @@ void Scope::Impl::layout() {
         Record& r = records[static_cast<std::size_t>(p.rec)];
         if (p.rec != last) { r.bandY = y; y += BAND; last = p.rec; }
         p.y = y;
-        p.h = !p.digital ? std::max(90.0, std::round(each * (p.weight > 0 ? p.weight : 1))) : static_cast<double>(p.rows.size()) * ROW + 10;
+        p.h = !p.digital ? std::max(MIN, std::floor(each * (p.weight > 0 ? p.weight : 1))) : static_cast<double>(p.rows.size()) * ROW + 10;
         r.bottom = p.y + p.h;
         y += p.h + GAP;
     }
@@ -409,7 +412,17 @@ void Scope::Impl::drawAnalog(draw::Context& c, Panel& p, const Columns& cols) {
     p.lo = lo;
     p.hi = hi;
     auto yOf = [&](double v) { return p.y + p.h - (v - lo) / (hi - lo) * p.h; };
-    const Ticks yt = ticks(lo, hi, std::max(2.0, std::floor(p.h / 34)));
+    // closer ticks while fewer than three can be named (a low panel, or
+    // limits just past a round number) and there is room for the names
+    Ticks yt = ticks(lo, hi, std::max(2.0, std::floor(p.h / 34)));
+    for (double about = std::max(2.0, std::floor(p.h / 34)) + 1; about <= p.h / 9; about += 1) {
+        int named = 0;
+        for (double v : yt.values) { const double y = yOf(v); if (y >= p.y + 5 && y <= p.y + p.h - 5) ++named; }
+        if (named >= 3) break;
+        const Ticks finer = ticks(lo, hi, about);
+        if (finer.step / (hi - lo) * p.h < 14) break;
+        yt = finer;
+    }
     rgb(c, grid);
     c.set_line_width(1);
     for (double v : yt.values) {
@@ -474,16 +487,20 @@ void Scope::Impl::drawAnalog(draw::Context& c, Panel& p, const Columns& cols) {
             std::vector<double> T(top), B(bot);
             for (std::size_t k = 0; k < top.size(); ++k) {
                 if (std::isnan(top[k])) continue;
-                double slope = 0;
+                double slope = 0, upper = top[k], lower = bot[k];
                 for (const std::size_t q : {k - 1, k + 1}) {
                     if (q >= top.size() || std::isnan(top[q])) continue;
                     if (bot[q] < top[k]) T[k] = std::min(T[k], (top[k] + bot[q]) / 2);
                     if (top[q] > bot[k]) B[k] = std::max(B[k], (bot[k] + top[q]) / 2);
+                    upper = std::min(upper, top[q]);
+                    lower = std::max(lower, bot[q]);
                     slope = std::max(slope, std::abs((top[q] + bot[q]) - (top[k] + bot[k])) / 2 / step);
                 }
                 const double t = hw * std::sqrt(1 + slope * slope);
-                T[k] -= t;
-                B[k] += t;
+                // (never past what the trace reaches there: a pulse's edge
+                // does not make its top higher)
+                T[k] = std::max(T[k] - t, upper - hw);
+                B[k] = std::min(B[k] + t, lower + hw);
             }
             c.fill_bars(x0, step, T, B);
         } else {

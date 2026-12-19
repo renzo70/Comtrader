@@ -46,6 +46,14 @@ public:
         return fallback;
     }
 
+    // Every value given to `flag`, in order (a flag that may be repeated).
+    std::vector<std::string> values(const std::string& flag) const {
+        std::vector<std::string> result;
+        for (std::size_t i = 0; i + 1 < tokens_.size(); ++i)
+            if (tokens_[i] == flag) result.push_back(tokens_[++i]);
+        return result;
+    }
+
     // Positional arguments, excluding the leading command. Flags are skipped;
     // for flags listed in `value_flags`, the following token (its value) is
     // skipped too, so it is not mistaken for a positional.

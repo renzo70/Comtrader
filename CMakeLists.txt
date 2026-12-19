@@ -184,6 +184,12 @@ target_include_directories(test_draw PRIVATE Comtrader)
 add_test(NAME draw COMMAND test_draw ${CMAKE_SOURCE_DIR}/Comtrader/app/fonts/DejaVuSans.ttf
          ${CMAKE_SOURCE_DIR}/Comtrader/app/fonts/JetBrainsMono-Regular.ttf)
 
+# the viewer's plot
+add_executable(test_scope tests/scope.cpp Comtrader/view/Scope.cpp Comtrader/draw/Font.cpp Comtrader/draw/Deflate.cpp
+    Comtrader/draw/Canvas.cpp Comtrader/draw/Embedded.cpp ${FONT_GEN_DIR}/font_sans.cpp ${FONT_GEN_DIR}/font_mono.cpp)
+target_link_libraries(test_scope PRIVATE comtrader_lib)
+add_test(NAME scope COMMAND test_scope)
+
 # the envelope a screen draws, against going over every sample
 add_executable(test_envelope tests/envelope.cpp)
 target_link_libraries(test_envelope PRIVATE comtrader_lib)

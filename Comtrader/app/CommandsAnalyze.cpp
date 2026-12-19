@@ -148,10 +148,15 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
     // ---- the channels: given, or the set of each kind where most happens
     std::array<std::string, 3> vch, ich;
     std::vector<Set> vsets, isets;
+    // a channel given with no record is one of this record, the active one or not
+    auto own = [&](const std::string& arg) {
+        ChannelRef r;
+        return arg.empty() || splitRef(*project, arg.substr(0, arg.find_first_of(",+")), r) ? arg : rec + "." + arg;
+    };
     auto given = [&](const char* flag, std::array<std::string, 3>& into) {
         const std::string arg = args.value(flag, "");
         if (arg.empty()) return false;
-        const std::vector<std::string> refs = qualifiedList(*project, arg);
+        const std::vector<std::string> refs = qualifiedList(*project, own(arg));
         if (refs.size() != 3) throw std::runtime_error(std::string(flag) + " takes the three phases: " + flag + " A,B,C");
         for (std::size_t k = 0; k < 3; ++k) {
             const ChannelRef cr = parseRef(*project, refs[k]);
@@ -201,11 +206,8 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
     without(vsets, vch);
     const bool has_v = !vch[0].empty(), has_i = !ich[0].empty();
     if (!has_v && !has_i) {
-        std::string have;
-        if (const Json* an = meta.getValue("analog"))
-            for (const auto& [name, a] : an->objectItems()) { (void)a; have += (have.empty() ? "" : ", ") + name; }
-        throw std::runtime_error("no three voltages and no three currents found by their names in " + rec +
-                                 ": say which with --v VA,VB,VC --i IA,IB,IC (the analog channels: " + have + ")");
+        throw std::runtime_error("no three voltages or currents found by their names: say which with --v VA,VB,VC "
+                                 "--i IA,IB,IC (comtrader channels " + app::recordArg(rec) + " lists them)");
     }
 
     // ---- their samples, on one time base, in the window
@@ -266,7 +268,7 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
     std::string par_name;
     {
         Complex k0m;
-        const std::string par_arg = args.value("--parallel", "");
+        const std::string par_arg = own(args.value("--parallel", ""));
         const bool has_k0m = mutualFactor(args.value("--k0m", ""), args.value("--z0m", ""), args.value("--z1", ""), k0m);
         if (par_arg.empty() == has_k0m)
             throw std::runtime_error("--parallel CHANNEL (the other line's residual current) and --k0m MAG,DEG "
@@ -786,6 +788,46 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
     return out;
 }
 
+// The analysis as an entry of findings.jsonl, if it found a fault: its
+// measurements, and the flags that give it again (`args`: the channels it
+// took and what the line is), which is how the page shows it.
+void keep(const Project& project, const Args& args, const std::string& rec, Result& res) {
+    if (!res.j.getBool("found", false)) return;
+    Json entry = Json::object();
+    entry.put("kind", "measurement");
+    entry.put("subject", rec);
+    Json m = Json::object();
+    for (const char* key : {"fault", "onset", "clearing", "trip", "largest", "lowest", "loop"})
+        if (const Json* v = res.j.getValue(key)) {
+            if (std::string(key) != "loop") { m.put(key, *v); continue; }
+            Json l = Json::object();   // the loop without its path
+            for (const auto& [k, e] : v->objectItems())
+                if (k != "path") l.put(k, e);
+            m.put(key, l);
+        }
+    entry.put("metrics", m);
+    entry.put("source", "comtrader analyze");
+    Json flags = Json::array();
+    if (const Json* ch = res.j.getValue("channels"))
+        for (const char* q : {"v", "i"})
+            if (const std::vector<std::string> three = ch->getStringArray(q); !three.empty()) {
+                std::string list;
+                for (const std::string& c : three) list += (list.empty() ? "" : ",") + c;
+                flags.push(std::string("--") + q);
+                flags.push(list);
+            }
+    for (const char* f : {"--trip", "--k0", "--z1", "--z0", "--freq", "--window", "--parallel", "--k0m", "--z0m"})
+        if (const std::string v = args.value(f, ""); !v.empty()) {
+            flags.push(f);
+            flags.push(v);
+        }
+    if (args.has("--secondary")) flags.push("--secondary");
+    entry.put("args", flags);
+    const std::string id = findings::append(project, entry);
+    res.j.put("finding", id);
+    res.lines.push_back("  saved     finding " + id);
+}
+
 }  // namespace
 
 // A fault, read from a record with no spec (DESIGN 9, `analyze`): the three
@@ -797,6 +839,11 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
 // several are given.
 int analyze(const Args& args) {
     const bool json = args.json();
+    // --web: what --save leaves in the project, and the page that shows it
+    const bool web = args.has("--web"), save = web || args.has("--save");
+    if (web && app::onFiles())
+        return cli::emit(cli::fail("--web shows a record of a project: open the file first (comtrader open FILE), "
+                                   "or see it with comtrader view FILE", "analyze"), json);
     std::optional<Project> project = Project::discover();
     if (!project) {
         return cli::emit(cli::fail("not a comtrader project: open a record first (comtrader open FILE), "
@@ -804,7 +851,8 @@ int analyze(const Args& args) {
     }
     try {
         std::vector<std::string> records =
-            args.positionals({"--v", "--i", "--trip", "--k0", "--z1", "--z0", "--freq", "--window", "--parallel", "--k0m", "--z0m"});
+            args.positionals({"--v", "--i", "--trip", "--k0", "--z1", "--z0", "--freq", "--window", "--parallel", "--k0m", "--z0m",
+                              "--port", "--spec"});
         if (records.empty()) {
             // the record of --v or --i, or the active one
             for (const char* flag : {"--i", "--v"})
@@ -817,7 +865,7 @@ int analyze(const Args& args) {
         if (records.front().empty())
             throw std::runtime_error("usage: analyze [REC ... | FILE.cfg ...] [--v VA,VB,VC] [--i IA,IB,IC] [--trip NAME] "
                                      "[--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--parallel IN2 --k0m MAG,DEG | --z0m MAG,DEG] [--secondary] "
-                                     "[--window a,b] [--freq f0] [--save]");
+                                     "[--window a,b] [--freq f0] [--save] [--web]");
         for (const std::string& rec : records)
             if (!hasRecord(*project, rec)) {
                 std::string have;
@@ -833,33 +881,26 @@ int analyze(const Args& args) {
         std::vector<std::string> text;
         for (const std::string& rec : records) {
             Result res = analyzeRecord(project, args, rec);
-            if (args.has("--save") && res.j.getBool("found", false)) {
-                Json entry = Json::object();
-                entry.put("kind", "measurement");
-                entry.put("subject", rec);
-                Json m = Json::object();
-                for (const char* key : {"fault", "onset", "clearing", "trip", "largest", "lowest", "loop"})
-                    if (const Json* v = res.j.getValue(key)) {
-                        if (std::string(key) != "loop") { m.put(key, *v); continue; }
-                        Json l = Json::object();   // the loop without its path
-                        for (const auto& [k, e] : v->objectItems())
-                            if (k != "path") l.put(k, e);
-                        m.put(key, l);
-                    }
-                entry.put("metrics", m);
-                entry.put("source", "comtrader analyze");
-                const std::string id = findings::append(*project, entry);
-                res.j.put("finding", id);
-                res.lines.push_back("  saved     finding " + id);
-            }
+            if (save) keep(*project, args, rec, res);
             jrecs.put(rec, res.j);
             if (!text.empty()) text.emplace_back();
             text.insert(text.end(), res.lines.begin(), res.lines.end());
         }
         response.put("records", jrecs);
-        if (json) return cli::emit(response, true);
-        for (const std::string& line : text) std::cout << line << '\n';
-        return 0;
+        if (json) cli::emit(response, true);
+        for (const std::string& line : text)
+            if (!json) std::cout << line << '\n';
+        if (!web) return 0;
+        std::cout << std::flush;
+        std::vector<std::string> tokens = {"comtrader", "view"};
+        tokens.insert(tokens.end(), records.begin(), records.end());
+        for (const char* f : {"--port", "--spec"})
+            if (const std::string v = args.value(f, ""); !v.empty()) tokens.insert(tokens.end(), {f, v});
+        for (const char* f : {"--no-browser", "--json"})
+            if (args.has(f)) tokens.emplace_back(f);
+        std::vector<char*> argv;
+        for (std::string& t : tokens) argv.push_back(t.data());
+        return view(Args(static_cast<int>(argv.size()), argv.data()));
     } catch (const std::exception& ex) {
         return cli::emit(cli::fail(ex.what(), "analyze"), json);
     }
@@ -869,13 +910,17 @@ int analyze(const Args& args) {
 
 namespace commands {
 
-// What `analyze REC` gives, for a command that has just made REC (capture):
-// its JSON, and its lines of text in `lines` when asked.
-Json analyzeOf(std::optional<Project>& project, const std::string& rec, std::vector<std::string>* lines) {
-    char a0[] = "comtrader", a1[] = "analyze";
-    char* argv[] = {a0, a1};
-    const Args args(2, argv);
+// What `analyze REC FLAGS --save` gives, for a command that has just made REC
+// (capture): its JSON, and its lines of text in `lines` when asked.
+Json analyzeOf(std::optional<Project>& project, const std::string& rec, const std::vector<std::string>& flags,
+               std::vector<std::string>* lines) {
+    std::vector<std::string> tokens = {"comtrader", "analyze"};
+    tokens.insert(tokens.end(), flags.begin(), flags.end());
+    std::vector<char*> argv;
+    for (std::string& t : tokens) argv.push_back(t.data());
+    const Args args(static_cast<int>(argv.size()), argv.data());
     Result r = analyzeRecord(project, args, rec);
+    keep(*project, args, rec, r);
     if (lines != nullptr) *lines = r.lines;
     return r.j;
 }

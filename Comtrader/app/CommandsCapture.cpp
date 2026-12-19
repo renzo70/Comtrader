@@ -2,7 +2,8 @@
 // changes, written in the project as a record like any other (DESIGN §14.4).
 //
 //     comtrader capture --live NAME --on CH [--above LEVEL] [--pre S] [--post S] [--hold S]
-//                       [--freq F] [--as BASE] [--follow [--count N]] [--timeout S] [--json]
+//                       [--freq F] [--v VA,VB,VC --i IA,IB,IC]... [--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG]
+//                       [--trip NAME] [--as BASE] [--follow [--count N]] [--timeout S] [--json]
 //
 // It watches CH in the ring a real-time program writes (app/LiveRing.hpp):
 // the frame where CH takes another value (a breaker, a setpoint) is the
@@ -10,7 +11,9 @@
 // that rises: a recorder's trigger). The stretch is --pre seconds before it,
 // taken from the ring, and --post seconds after, waited for. It becomes a
 // store in the project, `BASE@T` (T the trigger's time in the run, '_' for
-// the point), with its line in history; then `analyze` reads it. Every
+// the point), with its line in history; then `analyze --save` reads it: its
+// voltages and currents by their names, or the ones --v and --i say (given
+// again for another place: the two ends of a line). Every
 // command reads it as it reads any other record.
 //
 // One capture and done, or, with --follow, one after another until
@@ -259,7 +262,7 @@ int capture(const Args& args) {
         const std::string live = args.value("--live", ""), on = args.value("--on", "");
         if (live.empty() || on.empty())
             throw std::runtime_error("usage: capture --live NAME --on CH [--above LEVEL] [--pre S] [--post S] [--hold S] "
-                                     "[--freq F] [--as BASE] [--follow [--count N]] [--timeout S] [--json]");
+                                     "[--freq F] [--v VA,VB,VC --i IA,IB,IC] [--z1 MAG,DEG --z0 MAG,DEG] [--as BASE] [--follow [--count N]] [--timeout S] [--json]");
         const double pre = number(args, "--pre", 0.1), post = number(args, "--post", 0.3);
         const double hold = number(args, "--hold", post), timeout = number(args, "--timeout", 0.0);
         const bool above = args.has("--above");
@@ -275,6 +278,23 @@ int capture(const Args& args) {
             if (base.rfind("openhil.", 0) == 0) base = base.substr(8);
         }
         cmdutil::checkAlias(base);
+
+        // ---- what analyze is told: the channels of each place (--v and --i, in pairs), and the line
+        std::vector<std::vector<std::string>> places;
+        {
+            const std::vector<std::string> vs = args.values("--v"), is = args.values("--i");
+            if (!vs.empty() && !is.empty() && vs.size() != is.size())
+                throw std::runtime_error("--v and --i go in pairs, one of each for each place analyzed");
+            for (std::size_t k = 0; k < std::max<std::size_t>({vs.size(), is.size(), 1}); ++k) {
+                std::vector<std::string> f;
+                if (k < vs.size()) f.insert(f.end(), {"--v", vs[k]});
+                if (k < is.size()) f.insert(f.end(), {"--i", is[k]});
+                for (const char* flag : {"--k0", "--z1", "--z0", "--trip"})
+                    if (const std::string v = args.value(flag, ""); !v.empty()) f.insert(f.end(), {flag, v});
+                if (args.has("--secondary")) f.emplace_back("--secondary");
+                places.push_back(f);
+            }
+        }
 
         std::optional<Project> project = Project::discover();
         if (!project) {
@@ -405,14 +425,22 @@ int capture(const Args& args) {
             since = clock::now();
             armed = hit->frame + frames(hold);
 
+            // analyzed once, or once for each place given (--v and --i, again for another)
             std::vector<std::string> lines;
-            Json analysis;
-            try {
-                analysis = analyzeOf(project, name, &lines);
-            } catch (const std::exception& ex) {
-                analysis = Json::object();
-                analysis.put("error", ex.what());
-                lines = {std::string("  analyze: ") + ex.what()};
+            Json analysis, more = Json::array();
+            for (std::size_t k = 0; k < places.size(); ++k) {
+                std::vector<std::string> text;
+                Json one;
+                try {
+                    one = analyzeOf(project, name, places[k], &text);
+                } catch (const std::exception& ex) {
+                    one = Json::object();
+                    one.put("error", ex.what());
+                    text = {std::string("  analyze: ") + ex.what()};
+                }
+                lines.insert(lines.end(), text.begin(), text.end());
+                if (k == 0) analysis = one;
+                else more.push(one);
             }
             Json trig = Json::object();
             trig.put("channel", on);
@@ -430,6 +458,7 @@ int capture(const Args& args) {
             response.put("samples", static_cast<double>(count_f));
             response.put("channels", static_cast<double>(ring->channels()));
             response.put("analyze", analysis);
+            if (!more.arrayItems().empty()) response.put("analyze_more", more);
             if (json) {
                 std::cout << response.dump() << '\n' << std::flush;
             } else {

@@ -89,6 +89,7 @@ button:focus-visible, input:focus-visible, canvas:focus-visible, summary:focus-v
 #side .rec + .rec { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
 #side .facts { margin: 0; color: var(--text-secondary); }
 #side .facts div { overflow-wrap: anywhere; }
+#side .facts h3 { margin: 6px 0 0; text-transform: none; letter-spacing: 0; }
 #side .facts b { color: var(--text-primary); font-weight: 600; }
 #side .pick { margin-top: 4px; }
 #side .pick button { padding: 1px 8px; margin-right: 4px; }
@@ -143,8 +144,8 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
 #tip .dkey, #readout .dkey { display: inline-block; width: 12px; height: 6px; border-radius: 2px; background: var(--digital); vertical-align: middle; }
 
 #readout {
-  flex: none; max-height: 30%; overflow: auto; background: var(--surface-1);
-  border-top: 1px solid var(--line); padding: 4px 12px 8px;
+  flex: none; max-width: 45%; overflow: auto; background: var(--surface-1);
+  border-left: 1px solid var(--line); padding: 4px 12px 8px;
 }
 #readout table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 #readout caption { text-align: left; color: var(--text-secondary); padding: 4px 0; caption-side: top; }

@@ -151,7 +151,13 @@ comtrader capture --live gfl --on Lf.a.i --above 2000 --follow --json           
 It takes 0.1 s before the trigger and 0.3 s after unless told
 (`--pre`, `--post`). A capture is a record of the project like any other (`pwm@0_004810`:
 the run's name and the trigger's time), with its line in history and
-`analyze` read from it; every command reads it.
+`analyze` read from it; every command reads it. Where the names of the
+channels do not tell the phases, `--v VA,VB,VC --i IA,IB,IC` say which to
+analyze, given again for another place (the two ends of a line).
+
+`analyze` prints in the terminal. With `--save` the analysis is also kept in
+the project, and a page open on it (`view`) shows it: what it found, marked on
+the waveforms, and the same text. `--web` does that and opens the page.
 
 `view` serves a page to this computer only (it prints the address; from
 another one, through `ssh -L`). The page never changes the project: what

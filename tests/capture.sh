@@ -37,6 +37,22 @@ grep -q "^capture --live $name --on L1.a.i --above 2000 --pre 0.1 --post 0.3 --h
 grep -q '"groups":{"BUS1.v"' ".comtrader/signals/$rec/meta.json" || fail "the run's groups go with the capture"
 echo "ok    the capture is a record of the project: status, history, stats and analyze read it, with its groups"
 
+# ---- what analyze found is kept in the project, with the flags that give it again
+grep -q "\"subject\":\"$rec\"" findings.jsonl || fail "the capture's analysis is a finding" "$(cat findings.jsonl)"
+grep -q '"args":\["--v","BUS1.a.v,BUS1.b.v,BUS1.c.v","--i","L1.a.i,L1.b.i,L1.c.i"' findings.jsonl || fail "the finding says its channels" "$(cat findings.jsonl)"
+# the channels given, for two places; a second record, so not the active one
+( sleep 0.3; exec "$writer" "$ring" 10000 1.5 0.8 50 ) &
+wpid=$!
+"$ct" capture --live "$name" --on L1.a.i --above 2000 --timeout 10 --v BUS1.a.v,BUS1.b.v,BUS1.c.v --i L1.a.i,L1.b.i,L1.c.i \
+    --v BUS1.a.v,BUS1.b.v,BUS1.c.v --i L1.b.i,L1.c.i,L1.a.i --z1 10,80 --z0 30,75 --json > two.json 2> err.txt || fail "--v and --i, twice" "$(cat two.json err.txt)"
+wait "$wpid"; wpid=
+grep -q '"analyze_more":\[{' two.json || fail "an analysis for each place given" "$(cat two.json)"
+grep -q '"error"' two.json && fail "the channels given are the capture's" "$(cat two.json)"
+[ "$(grep -c '"--z1","10,80","--z0","30,75"' findings.jsonl)" -ge 1 ] || fail "the finding keeps the line's data" "$(cat findings.jsonl)"
+"$ct" capture --live "$name" --on L1.a.i --v A,B,C --v A,B,C --i A,B,C --timeout 1 > out.txt 2>&1 && fail "--v and --i not in pairs"
+grep -q "go in pairs" out.txt || fail "--v and --i in pairs, said" "$(cat out.txt)"
+echo "ok    the analysis is kept (findings.jsonl) with its flags; --v and --i say the channels, once for each place"
+
 # ---- one after another (--follow), a change as the trigger, a dead time between them
 "$writer" "$ring" 10000 1.5 0.8 50 &
 wpid=$!

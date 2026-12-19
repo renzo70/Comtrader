@@ -120,6 +120,13 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
     execFileSync(ct, ['select', 'sel', '-a', 'all'], { cwd: dir });
     const native = JSON.parse(execFileSync(ct, cmd.split(' ').slice(1).concat(['--json']), { cwd: dir, encoding: 'utf8' }));
     await wait(1500);   // the page takes the project's change in
+    // an analysis kept in the terminal (analyze --save) comes to the open page, with its text; of the same channels, the last
+    execFileSync(ct, ['analyze', 'sel', '--save'], { cwd: dir });
+    execFileSync(ct, ['analyze', 'sel', '--k0', '0.8,-5', '--save'], { cwd: dir });
+    check(await until('/analyze \\(f2\\)/.test(document.getElementById("side").textContent)'), 'an analysis saved in the terminal shows in the open page');
+    const texts = await b.json('Array.from(document.querySelectorAll("#side details pre")).map((p) => p.textContent)');
+    const printed = execFileSync(ct, ['analyze', 'sel', '--k0', '0.8,-5'], { cwd: dir, encoding: 'utf8' });
+    check(texts.length === 1 && texts[0].trim() === printed.trim(), 'with the text the terminal prints: ' + texts.length);
     let same = true;
     for (const r of rows.slice(0, 6)) {
       const ph = native['sel.' + r[0]];

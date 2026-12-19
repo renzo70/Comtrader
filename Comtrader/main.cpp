@@ -87,11 +87,11 @@ const std::vector<CommandSpec>& catalog() {
         {"look", "A first look: the record's channels on a page and the fault on a second, no spec; several records on one page",
          "comtrader look [REC ... | FILE.cfg ...] [-o FILE.png|.pdf|.svg] [--window a,b] [--digitals key|all|none|N] [--freq f0] [--each] [--json]", true},
         {"analyze", "A fault read from a record, no spec: its type, onset and clearing, the trip, the phasors before, in and after it, the largest currents, the loop's impedance",
-         "comtrader analyze [REC ... | FILE.cfg ...] [--v VA,VB,VC] [--i IA,IB,IC] [--trip NAME] [--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--parallel IN2 --k0m MAG,DEG | --z0m MAG,DEG] [--secondary] [--window a,b] [--freq f0] [--save] [--json]", true},
+         "comtrader analyze [REC ... | FILE.cfg ...] [--v VA,VB,VC] [--i IA,IB,IC] [--trip NAME] [--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--parallel IN2 --k0m MAG,DEG | --z0m MAG,DEG] [--secondary] [--window a,b] [--freq f0] [--save] [--web [--port N] [--spec FIG.json] [--no-browser]] [--json]", true},
         {"view", "Show the project's records, or a record's file, in the browser: read only, following the project's changes",
          "comtrader view [REC ... | FILE.cfg ... | --live NAME] [--spec FIG.json] [--port N] [--no-browser] [--json]", true},
         {"capture", "A stretch of a live run, taken when a channel changes (or rises above a level), kept as a record of the project and analyzed",
-         "comtrader capture --live NAME --on CH [--above LEVEL] [--pre S] [--post S] [--hold S] [--freq F] [--as BASE] [--follow [--count N]] [--timeout S] [--json]", true},
+         "comtrader capture --live NAME --on CH [--above LEVEL] [--pre S] [--post S] [--hold S] [--freq F] [--v VA,VB,VC --i IA,IB,IC]... [--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--trip NAME] [--secondary] [--as BASE] [--follow [--count N]] [--timeout S] [--json]", true},
         {"version", "Print the comtrader version", "comtrader version", true},
         {"help", "List commands", "comtrader help [--json]", true},
     };

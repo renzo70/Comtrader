@@ -49,8 +49,10 @@ int analyze(const cli::Args& args);
 int view(const cli::Args& args);
 int capture(const cli::Args& args);
 
-// `analyze REC` for a command that has just made REC: its JSON (and its text)
-ctjson::Json analyzeOf(std::optional<app::Project>& project, const std::string& rec, std::vector<std::string>* lines);
+// `analyze REC FLAGS --save` for a command that has just made REC: its JSON
+// (and its text)
+ctjson::Json analyzeOf(std::optional<app::Project>& project, const std::string& rec, const std::vector<std::string>& flags,
+                       std::vector<std::string>* lines);
 
 }  // namespace commands
 
