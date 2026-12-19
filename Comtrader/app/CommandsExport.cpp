@@ -183,7 +183,8 @@ int exportCmd(const Args& args) {
 
         if (const std::string prefix = args.value("--comtrade", ""); !prefix.empty()) {
             const std::string rev = args.value("--rev", "2013");
-            const std::string dat = args.value("--dat", "float32");
+            // FLOAT32 is 2013's; before it, 16-bit integers
+            const std::string dat = args.value("--dat", rev == "2013" ? "float32" : "int16");
             const io::WriteRecord rec = gather(*project, record, meta, rev, args.value("--freq", ""));
             std::string cfg_out, dat_out;
             io::writeComtrade(prefix, rec, dat, cfg_out, dat_out);

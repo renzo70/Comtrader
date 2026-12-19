@@ -26,7 +26,7 @@ struct WriteDigital {
 struct WriteRecord {
     std::string station;
     std::string device;
-    std::string revision;        // "1999" | "2013"
+    std::string revision;        // "1991" | "1999" | "2013"
     double line_frequency = 50.0;
     long samples = 0;
     double sample_rate = 0.0;
@@ -36,7 +36,10 @@ struct WriteRecord {
     std::vector<WriteDigital> digital;
 };
 
-// Write <prefix>.cfg and <prefix>.dat. dat_format: "float32" | "int16" | "ascii".
+// Write <prefix>.cfg and <prefix>.dat as C37.111 of record.revision says.
+// dat_format: "float32" (2013 only) | "int16" | "ascii". A missing value (NaN)
+// is written as the revision marks it. Throws on a revision or format the
+// standard does not have.
 // Returns the .cfg / .dat paths via out-params.
 void writeComtrade(const std::string& prefix, const WriteRecord& record,
                    const std::string& dat_format, std::string& cfg_out, std::string& dat_out);

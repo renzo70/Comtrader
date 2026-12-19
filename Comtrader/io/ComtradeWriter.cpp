@@ -19,14 +19,27 @@ struct Scale {
     long rmax = 0;
 };
 
+// the least and the greatest value, missing ones (NaN) left out
 void minmax(const std::vector<double>& v, double& mn, double& mx) {
     mn = std::numeric_limits<double>::max();
     mx = std::numeric_limits<double>::lowest();
     for (double x : v) {
+        if (std::isnan(x)) continue;
         mn = std::min(mn, x);
         mx = std::max(mx, x);
     }
-    if (v.empty()) { mn = 0; mx = 0; }
+    if (mn > mx) { mn = 0; mx = 0; }
+}
+
+// A date as the rest of the tool keeps it (dd/mm/yyyy,hh:mm:ss.ffffff) the
+// way 1991 writes it: mm/dd/yy.
+std::string date1991(const std::string& date) {
+    int d = 0, m = 0, y = 0;
+    char rest[64] = {0};
+    if (std::sscanf(date.c_str(), "%d/%d/%d,%63s", &d, &m, &y, rest) != 4) return date;
+    char out[96];
+    std::snprintf(out, sizeof out, "%02d/%02d/%02d,%s", m, d, y % 100, rest);
+    return out;
 }
 
 constexpr const char* EOL = "\r\n";
@@ -46,6 +59,15 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
     if (!is_float && !is_ascii && !is_int16) {
         throw std::runtime_error("dat format must be float32, int16 or ascii");
     }
+    const std::string& rev = record.revision;
+    if (rev != "1991" && rev != "1999" && rev != "2013") {
+        throw std::runtime_error("COMTRADE revision must be 1991, 1999 or 2013, not '" + rev + "'");
+    }
+    if (is_float && rev != "2013") {
+        throw std::runtime_error("FLOAT32 samples are C37.111-2013's: with --rev " + rev
+                                 + ", --dat int16 or ascii");
+    }
+    const bool r1991 = rev == "1991";
 
     const std::size_t A = record.analog.size();
     const std::size_t D = record.digital.size();
@@ -64,9 +86,22 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
             s.rmax = static_cast<long>(std::ceil(mx));
         } else {
             const Json& c = record.analog[k].comtrade;
-            if (c.getValue("a") != nullptr) {  // raw channel: reuse original a,b (exact round-trip)
-                s.a = c.getDouble("a", 1.0);
-                s.b = c.getDouble("b", 0.0);
+            // a raw channel keeps its a,b (an exact round trip) where its
+            // values are whole numbers of a that fit 16 bits: not those
+            // read from a FLOAT32 .dat (a = 1). A hundredth of a step is
+            // the store's float32 rounding.
+            const double a = c.getDouble("a", 0.0), b = c.getDouble("b", 0.0);
+            bool fits = c.getValue("a") != nullptr && a != 0.0
+                        && std::abs((mn - b) / a) <= 32767.0 && std::abs((mx - b) / a) <= 32767.0;
+            for (std::size_t i = 0; fits && i < record.analog[k].values.size(); ++i) {
+                const double v = record.analog[k].values[i];
+                if (std::isnan(v)) continue;
+                const double r = (v - b) / a;
+                fits = std::abs(r - std::round(r)) < 0.01;
+            }
+            if (fits) {
+                s.a = a;
+                s.b = b;
             } else {                            // derived: quantize over the range
                 const double range = mx - mn;
                 s.a = range > 0 ? range / 65534.0 : 1.0;
@@ -86,7 +121,10 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
     if (!cfg.is_open()) throw std::runtime_error("cannot write " + cfg_out);
     // a and b scale every int16 sample: 6 digits would move the values
     cfg.precision(12);
-    cfg << record.station << "," << record.device << "," << record.revision << EOL;
+    // 1991 has no revision year on its first line
+    cfg << record.station << "," << record.device;
+    if (!r1991) cfg << "," << record.revision;
+    cfg << EOL;
     cfg << (A + D) << "," << A << "A," << D << "D" << EOL;
     for (std::size_t k = 0; k < A; ++k) {
         const WriteChannel& ch = record.analog[k];
@@ -96,18 +134,20 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
             << c.getString("ph", "") << "," << c.getString("ccbm", "") << ","
             << (ch.unit.empty() ? c.getString("uu", "") : ch.unit) << ","
             << s.a << "," << s.b << "," << c.getDouble("skew", 0.0) << ","
-            << s.rmin << "," << s.rmax << ","
-            // a 1991 cfg has no ratio: 1:1, never 0
-            << (c.getDouble("primary", 1.0) > 0 ? c.getDouble("primary", 1.0) : 1.0) << ","
-            << (c.getDouble("secondary", 1.0) > 0 ? c.getDouble("secondary", 1.0) : 1.0) << ","
-            << (c.getString("ps", "P").empty() ? "P" : c.getString("ps", "P")) << EOL;
+            << s.rmin << "," << s.rmax;
+        // the ratio and P/S are from 1999 on; a source without them, 1:1, P
+        if (!r1991)
+            cfg << "," << (c.getDouble("primary", 1.0) > 0 ? c.getDouble("primary", 1.0) : 1.0) << ","
+                << (c.getDouble("secondary", 1.0) > 0 ? c.getDouble("secondary", 1.0) : 1.0) << ","
+                << (c.getString("ps", "P").empty() ? "P" : c.getString("ps", "P"));
+        cfg << EOL;
     }
     for (std::size_t k = 0; k < D; ++k) {
         const WriteDigital& d = record.digital[k];
         const Json& c = d.comtrade;
-        cfg << (k + 1) << "," << d.name << ","  // Dn counts the status channels from 1
-            << c.getString("ph", "") << "," << c.getString("ccbm", "") << ","
-            << static_cast<int>(c.getDouble("y", 0.0)) << EOL;
+        cfg << (k + 1) << "," << d.name << ",";  // Dn counts the status channels from 1
+        if (!r1991) cfg << c.getString("ph", "") << "," << c.getString("ccbm", "") << ",";  // from 1999
+        cfg << static_cast<int>(c.getDouble("y", 0.0)) << EOL;
     }
     // the rates to a float's 7 digits: a .pl4 step of 1e-5 in float32 is not
     // a rate of 100000.0025 Hz
@@ -118,11 +158,12 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
     // a simulation has no wall clock: the .cfg still needs both dates, so
     // write the epoch (dd/mm/yyyy,hh:mm:ss.ssssss), which reads as "no date"
     const std::string no_date = "01/01/1970,00:00:00.000000";
-    cfg << (record.first_sample.empty() ? no_date : record.first_sample) << EOL;
-    cfg << (record.trigger.empty() ? (record.first_sample.empty() ? no_date : record.first_sample)
-                                   : record.trigger) << EOL;
+    const std::string first = record.first_sample.empty() ? no_date : record.first_sample;
+    const std::string trigger = record.trigger.empty() ? first : record.trigger;
+    cfg << (r1991 ? date1991(first) : first) << EOL;
+    cfg << (r1991 ? date1991(trigger) : trigger) << EOL;
     cfg << (is_ascii ? "ASCII" : is_float ? "FLOAT32" : "BINARY") << EOL;
-    cfg << 1 << EOL;  // timemult
+    if (!r1991) cfg << 1 << EOL;  // timemult, from 1999 on
     if (record.revision == "2013") {
         // time_code,local_code: the stamps' offset from UTC, unknown here;
         // tmq_code,leapsec: no time quality reported, no leap second
@@ -143,7 +184,9 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
             for (std::size_t k = 0; k < A; ++k) {
                 const double v = static_cast<std::size_t>(i) < record.analog[k].values.size()
                                      ? record.analog[k].values[i] : 0.0;
-                dat << "," << std::lround((v - scales[k].b) / scales[k].a);
+                // a missing value: an empty field, 99999 in 1991
+                if (std::isnan(v)) dat << (r1991 ? ",99999" : ",");
+                else dat << "," << std::lround((v - scales[k].b) / scales[k].a);
             }
             for (std::size_t k = 0; k < D; ++k) {
                 const int st = static_cast<std::size_t>(i) < record.digital[k].states.size()
@@ -165,6 +208,8 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
                                  ? record.analog[k].values[i] : 0.0;
             if (is_float) {
                 put<float>(dat, static_cast<float>(v));
+            } else if (std::isnan(v)) {
+                put<int16_t>(dat, static_cast<int16_t>(-32768));  // 0x8000: missing
             } else {
                 long raw = std::lround((v - scales[k].b) / scales[k].a);
                 raw = std::max<long>(-32767, std::min<long>(32767, raw));

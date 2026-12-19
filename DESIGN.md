@@ -379,7 +379,7 @@ comtrader analyze [REC ... | FILE ...] [--v VA,VB,VC] [--i IA,IB,IC] [--trip NAM
 
 ```
 comtrader samples [--ch ...] [--window a,b] [-o FILE.csv]
-comtrader export --csv DIR | --mat FILE | --comtrade PREFIX [--rev 2013|1999] [--dat float32|int16|ascii]
+comtrader export --csv DIR | --mat FILE | --comtrade PREFIX [--rev 2013|1999|1991] [--dat float32|int16|ascii]
 comtrader export --pkg DIR
 comtrader note "texto" [--refs f2,f3]            # conclusión libre → findings.jsonl
 comtrader plot REC.A,B REC.C ... [--digital REC.D] [-o FILE.pdf|png|svg]   # auto-layout
@@ -1135,8 +1135,16 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
 - Toma señales del store (físicas) y emite `.cfg` + `.dat` (+ `.hdr`/`.inf` si aplica), usando
   el bloque `comtrade` de passthrough del `meta.json`.
 - **Default propuesto: revisión 2013 + `.dat` float32** → round-trip sin pérdida. Para
-  herramientas antiguas: `--rev 1999 --dat int16` (cuantiza eligiendo `a,b` por canal desde el
-  rango/`abs_max`).
+  herramientas antiguas: `--rev 1999` o `--rev 1991`, con `--dat int16` (el default fuera de
+  2013) o `ascii`. FLOAT32 es de 2013: con otra revisión se rechaza, igual que una revisión que
+  la norma no tiene (2026-12-19). 1991 se escribe en su formato: sin año en la primera línea,
+  sin razón ni P/S en los analógicos, sin fase ni `ccbm` en los digitales, fechas `mm/dd/yy` y
+  sin multiplicador de tiempo.
+- **Cuantización en 16 bits:** un canal crudo conserva su `a,b` (round-trip exacto) solo si sus
+  valores son múltiplos enteros de `a` que caben en 16 bits; si no (un canal leído de FLOAT32,
+  con `a = 1`), se cuantiza sobre su rango, como una derivada.
+- **Faltantes (NaN)** se escriben como la revisión los marca: campo vacío en ASCII (1999, 2013),
+  `99999` en ASCII de 1991, `0x8000` en BINARY; en FLOAT32, NaN.
 - **Nombres de un store en COMTRADE:** el canal conserva su nombre del store, así que
   se llama igual en el store, en el COMTRADE y en Comtrader (`M.a.v` → `r.M.a.v`). Los campos
   propios de COMTRADE llevan lo demás: `ch_id` = el nombre (`M.a.v`), `ph` = la fase (`A`),

@@ -76,7 +76,7 @@ const std::vector<CommandSpec>& catalog() {
         {"note", "Append a free-text conclusion to findings.jsonl",
          "comtrader note \"text\" [--refs f2,f3]", true},
         {"export", "Export to CSV / PKG / COMTRADE",
-         "comtrader export [REC] --comtrade PREFIX [--rev 2013|1999] [--dat float32|int16|ascii] [--freq 50|60]\n"
+         "comtrader export [REC] --comtrade PREFIX [--rev 2013|1999|1991] [--dat float32|int16|ascii] [--freq 50|60]\n"
          "                 | --cff FILE.cff [--dat float32|int16] [--hdr TEXT_FILE] | --csv DIR | --pkg DIR", true},
         {"table", "Tabulate signals at binary-change instants (+ optional grid)",
          "comtrader table [REC.A,B ...] [--window a,b] [--dt SEC | --points N] [--transpose] [--bare]", true},

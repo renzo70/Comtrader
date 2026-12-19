@@ -94,3 +94,47 @@ for r in ma m91 mb m32; do
     cd ..
 done
 echo "ok    missing values (empty, 99999 in 1991, 0x8000, 0x80000000) read as NaN"
+
+# ---- the writer: each revision as C37.111 writes it, read back
+mkdir p3 && cd p3
+"$ct" open ../mb.cfg --as r > /dev/null
+"$ct" select r -a VA -d TRIP > /dev/null 2>&1
+if "$ct" export --comtrade x --rev 2024 > /dev/null 2>&1; then fail "a revision C37.111 does not have was written"; fi
+if "$ct" export --comtrade x --rev 1999 --dat float32 > /dev/null 2>&1; then fail "FLOAT32 written as 1999"; fi
+for rev in 1991 1999 2013; do
+    for dat in int16 ascii; do
+        "$ct" export --comtrade "o$rev$dat" --rev "$rev" --dat "$dat" > /dev/null || fail "export $rev $dat"
+        # read back in a project of its own (a directory under p3 would be p3's)
+        mkdir "$dir/b$rev$dat" && cd "$dir/b$rev$dat"
+        "$ct" open "$dir/p3/o$rev$dat.cfg" --as x > /dev/null
+        [ "$(values x)" = "10 nan 30 40 " ] || fail "$rev $dat read back: $(values x)"
+        cd "$dir/p3"
+    done
+done
+tr -d '\r' < o1991ascii.cfg > c91
+[ "$(sed -n 1p c91)" = "ST,DEV" ] || fail "1991's first line: $(sed -n 1p c91)"
+[ "$(sed -n 3p c91 | tr ',' '\n' | wc -l)" -eq 10 ] || fail "1991's analog line: $(sed -n 3p c91)"
+[ "$(sed -n 4p c91)" = "1,TRIP,0" ] || fail "1991's status line: $(sed -n 4p c91)"
+[ "$(sed -n 8p c91)" = "07/15/24,10:00:00.000000" ] || fail "1991's date: $(sed -n 8p c91)"
+[ "$(tail -n 1 c91)" = "ASCII" ] || fail "1991 has no time multiplier: $(tail -n 1 c91)"
+tr -d '\r' < o1991ascii.dat | sed -n 2p | grep -q '^2,1000,99999,' || fail "1991's missing value"
+tr -d '\r' < o1999ascii.dat | sed -n 2p | grep -q '^2,1000,,' || fail "1999's missing value"
+cd ..
+echo "ok    the writer: 1991, 1999, 2013 as the standard has them; others refused"
+
+# ---- read from FLOAT32, written in 16 bits: quantized over the range, not a = 1
+mkdir p4 && cd p4
+one fl 2013 FLOAT32
+# 0.25, -0.5, 0.75 and 1 as IEEE 754 single floats
+{ for v in 1048576000 3204448256 1061158912 1065353216; do le 1 4; le 0 4; le $v 4; le 0 2; done; } > fl.dat
+"$ct" open fl.cfg --as f > /dev/null
+[ "$(values f)" = "0.25 -0.5 0.75 1 " ] || fail "FLOAT32 read: $(values f)"
+"$ct" export f --comtrade i16 --rev 1999 > /dev/null
+mkdir "$dir/b4" && cd "$dir/b4" && "$ct" open "$dir/p4/i16.cfg" --as g > /dev/null
+v=$(values g)
+for want in 0.25 -0.5 0.75 1; do
+    echo "$v" | tr ' ' '\n' | awk -v w=$want 'BEGIN{ok=0} { d=$1-w; if (d<0) d=-d; if (d<1e-4) ok=1 } END{exit !ok}' \
+        || fail "FLOAT32 in 16 bits: $v"
+done
+cd "$dir"
+echo "ok    FLOAT32's values written in 16 bits over their range"
