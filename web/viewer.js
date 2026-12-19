@@ -381,6 +381,44 @@
     refreshAll();
     $('plotwrap').scrollTop = 0;
   }
+  // ---- inside another page (?embed=1: a console beside the run), which may
+  // ask for an instant or a signal by name, as an answer of a command gives it
+  // The channels a name stands for: one, or a group's; with its case or without.
+  function channelsOf(rec, name) {
+    const all = rec.analog.concat(rec.digital), g = rec.meta.groups || {};
+    const ends = (k) => k === name || k.endsWith('.' + name);
+    const one = all.filter(ends);
+    if (one.length) return one.slice(0, 1);
+    const group = Object.keys(g).find(ends);
+    return group ? Object.values(g[group].channels).filter((c) => all.indexOf(c) >= 0) : [];
+  }
+  const hasSignal = (name) => Array.from(S.records.values()).some((r) => channelsOf(r, name).length > 0);
+  function showSignal(name) {
+    for (const rec of S.records.values()) {
+      const chs = channelsOf(rec, name);
+      if (!chs.length) continue;
+      for (const c of chs) (rec.analog.indexOf(c) >= 0 ? rec.shownA : rec.shownD).add(c);
+      refreshAll();
+      return true;
+    }
+    return false;
+  }
+  // The cursor at that instant, the run stopped on it. False: it is not held.
+  function goTo(t) {
+    const L = S.live;
+    if (L && L.running) {
+      if (!L.rec || t < L.rec.t0 || t > L.rec.t1) return false;
+      liveToggle();
+    }
+    if (!S.view || t < S.extent[0] || t > S.extent[1]) return false;
+    const span = S.view[1] - S.view[0];
+    S.A = snap(t);
+    S.B = null;
+    setView(t - 0.3 * span, t + 0.7 * span);
+    askPhasors();
+    updateReadout();
+    return true;
+  }
   function renderTabs() {
     const pages = pagesOf(), bar = $('tabs');
     const tabs = pages.size ? [['', 'All', 'All that the run records']].concat(Array.from(pages.keys()).map((n) => [n, n, pages.get(n).join(', ')]), S.spec ? [['=', 'Figure', 'The figure given (--spec)']] : []) : [];
@@ -1605,7 +1643,7 @@
       g.channels[c.member || String(k)] = names[k];
     });
     const rec = {
-      name, live: true, meta: { line_frequency: info.frequency || 0, sample_rate: 1 / L.dt, groups },
+      name, live: true, meta: { line_frequency: info.frequency || 0, sample_rate: 1 / L.dt, groups, pages: Array.isArray(info.pages) ? info.pages : [] },
       analog: names, digital: [], units: {}, f0: info.frequency || S.freq.get(name) || 0,
       events: {}, analysis: null, analyses: [], sets: [], cols: new Map(), changing: [], pwm: [], shownP: new Set(), freqArgs: [],
       shownA: new Set(), shownD: new Set(), t0: 0, t1: 0, said: '',
@@ -1627,7 +1665,7 @@
     // what was chosen stays chosen, when the run that starts again has the same channels
     const kept = old ? Array.from(old.shownA).filter((ch) => names.indexOf(ch) >= 0) : [];
     for (const ch of kept.length ? kept : names.slice(0, 8)) rec.shownA.add(ch);
-    if (!kept.length) layoutShow(rec);
+    rec.first = { a: new Set(rec.shownA), d: new Set(), p: new Set() };
     // (and its converters' legs, found once)
     if (old && old.live && old.pwm.every((l) => names.indexOf(l.up) >= 0 && (!l.dn || names.indexOf(l.dn) >= 0))) {
       rec.pwm = old.pwm;
@@ -1638,6 +1676,8 @@
     L.rec = rec;
     L.running = true;
     S.records.set(name, rec);
+    S.layout = tabLayout();
+    if (!kept.length) tabShow(rec);
     S.A = S.B = null;
     S.phasors = null;
     if (!(L.win > 0)) L.win = WINDOWS.filter((w) => w >= 6 / (rec.f0 || 50))[0];
@@ -1913,6 +1953,7 @@
     // the groups the run says, as a CTP store writes them
     const KINDS = ['node_voltage', 'branch_voltage', 'branch_current', 'tacs', 'models', 'machine'];
     if (rec.meta.groups && Object.keys(rec.meta.groups).length) meta.groups = rec.meta.groups;
+    if (rec.meta.pages.length) meta.pages = rec.meta.pages;
     const files = new Set();
     L.cols.forEach((col, c) => {
       const part = col.data.subarray(0, L.size);
@@ -2006,6 +2047,7 @@
     redraw();
   }
 
+  const embedded = new URLSearchParams(location.search);
   async function boot() {
     readColors();
     if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readColors(); paintKeys(); renderReadout(); redraw(); });
@@ -2022,6 +2064,10 @@
     $('b-save').addEventListener('click', () => liveSave());
     $('s-win').addEventListener('change', (e) => liveWindow(Number(e.target.value)));
     $('s-trig').addEventListener('change', (e) => liveTrigBy(e.target.value));
+    $('b-side').addEventListener('click', () => {
+      $('b-side').setAttribute('aria-pressed', String(document.body.classList.toggle('side')));
+      redraw();
+    });
     $('b-theme').addEventListener('click', () => {
       const dark = document.documentElement.dataset.theme
         ? document.documentElement.dataset.theme === 'dark'
@@ -2042,7 +2088,8 @@
     status('starting…');
     S.ct = await Comtrader.create(ComtraderEngine);
     status('');
-    const q = new URLSearchParams(location.search);
+    if (embedded.get('embed') === '1') document.body.classList.add('embed');
+    const q = embedded;
     if (/^https?:$/.test(location.protocol) && q.get('k')) await serve(q.get('k'));
     applyLink(q);
     requestAnimationFrame(frame);
@@ -2050,6 +2097,6 @@
   }
 
   // what a test, or a curious reader with the console open, may look at
-  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setLayout, tabTo };
+  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setLayout, tabTo, goTo, showSignal, hasSignal };
   boot().catch((e) => { status(e && e.message ? e.message : String(e), true); document.body.dataset.ready = 'failed'; });
 })();

@@ -347,6 +347,26 @@ Json liveInfo(const live::Ring& ring) {
         channels.push(e);
     }
     j.put("channels", channels);
+    // the pages of the case (`record NAME { }`), as a CTP store gives them
+    std::vector<std::pair<std::string, Json>> pages;
+    std::istringstream about(ring.about());
+    for (std::string line; std::getline(about, line);) {
+        const std::size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
+        if (b == std::string::npos || line.compare(0, a, "page") != 0) continue;
+        const std::string name = line.substr(a + 1, b - a - 1);
+        if (pages.empty() || pages.back().first != name) pages.emplace_back(name, Json::array());
+        pages.back().second.push(Json(line.substr(b + 1)));
+    }
+    if (!pages.empty()) {
+        Json list = Json::array();
+        for (const auto& [name, show] : pages) {
+            Json p = Json::object();
+            p.put("name", name);
+            p.put("show", show);
+            list.push(p);
+        }
+        j.put("pages", list);
+    }
     return j;
 }
 

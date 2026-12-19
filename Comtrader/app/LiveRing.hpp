@@ -47,7 +47,10 @@ struct RingHeader {
     std::uint64_t head;        // frames written (atomic)
     std::uint32_t state;       // 1 running, 2 ended
     std::uint32_t reserved0;
-    unsigned char reserved[112];
+    std::uint64_t steps, late;             // how it goes: not used here
+    double worst, deadline;
+    std::uint32_t about_at, about_bytes;   // what the case says of itself, text; 0: nothing
+    unsigned char reserved[72];
 };
 // A channel says what it is; nothing is read out of its name. Its name
 // is the expression that records it in the case's language ("P.a.v",
@@ -133,6 +136,15 @@ public:
     const RingHeader& header() const { return *reinterpret_cast<const RingHeader*>(base_); }
     const RingChannel& channel(std::uint32_t c) const {
         return *reinterpret_cast<const RingChannel*>(base_ + sizeof(RingHeader) + sizeof(RingChannel) * static_cast<std::uint64_t>(c));
+    }
+    // The case's own words: lines, their parts apart by tabs ("page Grid B2.v").
+    std::string about() const {
+        const RingHeader& h = header();
+        const std::uint64_t at = h.about_at, n = h.about_bytes;
+        if (n == 0 || at < sizeof(RingHeader) + sizeof(RingChannel) * static_cast<std::uint64_t>(channels_) || at + n > h.header_bytes ||
+            at + n > bytes_)
+            return {};
+        return std::string(reinterpret_cast<const char*>(base_) + at, static_cast<std::size_t>(n));
     }
     std::uint64_t head() const { return __atomic_load_n(&header().head, __ATOMIC_ACQUIRE); }
     std::uint32_t state() const { return __atomic_load_n(&header().state, __ATOMIC_ACQUIRE); }

@@ -67,6 +67,12 @@ button:focus-visible, input:focus-visible, canvas:focus-visible, summary:focus-v
   white-space: nowrap; overflow: hidden;
 }
 #brand { font-weight: 600; margin-right: 6px; }
+/* inside another page (?embed=1): that page has its name, its files and its
+   colours; the channels open when asked for */
+#b-side, body.embed #brand, body.embed #b-open, body.embed #b-theme, body.embed #bar .sep, body.embed:not(.side) #side { display: none; }
+body.embed #b-side { display: inline-block; }
+#b-side[aria-pressed="true"] { border-color: var(--accent); }
+body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
 #bar .grow { flex: 1; }
 #bar .check { display: inline-flex; align-items: center; gap: 4px; color: var(--text-secondary); }

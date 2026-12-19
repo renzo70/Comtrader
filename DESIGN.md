@@ -959,6 +959,12 @@ nada de páginas ni de Comtrader.
   cualquier otro** — `analyze` encuentra la falla, los cursores dan valores y fasores, con el
   mismo código. *Run* lo descarta y vuelve a seguir la corrida desde donde va. *Save…* lo
   saca de la página como un COMTRADE de un archivo (`.cff`, float32), con el `export` del motor.
+- **Las páginas del caso** (2026-12-19): el anillo trae, en el lugar libre de su cabecera (176/180),
+  un texto con los `record NAME { }`; `/api/live/info` los da en `pages` y son los mismos tabs que
+  los de un registro.
+- **Dentro de otra página** (`?embed=1`: la ventana de OpenHIL, `hil console`): sin nombre, ni
+  *Open…*, ni tema, y los canales detrás de un botón. Esa página pide por `comtraderViewer`:
+  `goTo(t)` (congela y pone el cursor), `showSignal(nombre)`, `hasSignal(nombre)`.
 - **Probado** sin OpenHIL (`tests/ring_writer.cpp` escribe un anillo desde la especificación:
   `view_serve` y `viewer` lo usan) y con OpenHIL (Energ500 a 2 kHz en lazo, sin tramas perdidas).
 - **Falta**: disparo (congelar solo, con pre y post-disparo); capturar desde la terminal
