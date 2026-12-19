@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.17)
 project(Comtrader VERSION 0.2.0 LANGUAGES CXX)
 
+# With no build type said, the fast one: a record of a million samples takes
+# ten times longer without it.
+get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT multi_config AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 

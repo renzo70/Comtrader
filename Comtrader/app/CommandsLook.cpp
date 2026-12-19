@@ -98,7 +98,7 @@ int look(const Args& args) {
                                    "or give the file itself (comtrader look FILE.cfg)", "look"), json);
     }
     try {
-        std::vector<std::string> records = args.positionals({"-o", "--out", "--window", "--width", "--digitals", "--freq"});
+        std::vector<std::string> records = args.positionals({"-o", "--out", "--window", "--width", "--digitals", "--freq", "--rate"});
         if (records.empty()) records.push_back(activeRecord(*project));
         if (records.front().empty()) throw std::runtime_error("usage: look REC... | FILE.cfg... [-o FILE.png] [--window a,b]");
         for (const std::string& rec : records)
@@ -418,6 +418,7 @@ int look(const Args& args) {
             page.put("width", std::stod(args.value("--width", "1000")));
             page.put("height", std::round(150.0 + 150.0 * weight));
             spec.put("page", page);
+            if (const std::string r = args.value("--rate", ""); !r.empty()) spec.put("rate", r);
             spec.put("axes", axes);
 
             const std::string out = !out_arg.empty() ? out_arg : multi ? "look.png" : recs.front() + ".look.png";

@@ -163,13 +163,15 @@ struct Scope::Impl {
         if (bold) { c.move_to(xx + 0.45, y + mid * size); c.show_text(s); }
     }
     // a name cut to a width, with an ellipsis
-    std::string fit(draw::Context& c, std::string s, double w, double size = FONT) {
-        while (s.size() > 3 && width(c, s, size) > w) {
-            s.erase(s.size() - 2);
-            while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xc0) == 0x80) s.pop_back();
-            if (!s.empty() && (static_cast<unsigned char>(s.back()) & 0x80)) s.pop_back();
-            s += "\xe2\x80\xa6";
-        }
+    std::string fit(draw::Context& c, const std::string& name, double w, double size = FONT) {
+        if (width(c, name, size) <= w) return name;
+        std::string stem = name, s;
+        do {
+            // one character less (the bytes after its first with it)
+            while (stem.size() > 1 && (static_cast<unsigned char>(stem.back()) & 0xc0) == 0x80) stem.pop_back();
+            stem.pop_back();
+            s = stem + "\xe2\x80\xa6";
+        } while (stem.size() > 1 && width(c, s, size) > w);
         return s;
     }
 };
@@ -561,11 +563,12 @@ void Scope::Impl::drawAnalog(draw::Context& c, Panel& p, const Columns& cols) {
 }
 
 void Scope::Impl::drawDigital(draw::Context& c, Panel& p) {
+    const double nameW = LEFT - (p.h > 60 && !p.title.empty() ? 30 : 14);   // the title's column kept free
     for (std::size_t k = 0; k < p.rows.size(); ++k) {
         const Row& row = p.rows[k];
         const double y = p.y + 5 + static_cast<double>(k) * ROW + ROW / 2;
         rgb(c, text2);
-        say(c, fit(c, row.name, LEFT - 14), x0 - 8, y, Al::Right);
+        say(c, fit(c, row.name, nameW), x0 - 8, y, Al::Right);
         rgb(c, grid);
         c.set_line_width(1);
         c.move_to(x0, std::round(y) + 4.5);
@@ -575,9 +578,11 @@ void Scope::Impl::drawDigital(draw::Context& c, Panel& p) {
         // a bar while the digital is 1
         rgb(c, digital);
         auto bar = [&](double a, double b) {
-            const double xa = std::max(x0, xOf(std::max(a, t0))), xb = std::min(x1, xOf(std::min(b, t1)));
+            double xa = std::max(x0, xOf(std::max(a, t0)));
+            const double xb = std::min(x1, xOf(std::min(b, t1)));
             if (xb < x0 || xa > x1 || b < t0 || a > t1) return;
             const double w = std::max(2.0, xb - xa), r = std::min(2.0, w / 2), yy = y - 5, hh = 9;
+            xa = std::min(xa, x1 - w);
             c.begin_new_sub_path();
             c.arc(xa + w - r, yy + r, r, -M_PI / 2, 0);
             c.arc(xa + w - r, yy + hh - r, r, 0, M_PI / 2);
@@ -586,14 +591,23 @@ void Scope::Impl::drawDigital(draw::Context& c, Panel& p) {
             c.close_path();
             c.fill();
         };
+        // (bars less than half a pixel apart are drawn as one)
+        const double apart = 0.5 / dpr * (t1 - t0) / (x1 - x0);
         int s = row.initial;
-        double from = -1e300;
+        double from = -1e300, a = 0, b = NaN;       // a..b: the bar not drawn yet
+        auto add = [&](double f, double t) {
+            if (f - b < apart) { b = t; return; }
+            if (!std::isnan(b)) bar(a, b);
+            a = f;
+            b = t;
+        };
         for (const auto& [tt, v] : row.tr) {
-            if (s && !v) bar(from, tt);
+            if (s && !v) add(from, tt);
             if (!s && v) from = tt;
             s = v;
         }
-        if (s) bar(from, 1e300);
+        if (s) add(from, 1e300);
+        if (!std::isnan(b)) bar(a, b);
     }
     c.save();
     c.translate(12, p.y + p.h / 2);

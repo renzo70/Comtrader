@@ -51,6 +51,9 @@ public:
     void set_line_width(double w);
     void set_line_join(Join j);
     void set_line_cap(Cap c);
+    // a stroke with every point it was given; otherwise those the output
+    // cannot show are left out
+    void set_every_point(bool on);
     void set_dash(const std::vector<double>& dash, double offset);
     void unset_dash();
 

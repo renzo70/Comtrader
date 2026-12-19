@@ -219,6 +219,7 @@ comtrader soe r --summary
 comtrader compare r s --rtol 1e-6        # a CTP run and ATP's .pl4 of one case: B3.i ~ I_L1F3A_L3F1A
 comtrader export --comtrade out/r --rev 2013   # or --cff out/r.cff
 comtrader plot --spec fig.json -o fig.pdf
+comtrader plot run.B2.v -o fig.pdf --rate 20k   # points per second; auto (what the page can show), full (every sample)
 ```
 
 `comtrader help` lists every command. The plot spec (a JSON file) places the

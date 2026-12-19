@@ -233,7 +233,7 @@ void Font::outlineInto(int gid, const double m[6], std::vector<Contour>& out, in
     }
 }
 
-std::string Font::subset(const std::map<std::uint32_t, int>& chars, std::map<int, int>& newId) const {
+std::string Font::subset(const std::map<std::uint32_t, int>& chars, std::map<int, int>& newId, bool bare) const {
     // the glyphs: .notdef, those used, and the parts of composites
     std::set<int> want{0};
     std::vector<int> todo;
@@ -339,6 +339,7 @@ std::string Font::subset(const std::map<std::uint32_t, int>& chars, std::map<int
                                          {"maxp", maxp}, {"post", post}};
     if (len("name")) t["name"] = copy("name");
     if (len("OS/2")) t["OS/2"] = copy("OS/2");
+    if (bare) for (const char* tag : {"cmap", "name", "OS/2", "post"}) t.erase(tag);
     const unsigned nt = static_cast<unsigned>(t.size());
     std::string f;
     put32(f, 0x00010000); put16(f, nt);

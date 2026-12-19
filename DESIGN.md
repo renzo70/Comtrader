@@ -734,6 +734,18 @@ ls *.cfg | xargs -n1 comtrader info --json
 - **Distribución** (`"x": {"cdf": true}`): los valores de cada columna ordenados en x y en y la
   fracción de filas con un valor menor o igual (cuántas corridas alcanzan un pico).
 - **Salida**: PDF/PNG/SVG (`Comtrader/draw/`, sin bibliotecas).
+- **Cuántos puntos se dibujan** (2026-12-19): `--rate HZ|auto|full` en `plot` y `look`, o `"rate"` en el
+  spec. Un registro simulado tiene miles de muestras donde la página tiene un punto, y todas iban al
+  archivo: 110 MB el `look` de 0,4 s a 2 MHz con 21 canales.
+  - `auto` (por defecto): las que la salida puede mostrar. De cada columna de 0,1 pt, la primera, la
+    menor, la mayor y la última (un pico nunca se pierde), y de esas, las que se apartan más de 0,02 pt
+    de la recta entre las que quedan; en un PNG, 1/8 de píxel. Todo punto dibujado es una muestra.
+    Lo hace `draw::Context` al trazar, así que vale para toda curva. El mismo `look`: 0,6 MB.
+  - `20k` (puntos por segundo): la menor y la mayor de cada 2/rate segundos, contados desde el inicio
+    del registro: los mismos puntos con cualquier ventana. Solo en ejes de tiempo.
+  - `full`: todas las muestras, para acercarse mucho en un PDF (o una ventana: `--window`).
+- **El archivo PDF**: cada fuente con solo las letras usadas y sin las tablas que el PDF lleva aparte
+  (cmap, name, OS/2, post); los flujos comprimidos con códigos de Huffman hechos para cada bloque.
 - **`view`**: el visor interactivo, una página en el navegador (§14.1). Dibuja en la página, no con `draw/`.
 
 ### 14.1 El visor: `comtrader view`

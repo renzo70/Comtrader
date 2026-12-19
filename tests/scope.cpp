@@ -64,6 +64,12 @@ int main() {
             }
         CHECK(first >= one - 2 && first <= one + 1 && last <= zero + 1 && last >= zero - 2);
     }
+    // a name with no room is cut, whatever its characters
+    for (const char* name : {"La.fault.closed and more of it", "\xc3\xb1\xc3\xa1\xc3\xa9\xc3\xb1\xc3\xa1\xc3\xa9\xc3\xb1\xc3\xa1\xc3\xa9\xc3\xb1\xc3\xa1\xc3\xa9\xc3\xb1\xc3\xa1\xc3\xa9", "W"}) {
+        s.scene(std::string("{\"records\":[{\"name\":\"r\",\"marks\":[]}],\"panels\":[{\"kind\":\"digital\",\"rec\":0,\"rows\":[{\"name\":\"") + name +
+                "\",\"has\":true,\"initial\":0,\"tr\":[[0.1,1]]}]}]}");
+        CHECK(s.frame("{\"W\":900,\"H\":300,\"dpr\":1,\"view\":[0,1]}", cols, draw::embeddedFonts()));
+    }
     if (fails) { std::printf("%d failure(s)\n", fails); return 1; }
     std::printf("scope: panels share the height, pulses keep their height  ok\n");
 }

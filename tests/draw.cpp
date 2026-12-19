@@ -1,7 +1,7 @@
 // draw/: the font read from its bytes, its subset read back, deflate
-// undone by an inflater written here (fixed codes, what zlibCompress
-// writes), the PNG's chunks and the PDF's cross-reference checked, and a
+// undone by an inflater written here, the PNG's chunks and the PDF's cross-reference checked, and a
 // figure drawn the same in the three formats' sizes.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -37,15 +37,21 @@ struct In {
         }
         return v;
     }
-    unsigned code(int n) { unsigned v = 0; for (int i = 0; i < n; ++i) v = (v << 1) | get(1); return v; }
-    int lit() {
-        unsigned c = code(7);
-        if (c <= 0x17) return static_cast<int>(c) + 256;
-        c = (c << 1) | get(1);
-        if (c >= 0x30 && c <= 0xbf) return static_cast<int>(c - 0x30);
-        if (c >= 0xc0 && c <= 0xc7) return static_cast<int>(c - 0xc0 + 280);
-        c = (c << 1) | get(1);
-        return static_cast<int>(c - 0x190 + 144);
+};
+
+// a canonical Huffman code from its lengths, read a bit at a time
+struct Huff {
+    std::vector<int> len;
+    int get(In& in) const {
+        unsigned c = 0, first = 0;
+        for (int l = 1; l <= 15; ++l) {
+            c = (c << 1) | in.get(1);
+            unsigned n = 0;
+            for (std::size_t i = 0; i < len.size(); ++i)
+                if (len[i] == l) { if (c == first + n) return static_cast<int>(i); ++n; }
+            first = (first + n) << 1;
+        }
+        return -1;
     }
 };
 
@@ -58,14 +64,29 @@ bool inflate(const std::string& z, std::string& out) {
     In in{z};
     for (;;) {
         const unsigned last = in.get(1), type = in.get(2);
-        if (type != 1) return false;
+        if (type != 2) return false;
+        const std::size_t nl = in.get(5) + 257, nd = in.get(5) + 1, nc = in.get(4) + 4;
+        static const int ORDER[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+        Huff cl{std::vector<int>(19)}, lit, dst;
+        for (std::size_t i = 0; i < nc; ++i) cl.len[static_cast<std::size_t>(ORDER[i])] = static_cast<int>(in.get(3));
+        while (lit.len.size() < nl + nd) {
+            const int s = cl.get(in);
+            if (s < 0 || (s == 16 && lit.len.empty())) return false;
+            const int v = s < 16 ? s : s == 16 ? lit.len.back() : 0;
+            const unsigned n = s < 16 ? 1 : s == 16 ? 3 + in.get(2) : s == 17 ? 3 + in.get(3) : 11 + in.get(7);
+            lit.len.insert(lit.len.end(), n, v);
+        }
+        dst.len.assign(lit.len.begin() + static_cast<long>(nl), lit.len.end());
+        lit.len.resize(nl);
         for (;;) {
-            const int v = in.lit();
+            const int v = lit.get(in);
+            if (v < 0) return false;
             if (v < 256) { out += char(v); continue; }
             if (v == 256) break;
             const int li = v - 257;
             const unsigned len = LB[li] + in.get(LE[li]);
-            const unsigned di = in.code(5);
+            const int di = dst.get(in);
+            if (di < 0 || di > 29) return false;
             const unsigned dist = DB[di] + in.get(DE[di]);
             if (dist > out.size()) return false;
             const std::size_t from = out.size() - dist;
@@ -126,6 +147,46 @@ int main(int argc, char** argv) {
     CHECK(z.size() < text.size() / 5);
     std::string empty;
     CHECK(inflate(draw::zlibCompress(""), empty) && empty.empty());
+
+    // codes over 15 bits cut down, and several blocks
+    {
+        std::string deep;
+        unsigned f0 = 1, f1 = 1;
+        for (int k = 0; k < 24; ++k) { deep.append(f0, char('A' + k)); const unsigned f = f0 + f1; f0 = f1; f1 = f; }
+        std::string mixed(deep.size(), ' ');
+        for (std::size_t i = 0; i < deep.size(); ++i) mixed[i] = deep[(i * 7919) % deep.size()];
+        std::string u;
+        CHECK(inflate(draw::zlibCompress(mixed), u) && u == mixed);
+    }
+    // bare: nothing a PDF has elsewhere
+    {
+        std::map<int, int> n2;
+        const std::string b = sans.subset(chars, n2, true);
+        CHECK(b.size() < sub.size() && n2 == nid && b.find("OS/2") == std::string::npos && b.find("glyf") != std::string::npos);
+    }
+
+    // a trace of many more samples than the page can show: far fewer points
+    // in the file, its peaks kept, and every point when asked
+    {
+        auto pdf = [&](bool every) {
+            draw::Context c(draw::Format::Svg, 200, 100, draw::Fonts{&sans, &mono});
+            c.set_every_point(every);
+            for (int i = 0; i < 200000; ++i) {
+                double y = 50 + 20 * std::sin(i * 1e-4) + 3 * std::sin(i * 0.7);
+                if (i == 123456) y = 5;
+                c.line_to(i * 1e-3, y);
+            }
+            c.stroke();
+            c.move_to(0, 90); c.line_to(200, 90);
+            for (int i = 0; i < 100; ++i) c.line_to(200 - i, 90);    // back over itself
+            c.stroke();
+            return c.bytes();
+        };
+        const std::string few = pdf(false), all = pdf(true);
+        CHECK(std::count(all.begin(), all.end(), 'L') >= 200000 && std::count(few.begin(), few.end(), 'L') < 9000);
+        CHECK(few.find("L123.46 5 ") != std::string::npos);
+        CHECK(few.find("M0 90 L200 90 L101 90") != std::string::npos);
+    }
 
     // one figure in the three formats
     for (draw::Format f : {draw::Format::Png, draw::Format::Pdf, draw::Format::Svg}) {

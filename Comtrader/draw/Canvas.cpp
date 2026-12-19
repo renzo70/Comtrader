@@ -53,7 +53,7 @@ struct Op {
     std::vector<int> gids;
     std::vector<double> pen;
     // fill_bars, in device space when the transform keeps rows and
-    // columns (path then holds the same bars as rectangles)
+    // columns (path holds the same bars as rectangles, but for a PNG)
     double barX0 = 0, barStep = 0;
     std::vector<double> barTop, barBot;
 };
@@ -66,6 +66,94 @@ std::string num(double v) {
     while (s.back() == '0') s.pop_back();
     if (s.back() == '.') s.pop_back();
     return s;
+}
+
+// a path's: to 0.01 of a point (3.5 um)
+std::string num2(double v) {
+    if (std::abs(v) < 5e-3) return "0";
+    char b[40];
+    std::snprintf(b, sizeof b, "%.2f", v);
+    std::string s(b);
+    while (s.back() == '0') s.pop_back();
+    if (s.back() == '.') s.pop_back();
+    return s;
+}
+
+// A trace with the points the output cannot show left out. A record has a
+// thousand samples where the page has one dot, and a straight stretch needs
+// only its ends. First, of the samples in each column of width `col`, the
+// first, the least, the greatest and the last (where x does not go back: a
+// time axis); then of those, the ones that stay closer than `tol` to the
+// line between the ones kept. Every point kept is one that was given.
+void thin(std::vector<Pt>& p, double col, double tol) {
+    if (p.size() < 16) return;
+    std::vector<Pt> a;
+    for (std::size_t i = 0; i < p.size();) {
+        const double c = std::floor(p[i].x / col);
+        std::size_t lo = i, hi = i, e = i + 1;
+        for (; e < p.size() && p[e].x >= p[e - 1].x && std::floor(p[e].x / col) == c; ++e) {
+            if (p[e].y < p[lo].y) lo = e;
+            if (p[e].y > p[hi].y) hi = e;
+        }
+        std::size_t k[4] = {i, std::min(lo, hi), std::max(lo, hi), e - 1};
+        for (int j = 0; j < 4; ++j)
+            if (j == 0 || k[j] != k[j - 1]) a.push_back(p[k[j]]);
+        i = e;
+    }
+    // from the last kept, the directions that pass within tol of every point
+    // since: one out of them, or one that turns back, and the point before
+    // it is kept
+    std::vector<Pt> q{a[0]};
+    Pt from = a[0];
+    double ux = 0, uy = 0, lo = 0, hi = 0, far = 0;
+    bool open = false;                          // no direction asked for yet
+    for (std::size_t i = 1; i < a.size(); ++i) {
+        for (int again = 0; again < 2; ++again) {
+            const double dx = a[i].x - from.x, dy = a[i].y - from.y, d = std::hypot(dx, dy);
+            if (!open) {
+                if (d <= tol) break;
+                ux = dx / d; uy = dy / d;
+                hi = std::asin(std::min(1.0, tol / d));
+                lo = -hi;
+                far = d;
+                open = true;
+                break;
+            }
+            if (d >= far) {
+                const double t = std::atan2(ux * dy - uy * dx, ux * dx + uy * dy), w = std::asin(std::min(1.0, tol / d));
+                if (t >= lo && t <= hi) {
+                    lo = std::max(lo, t - w);
+                    hi = std::min(hi, t + w);
+                    far = d;
+                    break;
+                }
+            }
+            from = a[i - 1];
+            q.push_back(from);
+            open = false;
+        }
+    }
+    if (q.size() < 2 || q.back().x != a.back().x || q.back().y != a.back().y) q.push_back(a.back());
+    p.swap(q);
+}
+
+void thin(std::vector<Seg>& path, double col, double tol) {
+    if (path.size() < 16) return;
+    std::vector<Seg> out;
+    std::vector<Pt> run;
+    auto flush = [&] {
+        thin(run, col, tol);
+        for (std::size_t i = 1; i < run.size(); ++i) out.push_back({Seg::L, {run[i], {}, {}}});
+        run.clear();
+    };
+    for (const Seg& s : path) {
+        if (s.t == Seg::L && !run.empty()) { run.push_back(s.p[0]); continue; }
+        flush();
+        out.push_back(s);
+        if (s.t == Seg::M) run.push_back(s.p[0]);
+    }
+    flush();
+    path.swap(out);
 }
 
 std::string hex2(double c) {
@@ -546,6 +634,7 @@ struct Context::Impl {
     bool hasCp = false;
     std::vector<Op> ops;
     long long created = -1;
+    bool everyPoint = false;
 
     State& st() { return stack.back(); }
     const State& st() const { return stack.back(); }
@@ -595,6 +684,7 @@ void Context::rotate(double a) {
 void Context::set_source_rgba(double r, double g, double b, double a) { p_->st().c = {r, g, b, a}; }
 void Context::set_line_width(double w) { p_->st().lw = w; }
 void Context::set_line_join(Join j) { p_->st().join = j; }
+void Context::set_every_point(bool on) { p_->everyPoint = on; }
 void Context::set_line_cap(Cap c) { p_->st().cap = c; }
 void Context::set_dash(const std::vector<double>& d, double off) { p_->st().dash = d; p_->st().dashOff = off; }
 void Context::unset_dash() { p_->st().dash.clear(); p_->st().dashOff = 0; }
@@ -649,6 +739,12 @@ void Context::stroke() {
     o.c = s.c;
     o.clip = s.clip;
     o.path = std::move(p_->path);
+    // on a page, columns of 0.1 point (720 to the inch) and 0.02 off the
+    // curve, a trace being a point wide; in an image, an eighth of a pixel
+    if (!p_->everyPoint) {
+        if (p_->fmt == Format::Png) thin(o.path, 0.125, 0.02);
+        else thin(o.path, 0.1, 0.02);
+    }
     const double sc = p_->scaleOf();
     o.width = s.lw * sc;
     for (double d : s.dash) o.dash.push_back(d * sc);
@@ -676,7 +772,10 @@ void Context::fill() {
 void Context::fill_bars(double x0, double step, const std::vector<double>& top, const std::vector<double>& bot) {
     new_path();
     const std::size_t n = std::min(top.size(), bot.size());
-    for (std::size_t k = 0; k < n; ++k) {
+    const double* m = p_->st().m;
+    const bool upright = m[1] == 0 && m[2] == 0 && m[0] > 0 && m[3] > 0;
+    const bool asPath = !(upright && p_->fmt == Format::Png);      // (the pixels are made of the bars themselves)
+    for (std::size_t k = 0; asPath && k < n; ++k) {
         if (!(bot[k] >= top[k])) continue;
         rectangle(x0 + static_cast<double>(k) * step, top[k], step, bot[k] - top[k]);
     }
@@ -686,9 +785,8 @@ void Context::fill_bars(double x0, double step, const std::vector<double>& top, 
     o.clip = p_->st().clip;
     o.path = std::move(p_->path);
     new_path();
-    if (o.path.empty()) return;
-    const double* m = p_->st().m;
-    if (m[1] == 0 && m[2] == 0 && m[0] > 0 && m[3] > 0) {
+    if (n == 0 || (asPath && o.path.empty())) return;
+    if (upright) {
         o.barX0 = m[0] * x0 + m[4];
         o.barStep = m[0] * step;
         o.barTop.resize(n);
@@ -889,11 +987,11 @@ std::string pathD(const std::vector<Seg>& p) {
     for (const Seg& s : p) {
         if (!d.empty()) d += ' ';
         switch (s.t) {
-        case Seg::M: d += "M" + num(s.p[0].x) + " " + num(s.p[0].y); break;
-        case Seg::L: d += "L" + num(s.p[0].x) + " " + num(s.p[0].y); break;
+        case Seg::M: d += "M" + num2(s.p[0].x) + " " + num2(s.p[0].y); break;
+        case Seg::L: d += "L" + num2(s.p[0].x) + " " + num2(s.p[0].y); break;
         case Seg::C:
-            d += "C" + num(s.p[0].x) + " " + num(s.p[0].y) + " " + num(s.p[1].x) + " " + num(s.p[1].y) +
-                 " " + num(s.p[2].x) + " " + num(s.p[2].y);
+            d += "C" + num2(s.p[0].x) + " " + num2(s.p[0].y) + " " + num2(s.p[1].x) + " " + num2(s.p[1].y) +
+                 " " + num2(s.p[2].x) + " " + num2(s.p[2].y);
             break;
         case Seg::Z: d += "Z"; break;
         }
@@ -988,7 +1086,7 @@ std::string Context::Impl::pdf() const {
     for (int k = 0; k < 2; ++k) {
         if (chars[k].empty()) continue;
         const Font& f = font(k ? FontId::Mono : FontId::Sans);
-        const std::string sub = f.subset(chars[k], nid[k]);
+        const std::string sub = f.subset(chars[k], nid[k], true);
         const double u = 1000.0 / f.unitsPerEm();
         // a tag from what it holds, so the same figure gives the same name
         std::uint32_t h = 2166136261u;
@@ -1075,11 +1173,11 @@ std::string Context::Impl::pdf() const {
         }
         for (const Seg& s : o.path) {
             switch (s.t) {
-            case Seg::M: c += num(s.p[0].x) + " " + num(s.p[0].y) + " m\n"; break;
-            case Seg::L: c += num(s.p[0].x) + " " + num(s.p[0].y) + " l\n"; break;
+            case Seg::M: c += num2(s.p[0].x) + " " + num2(s.p[0].y) + " m\n"; break;
+            case Seg::L: c += num2(s.p[0].x) + " " + num2(s.p[0].y) + " l\n"; break;
             case Seg::C:
-                c += num(s.p[0].x) + " " + num(s.p[0].y) + " " + num(s.p[1].x) + " " + num(s.p[1].y) + " " +
-                     num(s.p[2].x) + " " + num(s.p[2].y) + " c\n";
+                c += num2(s.p[0].x) + " " + num2(s.p[0].y) + " " + num2(s.p[1].x) + " " + num2(s.p[1].y) + " " +
+                     num2(s.p[2].x) + " " + num2(s.p[2].y) + " c\n";
                 break;
             case Seg::Z: c += "h\n"; break;
             }

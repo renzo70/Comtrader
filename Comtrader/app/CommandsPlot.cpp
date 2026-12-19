@@ -93,6 +93,25 @@ std::vector<double> niceTicks(double lo, double hi, int target) {
     return ticks;
 }
 
+std::string fmtNumber(double v) {
+    char b[40];
+    std::snprintf(b, sizeof(b), "%.17g", v);
+    return b;
+}
+
+// "" or auto: 0; full: infinity; 20000, 20k, 1.5M (Hz may follow)
+double parseRate(const std::string& s) {
+    if (s.empty() || s == "auto") return 0.0;
+    if (s == "full") return std::numeric_limits<double>::infinity();
+    char* end = nullptr;
+    double v = std::strtod(s.c_str(), &end);
+    if (*end == 'k') { v *= 1e3; ++end; }
+    else if (*end == 'M') { v *= 1e6; ++end; }
+    if (end == s.c_str() || (*end != '\0' && std::string(end) != "Hz") || !(v > 0.0) || !std::isfinite(v))
+        throw std::runtime_error("--rate " + s + ": points per second (20000, 20k), auto or full");
+    return v;
+}
+
 std::string fmtTick(double v) {
     char b[32];
     std::snprintf(b, sizeof(b), "%.4g", std::abs(v) < 1e-12 ? 0.0 : v);
@@ -259,7 +278,7 @@ int plot(const Args& args) {
             spec = groupsInSpec(*project, spec);
         } else {
             std::vector<std::string> tokens =
-                args.positionals({"-o", "--out", "--window", "--width", "--height", "--title", "--spec", "--preset", "--scale", "--ydigits", "--soe", "--ref-mark"});
+                args.positionals({"-o", "--out", "--window", "--width", "--height", "--title", "--spec", "--preset", "--scale", "--ydigits", "--soe", "--ref-mark", "--rate"});
             if (tokens.empty()) {
                 if (const Json* sel = project->session().getValue("selection")) {
                     for (const auto& q : sel->getStringArray("channels")) tokens.push_back(q);
@@ -305,6 +324,18 @@ int plot(const Args& args) {
         const Json* axes_json = spec.getValue("axes");
         if (axes_json == nullptr || !axes_json->isArray() || axes_json->arrayItems().empty()) {
             return cli::emit(cli::fail("spec needs a non-empty 'axes' array", "plot"), json);
+        }
+
+        // How many points of a trace are drawn for each second of it: "auto",
+        // those the output can show; "full", every sample; or a number (20k),
+        // the least and the greatest of every two, so that no peak is lost.
+        // --rate, or the spec's "rate".
+        double rate = 0.0;                       // 0: auto
+        {
+            std::string r = args.value("--rate", "");
+            if (r.empty())
+                if (const Json* j = spec.getValue("rate")) r = j->isString() ? spec.getString("rate", "") : fmtNumber(j->asDouble(0.0));
+            rate = parseRate(r);
         }
 
         // Page + x settings.
@@ -1543,14 +1574,45 @@ int plot(const Args& args) {
                         continue;
                     }
                     bool started = false;
-                    for (std::size_t i = t.i0; i < t.i1; ++i) {
+                    auto point = [&](std::size_t i) {
                         const double v = t.right ? t.col.values[i] / ax.ratio2 : t.col.values[i];
-                        if (!std::isfinite(v)) { started = false; continue; }   // a gap
+                        if (!std::isfinite(v)) { started = false; return; }     // a gap
                         const double x = PX(XOf(t, i));
                         const double y = AY(v);
                         if (!started) { cr->move_to(x, y); started = true; } else cr->line_to(x, y);
+                    };
+                    const bool timed = t.xv.empty() && t.col.sample_rate > 0.0;
+                    const std::size_t i0 = t.i0, i1 = t.i1;
+                    cr->set_every_point(timed && rate > 0.0);
+                    if (timed && rate > 0.0 && rate < t.col.sample_rate) {
+                        // two points of each stretch of 2/rate seconds, counted from
+                        // the record's start: the same ones whatever the window
+                        const double n = 2.0 * t.col.sample_rate / rate;
+                        for (std::size_t i = i0; i < i1;) {
+                            const double k = std::floor(static_cast<double>(i) / n);
+                            std::size_t lo = i, hi = i, e = i;
+                            bool any = false;
+                            for (; e < i1 && std::floor(static_cast<double>(e) / n) == k; ++e) {
+                                const double v = t.col.values[e];
+                                if (!std::isfinite(v)) { if (any) break; lo = hi = e + 1; continue; }
+                                if (!any || v < t.col.values[lo]) lo = e;
+                                if (!any || v > t.col.values[hi]) hi = e;
+                                any = true;
+                            }
+                            if (any) {
+                                if (i == i0 && std::min(lo, hi) != i && std::isfinite(t.col.values[i])) point(i);
+                                point(std::min(lo, hi));
+                                if (lo != hi) point(std::max(lo, hi));
+                                if (e == i1 && std::max(lo, hi) != e - 1) point(e - 1);
+                            }
+                            if (e < i1 && !std::isfinite(t.col.values[e])) started = false;
+                            i = std::max(e, i + 1);
+                        }
+                    } else {
+                        for (std::size_t i = i0; i < i1; ++i) point(i);
                     }
                     cr->stroke();
+                    cr->set_every_point(false);
                     cr->unset_dash();
                     cr->set_line_join(draw::Join::Miter);
                 }

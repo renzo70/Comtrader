@@ -1,5 +1,5 @@
-// Compression and the PNG file, written here: deflate (LZ77 and the fixed
-// Huffman codes of RFC 1951) in a zlib stream (RFC 1950), for PDF streams
+// Compression and the PNG file, written here: deflate (LZ77 and Huffman
+// codes made for each block, RFC 1951) in a zlib stream (RFC 1950), for PDF streams
 // and PNG; a PNG of 8-bit RGB rows. Nothing to install.
 #pragma once
 

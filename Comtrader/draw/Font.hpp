@@ -36,8 +36,10 @@ public:
     // A font with the glyphs given (and .notdef, and the parts of the
     // composites), renumbered from 1 in the order of `gids` sorted; its cmap
     // maps the characters given. `newId` maps an old glyph to its new number.
+    // bare: without the tables a PDF has no use for (it has the widths and
+    // the meaning of each number in objects of its own): cmap, name, OS/2, post.
     std::string subset(const std::map<std::uint32_t, int>& chars,
-                       std::map<int, int>& newId) const;
+                       std::map<int, int>& newId, bool bare = false) const;
 
 private:
     const unsigned char* d_;
