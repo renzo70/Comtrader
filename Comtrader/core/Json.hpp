@@ -80,6 +80,11 @@ public:
         asArray().push_back(value);
     }
 
+    // Remove a key of an object; nothing if it is not there.
+    void erase(const std::string& key) {
+        if (isObject()) std::get<Object>(value_).erase(key);
+    }
+
     bool contains(const std::string& key) const {
         if (!isObject()) {
             return false;

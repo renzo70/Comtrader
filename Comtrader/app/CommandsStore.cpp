@@ -215,6 +215,15 @@ int select(const Args& args) {
                     ch.put("dtype", sig.getString("dtype", ""));
                     if (const Json* samples = sig.getValue("samples")) ch.put("samples", *samples);
                     if (const Json* stats = sig.getValue("stats")) ch.put("stats", *stats);
+                    // the samples the .dat marks missing, kept as NaN
+                    if (const Json* missing = sig.getValue("missing")) {
+                        ch.put("missing", *missing);
+                        std::cerr << "warning: " << cmdutil::qualify(record, name) << ": "
+                                  << missing->asDouble(0.0) << " of " << sig.getDouble("samples", 0.0)
+                                  << " samples missing in the .dat (NaN)\n";
+                    } else {
+                        ch.erase("missing");
+                    }
                     analog_obj.put(name, ch);
                 }
                 meta.put("analog", analog_obj);

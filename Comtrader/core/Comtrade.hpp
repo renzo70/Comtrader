@@ -46,6 +46,7 @@ struct ExportResult {
     struct AnalogStats {
         string name;
         int samples;
+        int missing;   // of the samples, those the .dat marks missing (NaN)
         double min;
         double max;
         double mean;

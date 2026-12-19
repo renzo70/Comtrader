@@ -200,6 +200,13 @@ Reglas:
   estampa en el `.dat`; sin estampas, un periodo del tramo anterior después de su última
   muestra). `source.rate` dice `{part, of, cfg, dat}`. `align --by abs-time` los pone en su
   lugar. `multirate` queda solo para leer el `.cfg` entero (`info FILE.cfg`).
+- **Datos faltantes** (2026-12-19): lo que C37.111 marca como faltante -- un campo vacío en
+  ASCII (1999, 2013), `99999` en ASCII de 1991, `0x8000` en BINARY, `0x80000000` en BINARY32 --
+  se guarda como NaN en el store. `select` avisa cuántos hay por canal y `meta.analog[ch].missing`
+  los cuenta; las estadísticas no los cuentan. El gráfico deja un hueco y una medición cuya
+  ventana toca uno da NaN. Un estado digital no tiene faltante: un campo vacío repite el último.
+  Con frecuencia de muestreo la estampa no se lee (2013 la deja vacía); sin ella, una estampa
+  vacía es un error. Un valor ASCII con decimales se lee entero, no truncado.
 - **`source.checksum`** detecta "el `.dat` cambió bajo tus pies".
 - **Nombres de una corrida de CTP** (2026-12-15): el canal se llama como la expresión que lo
   registra en el lenguaje del caso -- `Foz500.a.v` (la tensión de un nudo), `BFoz.a.i` (la

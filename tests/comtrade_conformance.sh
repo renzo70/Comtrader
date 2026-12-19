@@ -8,6 +8,26 @@ dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
 cd "$dir"
 fail() { echo "FAIL $*"; exit 1; }
 crlf() { sed 's/$/\r/'; }   # C37.111 ends every line with CR LF
+# an integer as N little-endian bytes: le VALUE N
+le() {
+    n=$1; i=0
+    while [ $i -lt "$2" ]; do printf "\\$(printf %03o $((n & 255)))"; n=$((n >> 8)); i=$((i + 1)); done
+}
+# a one-analog, one-status .cfg: one REV TYPE [RATE,LAST]
+one() {
+    if [ "$2" = 1991 ]; then
+        printf 'ST,DEV\n2,1A,1D\n1,VA,A,,V,1,0,0,-32767,32767\n1,TRIP,0\n'
+    else
+        printf 'ST,DEV,%s\n2,1A,1D\n1,VA,A,,V,1,0,0,-32767,32767,1,1,P\n1,TRIP,,,0\n' "$2"
+    fi | crlf > "$1.cfg"
+    { printf '50\n1\n%s\n' "${4:-1000,4}"
+      if [ "$2" = 1991 ]; then printf '07/15/94,10:00:00.000000\n07/15/94,10:00:00.010000\n%s\n' "$3"
+      else printf '15/07/2024,10:00:00.000000\n15/07/2024,10:00:00.010000\n%s\n1\n' "$3"; fi
+      [ "$2" = 2013 ] && printf '0,0\n0,0\n'
+    } | crlf >> "$1.cfg"
+}
+# VA's samples, one a line, as the store keeps them: values REC
+values() { "$ct" select "$1" -a VA > /dev/null 2>&1; "$ct" samples --ch VA -o v.csv > /dev/null; tail -n +2 v.csv | cut -d, -f4 | tr '\n' ' '; }
 
 # ---- several sampling rates (nrates 2): a record of each rate
 crlf > multi.cfg <<'EOF'
@@ -48,3 +68,29 @@ cd ..
 "$ct" look multi.cfg 2>&1 >/dev/null | grep -q 'sampled at 2 rates' || fail "look does not say the rates"
 rm -f multi.look*.png
 echo "ok    several sampling rates: a record of each"
+
+# ---- 2013: an empty time stamp where the rate gives the times
+one blank 2013 ASCII
+printf '1,,10,0\n2,,20,0\n3,,30,0\n4,,40,1\n' | crlf > blank.dat
+mkdir p2 && cd p2 && "$ct" open ../blank.cfg --as r > /dev/null
+[ "$(values r)" = "10 20 30 40 " ] || fail "empty stamps: $(values r)"
+cd ..
+echo "ok    empty time stamps (2013)"
+
+# ---- missing values: NaN, and said
+one ma 1999 ASCII
+printf '1,0,10,0\n2,1000,,0\n3,2000,30,0\n4,3000,40,0\n' | crlf > ma.dat
+one m91 1991 ASCII
+printf '1,0,10,0\n2,1000,99999,0\n3,2000,30,0\n4,3000,40,0\n' | crlf > m91.dat
+one mb 1999 BINARY
+{ for v in 10 -32768 30 40; do le 1 4; le 0 4; le $v 2; le 0 2; done; } > mb.dat
+one m32 2013 BINARY32
+{ for v in 10 -2147483648 30 40; do le 1 4; le 0 4; le $v 4; le 0 2; done; } > m32.dat
+for r in ma m91 mb m32; do
+    mkdir "p_$r" && cd "p_$r" && "$ct" open "../$r.cfg" --as r > /dev/null
+    "$ct" select r -a VA 2> err.txt > /dev/null
+    grep -q 'r.VA: 1 of 4 samples missing' err.txt || fail "$r: missing not said: $(cat err.txt)"
+    [ "$(values r)" = "10 nan 30 40 " ] || fail "$r: $(values r)"
+    cd ..
+done
+echo "ok    missing values (empty, 99999 in 1991, 0x8000, 0x80000000) read as NaN"

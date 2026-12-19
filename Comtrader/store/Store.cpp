@@ -236,6 +236,7 @@ MaterializeResult materialize(const fs::path& record_dir, const Json& meta,
         if (auto it = stats_by_name.find(name); it != stats_by_name.end()) {
             const ExportResult::AnalogStats& s = *it->second;
             entry.put("samples", static_cast<double>(s.samples));
+            if (s.missing > 0) entry.put("missing", static_cast<double>(s.missing));
             Json stats = Json::object();
             stats.put("min", s.min);
             stats.put("max", s.max);

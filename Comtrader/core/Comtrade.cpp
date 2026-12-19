@@ -26,6 +26,10 @@ void trim_in_place(string& value) {
     value = value.substr(first, last - first + 1);
 }
 
+bool blank(const string& field) {
+    return field.find_first_not_of(" \t\r\n") == string::npos;
+}
+
 double parse_comtrade_timestamp(const string& value) {
     int day = 0;
     int month = 0;
@@ -1239,6 +1243,7 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
     int analog_rows = 0;
     int digital_change_count = 0;
     vector<int> analog_counts(analog_indexes.size(), 0);
+    vector<int> analog_missing(analog_indexes.size(), 0);
     vector<double> analog_mins(analog_indexes.size(), std::numeric_limits<double>::max());
     vector<double> analog_maxs(analog_indexes.size(), std::numeric_limits<double>::lowest());
     vector<double> analog_sums(analog_indexes.size(), 0.0);
@@ -1264,6 +1269,10 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
         for (size_t k = 0; k < analog_indexes.size(); ++k) {
             const double value = analog_values.at(analog_indexes.at(k));
             analog_output << ',' << value;
+            if (std::isnan(value)) {
+                analog_missing.at(k)++;
+                continue;
+            }
             analog_counts.at(k)++;
             analog_mins.at(k) = std::min(analog_mins.at(k), value);
             analog_maxs.at(k) = std::max(analog_maxs.at(k), value);
@@ -1296,25 +1305,37 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
         if (fileDAT.is_open()) {
             string line;
             string token;
+            vector<int> digital_values(D, 0);
             for (int sample = 0; sample < endsamp && getline(fileDAT, line); ++sample) {
                 istringstream ss(line);
                 getline(ss, token, ',');
                 const int sample_number = stoi(token);
                 getline(ss, token, ',');
-                const double now_time = sampleTime(sample, stod(token));
+                // with a rate the stamp is not needed, and 2013 lets it be empty
+                double now_time = 0.0;
+                if (by_rate) {
+                    now_time = sampleTime(sample, 0.0);
+                } else if (blank(token)) {
+                    throw std::runtime_error(filenameDAT + ": sample " + to_string(sample_number)
+                                             + " has no time stamp, and the .cfg gives no sampling rate");
+                } else {
+                    now_time = sampleTime(sample, stod(token));
+                }
 
                 vector<double> analog_values(A, 0.0);
                 for (int j = 0; j < A; ++j) {
-                    getline(ss, token, ',');
-                    analog_values.at(j) = analog_var.at(j).calculate(stoi(token));
+                    if (!getline(ss, token, ',')) token.clear();
+                    // a missing value: an empty field (1999, 2013), 99999 (1991)
+                    const bool missing = blank(token) || (rev_year == "1991" && stol(token) == 99999);
+                    analog_values.at(j) = missing ? std::numeric_limits<double>::quiet_NaN()
+                                                  : analog_var.at(j).physical(stod(token));
                 }
 
-                vector<int> digital_values(D, 0);
+                // a status has no missing value: an empty field keeps the last state
                 for (int j = 0; j < D; ++j) {
-                    if (!getline(ss, token, ',')) {
-                        token = "0";
+                    if (getline(ss, token, ',') && !blank(token)) {
+                        digital_values.at(j) = stoi(token) != 0 ? 1 : 0;
                     }
-                    digital_values.at(j) = stoi(token);
                 }
 
                 process_sample(sample_number, now_time, analog_values, digital_values);
@@ -1336,7 +1357,12 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
 
                 vector<double> analog_values(A, 0.0);
                 for (int j = 0; j < A; ++j) {
-                    analog_values.at(j) = analog_var.at(j).physical(readAnalogRaw(fileDAT));
+                    const double raw = readAnalogRaw(fileDAT);
+                    // a missing value: the most negative integer, 0x8000 in
+                    // BINARY, 0x80000000 in BINARY32
+                    const bool missing = (ft == 0 && raw == -32768.0) || (ft == 2 && raw == -2147483648.0);
+                    analog_values.at(j) = missing ? std::numeric_limits<double>::quiet_NaN()
+                                                  : analog_var.at(j).physical(raw);
                 }
 
                 vector<int> digital_values(D, 0);
@@ -1380,7 +1406,8 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
         const int count = analog_counts.at(i);
         analog_stats.push_back(ExportResult::AnalogStats{
                 analog_names.at(i),
-                count,
+                count + analog_missing.at(i),
+                analog_missing.at(i),
                 count == 0 ? 0.0 : analog_mins.at(i),
                 count == 0 ? 0.0 : analog_maxs.at(i),
                 count == 0 ? 0.0 : analog_sums.at(i) / count,
