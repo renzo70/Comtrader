@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "app/Frequency.hpp"
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
 #include "measure/Measure.hpp"
@@ -59,7 +60,6 @@ int intervals(const Args& args) {
             const std::vector<double>& x = col.values;
             const double off = recordOffset(*project, cr.record);
             const double fs = col.sample_rate;
-            const double f0 = fundamentalHz(args.value("--freq", ""), meta);
             double peak = 0.0;
             for (double v : x) peak = std::max(peak, std::abs(v));
             const double level = args.value("--above", "").empty() ? 0.05 * peak : std::stod(args.value("--above", ""));
@@ -67,7 +67,20 @@ int intervals(const Args& args) {
             // the stretches, in the record's own time (measure::flows)
             const long n = static_cast<long>(x.size());
             std::vector<std::pair<double, double>> spans;
-            for (const auto& [a, b] : measure::flows(x, fs, f0, level)) spans.emplace_back(col.start + a, col.start + b);
+            if (std::all_of(x.begin(), x.end(), [](double v) { return v == 0.0 || v == 1.0; })) {
+                // a state (0 or 1) has no cycle: from the sample that is 1
+                // to the one that is 0 again
+                for (long i = 0; i < n; ++i) {
+                    if (!(x[i] > level)) continue;
+                    const long a = i;
+                    while (i + 1 < n && x[i + 1] > level) ++i;
+                    spans.emplace_back(col.start + static_cast<double>(a) / fs,
+                                       col.start + static_cast<double>(std::min(i + 1, n - 1)) / fs);
+                }
+            } else {
+                const double f0 = frequencyFor(args.value("--freq", ""), *project, cr.record, meta, {cr.channel}).hz;
+                for (const auto& [a, b] : measure::flows(x, fs, f0, level)) spans.emplace_back(col.start + a, col.start + b);
+            }
 
             Json o = Json::object();
             o.put("channel", qualify(cr.record, cr.channel));

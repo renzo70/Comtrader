@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "app/Findings.hpp"
+#include "app/Frequency.hpp"
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
 #include "measure/Measure.hpp"
@@ -54,11 +55,10 @@ std::pair<std::size_t, std::size_t> rangeFor(const Args& args, const Project& pr
 
 // RMS phasor (complex) for a channel reference.
 Complex phasorOf(const Args& args, const Project& project, const std::string& ref,
-                 std::string& unit_out) {
+                 double f0, std::string& unit_out) {
     const ChannelRef cr = parseRef(project, ref);
     const Json meta = metaFromStore(project, cr.record);
     const store::Column col = readColumnProj(project, cr.record, meta, cr.channel);
-    const double f0 = fundamentalHz(args.value("--freq", ""), meta);
     const int h = harmonicOrder(args.value("--harmonic", ""));
     const auto [i0, i1] = rangeFor(args, project, col, f0);
     const bool at = !args.value("--at", "").empty();
@@ -67,6 +67,26 @@ Complex phasorOf(const Args& args, const Project& project, const std::string& re
                : measure::harmonic(col.values, col.sample_rate, f0, h, at ? 0 : i0, i1, at ? 1 : 0);
     unit_out = col.unit;
     return std::polar(ph.rms, ph.angle_deg * kPi / 180.0);
+}
+
+// One frequency for channels measured together; of one record or of several,
+// they are of one place.
+Frequency frequencyOf(const Args& args, const Project& project, const std::vector<std::string>& refs) {
+    std::vector<std::string> records;
+    std::map<std::string, std::vector<std::string>> channels;
+    for (const std::string& ref : refs) {
+        const ChannelRef cr = parseRef(project, ref);
+        if (channels.find(cr.record) == channels.end()) records.push_back(cr.record);
+        channels[cr.record].push_back(cr.channel);
+    }
+    Frequency first;
+    for (const std::string& r : records) {
+        const Frequency f = frequencyFor(args.value("--freq", ""), project, r, metaFromStore(project, r), channels[r]);
+        if (first.hz > 0.0 && std::abs(f.hz - first.hz) > 0.05 * first.hz)
+            throw std::runtime_error(records.front() + " is at " + first.said() + " and " + r + " at " + f.said());
+        if (!(first.hz > 0.0)) first = f;
+    }
+    return first;
 }
 
 Json phasorJson(const Complex& c) {
@@ -90,10 +110,11 @@ int sequence(const Args& args) {
             return cli::emit(cli::fail("usage: sequence --abc A,B,C [--at t] [--freq f0] [--harmonic h]", "sequence"), json);
         }
         std::string unit;
+        const Frequency f = frequencyOf(args, *project, abc);
         const Complex a = std::polar(1.0, 2.0 * kPi / 3.0);  // 1 angle 120 deg
-        const Complex Va = phasorOf(args, *project, abc[0], unit);
-        const Complex Vb = phasorOf(args, *project, abc[1], unit);
-        const Complex Vc = phasorOf(args, *project, abc[2], unit);
+        const Complex Va = phasorOf(args, *project, abc[0], f.hz, unit);
+        const Complex Vb = phasorOf(args, *project, abc[1], f.hz, unit);
+        const Complex Vc = phasorOf(args, *project, abc[2], f.hz, unit);
 
         const Complex v0 = (Va + Vb + Vc) / 3.0;
         const Complex v1 = (Va + a * Vb + a * a * Vc) / 3.0;
@@ -106,6 +127,7 @@ int sequence(const Args& args) {
         result.put("negative", phasorJson(v2));
         result.put("unbalance", unbalance);
         result.put("unit", unit);
+        f.put(result);
 
         if (args.has("--save")) {
             Json entry = Json::object();
@@ -124,6 +146,7 @@ int sequence(const Args& args) {
         std::cout << "negative: " << std::abs(v2) << " " << unit << " @ " << std::arg(v2) * 180 / kPi << " deg\n";
         std::cout << "zero:     " << std::abs(v0) << " " << unit << " @ " << std::arg(v0) * 180 / kPi << " deg\n";
         std::cout << "unbalance (negative/positive): " << unbalance * 100.0 << " %\n";
+        if (!f.on.empty()) std::cout << "at " << f.said() << "\n";
         return 0;
     } catch (const std::exception& ex) {
         return cli::emit(cli::fail(ex.what(), "sequence"), json);
@@ -142,14 +165,17 @@ int power(const Args& args) {
         if (vrefs.empty() || vrefs.size() != irefs.size()) {
             return cli::emit(cli::fail("usage: power --v VA,VB,VC --i IA,IB,IC", "power"), json);
         }
+        std::vector<std::string> all = vrefs;
+        all.insert(all.end(), irefs.begin(), irefs.end());
+        const Frequency f = frequencyOf(args, *project, all);
         std::string vunit, iunit;
         Json phases = Json::array();
         double P = 0, Q = 0;
         for (std::size_t k = 0; k < vrefs.size(); ++k) {
             // in volts and amperes, whatever prefix the record's units carry
             // (kV, A): the power in W, var and VA
-            Complex v = phasorOf(args, *project, vrefs[k], vunit);
-            Complex i = phasorOf(args, *project, irefs[k], iunit);
+            Complex v = phasorOf(args, *project, vrefs[k], f.hz, vunit);
+            Complex i = phasorOf(args, *project, irefs[k], f.hz, iunit);
             v *= unitPrefix(vunit);
             i *= unitPrefix(iunit);
             const Complex s = v * std::conj(i);  // complex power per phase
@@ -174,6 +200,7 @@ int power(const Args& args) {
         units.put("Q", "var");
         units.put("S", "VA");
         result.put("units", units);
+        f.put(result);
 
         if (args.has("--save")) {
             Json entry = Json::object();

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "app/Frequency.hpp"
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
 #include "io/ComtradeWriter.hpp"
@@ -84,11 +85,11 @@ io::WriteRecord gather(const Project& project, const std::string& record, const 
     rec.station = meta.getString("station", "");
     rec.device = meta.getString("device", "");
     rec.revision = revision;
-    // the system frequency: the record's, else --freq. Never a guess: COMTRADE
-    // writes it in the .cfg and every reader takes it as the fundamental.
+    // the system frequency: --freq, the record's, or the one all its voltages
+    // show. Never a guess: COMTRADE has room for one, and every reader takes
+    // it as the fundamental.
     rec.line_frequency = freq.empty() ? meta.getDouble("line_frequency", 0.0) : std::stod(freq);
-    if (need_freq && !(rec.line_frequency > 0))
-        throw std::runtime_error("the record does not say its frequency: give --freq 50 or 60");
+    if (need_freq && !(rec.line_frequency > 0)) rec.line_frequency = frequencyFor("", project, record, meta, {}).hz;
     rec.samples = n;
     rec.sample_rate = rate;
     if (const Json* ts = meta.getValue("timestamps")) {

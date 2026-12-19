@@ -83,6 +83,14 @@ Onset onset(const std::vector<double>& x, double sample_rate, double f0);
 // record. A slow drift or a glitch, which stays small, is not one.
 Onset faultOnset(const std::vector<double>& x, double sample_rate, double f0);
 
+// 50 or 60: the frequency of the system a signal belongs to, as its first
+// clean cycles show it. Three cycles at a time, a sinusoid (and a level) is
+// fitted at each frequency from 40 to 70 Hz; what it leaves out must be under
+// 3 % of the signal's energy, its frequency within 5 % of 50 or of 60, and the
+// next stretch must say the same. 0: not clear (a direct quantity, a signal
+// too short or too distorted, one that never flows); never a guess.
+double systemFrequency(const std::vector<double>& values, double sample_rate);
+
 // Where a signal flows and where it does not: the stretches where |x| goes
 // over `level` (a current through a breaker, a fault current), joined while
 // the gaps are shorter than a cycle (a sinusoid dips under the level twice a

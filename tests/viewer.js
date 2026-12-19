@@ -74,11 +74,13 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
     procs.push(one.srv);
     await b.go(one.url);
     check((await b.ready(30000)) === '1' && (await S('Array.from(S.records.keys()).join()')) === 'psrc074', 'comtrader view FILE.pl4');
-    check((await S('S.records.get("psrc074").analysis')) === null, 'no analysis of a record that does not say its frequency');
-    await b.click(...(await center('Array.from(document.querySelectorAll("#side .pick button")).find(x => x.textContent === "60 Hz")')));
-    check(await until('comtraderViewer.S.records.get("psrc074").analysis'), '60 Hz, chosen in the page');
-    check((await S('S.records.get("psrc074").analysis.fault.type')) === 'AG', 'then its fault is found: AG');
-    check(/--freq 60$/.test(await b.json('comtraderViewer.commandText()')), 'and the command offered carries it: ' + await b.json('comtraderViewer.commandText()'));
+    check((await S('S.records.get("psrc074").analysis.frequency')) === 60 && (await S('S.records.get("psrc074").f0')) === 60, 'its frequency is measured on its signals: 60 Hz');
+    check((await S('S.records.get("psrc074").analysis.fault.type')) === 'AG', 'and its fault is found: AG');
+    const pressed = 'Array.from(document.querySelectorAll("#side .pick button")).filter(x => x.getAttribute("aria-pressed") === "true").map(x => x.textContent).join()';
+    check((await b.json(pressed)) === '60 Hz', 'the page says which');
+    await b.click(...(await center('Array.from(document.querySelectorAll("#side .pick button")).find(x => x.textContent === "50 Hz")')));
+    check(await until('comtraderViewer.S.records.get("psrc074").f0 === 50') && (await b.json(pressed)) === '50 Hz', 'one chosen in the page is the one used');
+    check(/--freq 50$/.test(await b.json('comtraderViewer.commandText()')), 'and the command offered carries it: ' + await b.json('comtraderViewer.commandText()'));
     await shot('pl4');
     one.srv.kill();
 

@@ -203,6 +203,11 @@ add_executable(test_envelope tests/envelope.cpp)
 target_link_libraries(test_envelope PRIVATE comtrader_lib)
 add_test(NAME envelope COMMAND test_envelope)
 
+# 50 or 60 Hz, as the signals show it; and a run that has both
+add_executable(test_frequency tests/frequency.cpp)
+target_link_libraries(test_frequency PRIVATE comtrader_lib)
+add_test(NAME frequency COMMAND test_frequency)
+
 # the library alone, as another program would use it
 add_executable(test_library_use tests/library_use.cpp)
 target_link_libraries(test_library_use PRIVATE comtrader_lib)
@@ -221,6 +226,8 @@ if(NOT WIN32)
     add_executable(test_store_writer tests/store_writer.cpp)
     add_test(NAME ctp_store COMMAND sh ${CMAKE_SOURCE_DIR}/tests/ctp_store.sh $<TARGET_FILE:comtrader>
              $<TARGET_FILE:test_store_writer> plot)
+    add_test(NAME two_frequencies COMMAND sh ${CMAKE_SOURCE_DIR}/tests/frequency.sh $<TARGET_FILE:comtrader>
+             $<TARGET_FILE:test_frequency>)
 endif()
 
 # view: what its server hands out and what it refuses (with curl); and a

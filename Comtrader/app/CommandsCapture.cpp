@@ -21,7 +21,8 @@
 // follows a run. --hold: the time after a trigger in which CH does not
 // trigger again (by default --post): the gates of a converter change
 // thousands of times a second, and nothing is armed unless named by --on.
-// --freq: the system's frequency, for a run whose ring does not say it.
+// --freq: the system's frequency, declared in the capture; without it analyze
+// measures it on the signals.
 #include <algorithm>
 #include <chrono>
 #include <cmath>

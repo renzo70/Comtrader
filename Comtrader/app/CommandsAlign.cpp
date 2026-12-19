@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "app/Frequency.hpp"
 #include "app/Helpers.hpp"
 #include "measure/Measure.hpp"
 #include "app/Project.hpp"
@@ -71,7 +72,7 @@ int align(const Args& args) {
                 const ChannelRef cr = parseRef(*project, ref);
                 const Json meta = metaFromStore(*project, cr.record);
                 const store::Column col = store::readColumn(project->signalsDir() / cr.record, meta, cr.channel);
-                const double f0 = fundamentalHz(args.value("--freq", ""), meta);
+                const double f0 = frequencyFor(args.value("--freq", ""), *project, cr.record, meta, {cr.channel}).hz;
                 const measure::Onset os = measure::onset(col.values, col.sample_rate, f0);
                 if (!os.found) throw std::runtime_error(ref + ": " + os.error);
                 const std::size_t on = os.index;
@@ -99,7 +100,7 @@ int align(const Args& args) {
             const ChannelRef rr = parseRef(*project, refs[0]);
             const Json rmeta = metaFromStore(*project, rr.record);
             const store::Column rc = store::readColumn(project->signalsDir() / rr.record, rmeta, rr.channel);
-            const double f0 = fundamentalHz(args.value("--freq", ""), rmeta);
+            const double f0 = frequencyFor(args.value("--freq", ""), *project, rr.record, rmeta, {rr.channel}).hz;
             auto offsetOf = [&](const std::string& rec) {
                 return offsets.contains(rec) ? offsets.getValue(rec)->asDouble(0.0) : 0.0;
             };

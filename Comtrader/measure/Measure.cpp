@@ -278,6 +278,95 @@ Onset faultOnset(const std::vector<double>& x, double sample_rate, double f0) {
     return os;
 }
 
+double systemFrequency(const std::vector<double>& x, double sample_rate) {
+    const double fs = sample_rate;
+    const std::size_t whole = static_cast<std::size_t>(std::max(0.0, std::floor(0.06 * fs)));
+    // the stretch: 60 ms, three cycles of 50 Hz; two of them at the least
+    const std::size_t W = std::min(whole, x.size());
+    if (!(fs >= 200.0) || static_cast<double>(W) < 0.04 * fs) return 0.0;
+    // what switches fast is averaged away: 4 kHz are more than enough here
+    const std::size_t D = std::max<std::size_t>(1, static_cast<std::size_t>(fs / 4000.0));
+    const std::size_t m = W / D;
+    const double dt = static_cast<double>(D) / fs;
+
+    // for each frequency, two columns that make the fit two products: cosine
+    // and sine, with no mean, at right angles and of length one
+    constexpr int kSteps = 121;   // 40 to 70 Hz, every quarter
+    std::vector<double> c(kSteps * m), s(kSteps * m);
+    for (int k = 0; k < kSteps; ++k) {
+        double* a = &c[static_cast<std::size_t>(k) * m];
+        double* b = &s[static_cast<std::size_t>(k) * m];
+        const double w = 2.0 * kPi * (40.0 + 0.25 * k) * dt;
+        double ma = 0.0, mb = 0.0;
+        for (std::size_t i = 0; i < m; ++i) {
+            ma += a[i] = std::cos(w * static_cast<double>(i));
+            mb += b[i] = std::sin(w * static_cast<double>(i));
+        }
+        ma /= static_cast<double>(m);
+        mb /= static_cast<double>(m);
+        double aa = 0.0, ab = 0.0, bb = 0.0;
+        for (std::size_t i = 0; i < m; ++i) {
+            a[i] -= ma;
+            b[i] -= mb;
+            aa += a[i] * a[i];
+            ab += a[i] * b[i];
+        }
+        for (std::size_t i = 0; i < m; ++i) {
+            b[i] -= ab / aa * a[i];
+            bb += b[i] * b[i];
+        }
+        for (std::size_t i = 0; i < m; ++i) {
+            a[i] /= std::sqrt(aa);
+            b[i] /= std::sqrt(bb);
+        }
+    }
+
+    std::vector<double> y(m);
+    auto at = [&](std::size_t from) {
+        double mean = 0.0, all = 0.0, best = 0.0;
+        for (std::size_t i = 0; i < m; ++i) {
+            double v = 0.0;
+            for (std::size_t d = 0; d < D; ++d) v += x[from + i * D + d];
+            mean += y[i] = v / static_cast<double>(D);
+        }
+        mean /= static_cast<double>(m);
+        for (double& v : y) {
+            v -= mean;
+            all += v * v;
+        }
+        // (a level's rounding is not a signal)
+        if (!(all > 1e-12 * mean * mean * static_cast<double>(m))) return 0.0;
+        int kb = 0;
+        for (int k = 0; k < kSteps; ++k) {
+            const double* a = &c[static_cast<std::size_t>(k) * m];
+            const double* b = &s[static_cast<std::size_t>(k) * m];
+            double pa = 0.0, pb = 0.0;
+            for (std::size_t i = 0; i < m; ++i) {
+                pa += y[i] * a[i];
+                pb += y[i] * b[i];
+            }
+            const double e = pa * pa + pb * pb;
+            if (e > best) {
+                best = e;
+                kb = k;
+            }
+        }
+        if (!(best >= 0.97 * all)) return 0.0;
+        const double f = 40.0 + 0.25 * kb;
+        return std::abs(f - 50.0) <= 2.5 ? 50.0 : std::abs(f - 60.0) <= 3.0 ? 60.0 : 0.0;
+    };
+
+    const std::size_t last = x.size() - W;
+    if (last < W / 2) return at(0);   // no room for a second look
+    // a long record that shows none is not read whole: forty places of it
+    const std::size_t hop = std::max(W / 2, last / 40);
+    for (std::size_t from = 0; from + W / 2 <= last; from += hop) {
+        const double f = at(from);
+        if (f > 0.0 && at(from + W / 2) == f) return f;
+    }
+    return 0.0;
+}
+
 std::vector<std::pair<double, double>> flows(const std::vector<double>& x, double sample_rate,
                                              double f0, double level) {
     const double fs = sample_rate;

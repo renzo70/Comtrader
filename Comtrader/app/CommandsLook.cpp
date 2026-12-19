@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "app/Channels.hpp"
+#include "app/Frequency.hpp"
 #include "app/Helpers.hpp"
 #include "measure/Measure.hpp"
 #include "app/FileMode.hpp"
@@ -135,10 +136,11 @@ int look(const Args& args) {
                 RecFacts& F = facts[rec];
                 const double off = recordOffset(*project, rec);
                 F.trig = triggerOffset(meta, F.has_trig) + off;
-                // the system's frequency: the record's, or --freq; without it no
-                // onset, no RMS and no page of the fault (a .pl4 does not say it)
+                // the system's frequency: --freq, the record's, or what all its
+                // voltages show; without one (two systems in the record) no
+                // onset, no RMS and no page of the fault
                 double f0 = 0.0;
-                try { f0 = fundamentalHz(args.value("--freq", ""), meta); } catch (const std::exception&) {}
+                try { f0 = frequencyFor(args.value("--freq", ""), *project, rec, meta, {}).hz; } catch (const std::exception&) {}
                 F.f0 = f0;
                 static const char* dashes[] = {"", "dashed", "dotted"};
                 struct Ch { std::string name, unit; double idx, peak, mean; };
@@ -368,7 +370,7 @@ int look(const Args& args) {
                 const std::string sfx = multi ? " " + rec : "";
                 if (const std::string dv = metaFromStore(*project, rec).getString("device", ""); !dv.empty())
                     fact("device" + sfx, dv);
-                if (F.f0 <= 0.0) fact("frequency" + sfx, "not in the record: --freq 50|60 for the RMS and the fault");
+                if (F.f0 <= 0.0) fact("frequency" + sfx, "not one, or not clear: --freq 50|60 for the RMS and the fault");
                 else fact("onset" + sfx, F.has_onset ? num(F.onset, "%.4f") + " s (" + F.onset_ch + ")" : "none found");
                 if (F.has_trig) fact("trigger" + sfx, num(F.trig, "%.4f") + " s");
                 if (!F.moving.empty()) fact("digitals" + sfx, std::to_string(F.shown.size()) + " of " + std::to_string(F.moving.size()) +
@@ -496,7 +498,7 @@ int look(const Args& args) {
                 if (!json) {
                     const std::string sfx = multi ? rec + ": " : "";
                     std::cout << "  " << sfx;
-                    if (F.f0 <= 0.0) std::cout << "no frequency in the record: --freq 50|60 for the RMS and the fault";
+                    if (F.f0 <= 0.0) std::cout << "no one frequency in the record: --freq 50|60 for the RMS and the fault";
                     else if (F.has_onset) std::cout << "onset " << num(F.onset, "%.4f") << " s (" << F.onset_ch << ")";
                     else std::cout << "onset none found";
                     if (F.has_trig) std::cout << ", trigger " << num(F.trig, "%.4f") << " s";

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "app/Findings.hpp"
+#include "app/Frequency.hpp"
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
 #include "measure/Measure.hpp"
@@ -173,7 +174,7 @@ int runPhasorSeries(const Args& args, Project& project) {
         if (cr.record.empty()) throw std::runtime_error("no active record for: " + ref);
         const Json meta = metaFromStore(project, cr.record);
         const store::Column col = readColumnProj(project, cr.record, meta, cr.channel);
-        const double f0 = fundamentalHz(args.value("--freq", ""), meta);
+        const double f0 = frequencyFor(args.value("--freq", ""), project, cr.record, meta, {cr.channel}).hz;
         f0_out = f0;
         std::size_t i0 = 0, i1 = col.values.size();
         resolveRange(args, project, col, i0, i1);
@@ -713,7 +714,8 @@ int impedance(const Args& args) {
 
         // the six phasor series, on one grid, in volts and amperes (peak)
         std::string record;
-        double f0 = 50.0;
+        double f0 = 0.0;
+        Frequency freq;
         std::vector<std::vector<Complex>> ph(6);
         std::vector<double> times;
         double dt = 0.0;
@@ -725,7 +727,15 @@ int impedance(const Args& args) {
             if (cr.record != record) throw std::runtime_error("the six channels must be of one record");
             const Json meta = metaFromStore(*project, cr.record);
             const store::Column col = readColumnProj(*project, cr.record, meta, cr.channel);
-            f0 = fundamentalHz(args.value("--freq", ""), meta);
+            if (k == 0) {
+                std::vector<std::string> six;
+                for (int q = 0; q < 6; ++q) {
+                    const ChannelRef r = parseRef(*project, q < 3 ? vrefs[q] : irefs[q - 3]);
+                    if (r.record == record) six.push_back(r.channel);
+                }
+                freq = frequencyFor(args.value("--freq", ""), *project, record, meta, six);
+                f0 = freq.hz;
+            }
             std::size_t i0 = 0, i1 = col.values.size();
             resolveRange(args, *project, col, i0, i1);
             const std::size_t N = static_cast<std::size_t>(std::lround(col.sample_rate / f0));
@@ -844,6 +854,7 @@ int impedance(const Args& args) {
                 Json r = cli::ok();
                 r.put("record", record); r.put("loop", loop); r.put("t", times[best]);
                 r.put("m", zz.real());
+                freq.put(r);
                 if (json) return cli::emit(r, true);
                 char b[160];
                 std::snprintf(b, sizeof b, "%s m%s: %.4g ohm%s (t=%g)\n", record.c_str(), loop.c_str(),
@@ -859,6 +870,7 @@ int impedance(const Args& args) {
             r.put("x", zz.imag());
             r.put("mag", std::abs(zz));
             r.put("ang", std::arg(zz) * 180.0 / kPi);
+            freq.put(r);
             if (json) return cli::emit(r, true);
             char b[160];
             std::snprintf(b, sizeof b, "%s Z%s: %.4g %+.4gj ohm = %.4g ohm @ %.4g deg (t=%g)\n",
@@ -914,6 +926,7 @@ int impedance(const Args& args) {
         r.put("loop", loop);
         r.put("points", static_cast<double>(n));
         r.put("series", toArray(names));
+        freq.put(r);
         if (json) return cli::emit(r, true);
         std::cout << "impedance " << record << (mho ? " m" : " Z") << loop << ": " << n << " points -> ";
         for (std::size_t k = 0; k < names.size(); ++k) std::cout << (k ? "," : "") << names[k];
@@ -954,7 +967,8 @@ int phasor(const Args& args) {
             const Json& meta = cache[cr.record];
             const store::Column col = readColumnProj(*project, cr.record, meta, cr.channel);
 
-            const double f0 = fundamentalHz(freq_arg, meta);
+            const Frequency freq = frequencyFor(freq_arg, *project, cr.record, meta, {cr.channel});
+            const double f0 = freq.hz;
             std::size_t i0 = 0, i1 = col.values.size();
             resolveRange(args, *project, col, i0, i1);
             if (!at.empty() && col.sample_rate > 0 && f0 > 0) {
@@ -973,6 +987,7 @@ int phasor(const Args& args) {
             m.put("rms", ph.rms);
             m.put("angle_deg", ph.angle_deg);
             m.put("frequency", ph.frequency);
+            freq.put(m);
             m.put("unit", col.unit);
             results.put(qualify(cr.record, cr.channel), m);
 
@@ -994,8 +1009,10 @@ int phasor(const Args& args) {
         }
         for (const auto& [name, m] : results.objectItems()) {
             std::cout << name << ": " << m.getDouble("rms") << " " << m.getString("unit")
-                      << " @ " << m.getDouble("angle_deg") << " deg (f=" << m.getDouble("frequency")
-                      << ")\n";
+                      << " @ " << m.getDouble("angle_deg") << " deg (f=" << m.getDouble("frequency");
+            if (const std::string on = m.getString("frequency_measured_on", ""); !on.empty())
+                std::cout << ", measured on " << (name.size() > on.size() && name.compare(name.size() - on.size(), on.size(), on) == 0 ? "it" : on);
+            std::cout << ")\n";
         }
         return 0;
     } catch (const std::exception& ex) {

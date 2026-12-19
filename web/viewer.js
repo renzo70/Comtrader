@@ -158,6 +158,8 @@
       }
     }
     if (rec.analyses.length > 0) rec.analysis = rec.analyses[0].a;
+    // its frequency, as the analysis measured it on the signals
+    if (!rec.f0 && rec.analysis) rec.f0 = rec.analysis.frequency || 0;
     const a = rec.analysis;
     if (a && a.frequency) rec.f0 = a.frequency;
     const addSet = (kind, ch, main) => {
@@ -782,10 +784,12 @@
       }
       if (rec.analyses.length === 0 && rec.said) facts.appendChild(h('div', { text: rec.said }));
       if (!rec.meta.line_frequency) {
-        // a record that does not say its frequency (a simulation's): given here
+        // a record that does not say its frequency (a simulation's): the one
+        // measured on its signals, or the one given here
+        const on = !S.freq.get(rec.name) && rec.analysis && rec.analysis.frequency_measured_on;
         const pick = h('div', { class: 'pick' }, 'frequency ');
         for (const f of [50, 60]) {
-          pick.appendChild(h('button', { type: 'button', 'aria-pressed': S.freq.get(rec.name) === f ? 'true' : 'false', text: f + ' Hz', onclick: () => {
+          pick.appendChild(h('button', { type: 'button', 'aria-pressed': (S.freq.get(rec.name) || (on ? rec.f0 : 0)) === f ? 'true' : 'false', text: f + ' Hz', onclick: () => {
             S.freq.set(rec.name, f);
             if (rec.live) { rec.f0 = f; renderSide(); return; }   // (it goes with the stretch when it is frozen)
             S.ct.forget();
@@ -797,6 +801,7 @@
             askPhasors();
           } }));
         }
+        if (on) pick.title = 'measured on ' + on;
         facts.appendChild(pick);
       }
       box.appendChild(facts);

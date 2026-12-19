@@ -414,8 +414,16 @@ read-only y aceptan `--save` (§10).
 **Tier 1 — escalares por señal:**
 - `stats` — `min, max, mean, rms, abs_max, p2p, argmax_t, argmin_t` (tiempos en t de proyecto).
 - `phasor` — magnitud y ángulo del fundamental (DFT de 1 ciclo); `--at t`, `--harmonic h`
-  (ventana de ciclos enteros de la fundamental). La frecuencia es la del registro (`line_frequency`) o `--freq`;
-  sin ninguna de las dos es un error, no 50 Hz.
+  (ventana de ciclos enteros de la fundamental). La frecuencia es `--freq`, la que el registro
+  declara (`line_frequency`) o, sin ninguna de las dos, la que se mide (abajo).
+- **La frecuencia es de un lugar, no del registro** (2026-12-19): los dos lados de un enlace de
+  continua pueden estar a 50 y a 60 Hz en la misma corrida. Si el registro no la declara, cada comando
+  la mide en las señales que usa (`measure::systemFrequency`: un seno ajustado a tres ciclos, desde el
+  principio, hasta dos tramos seguidos que coincidan) y dice en cuál: `50 Hz (measured on B2.a.v)`,
+  `frequency_measured_on`. Da 50 o 60, o nada: nunca una suposición. Un canal que no la muestra (una
+  corriente nula, una continua) toma la de las tensiones del registro si todas coinciden; si no, se
+  pide `--freq`. Tensiones de un lado con corrientes del otro se rechazan. `intervals` de un estado
+  (0 o 1) no la usa.
 - `freq` — frecuencia medida (cruces por cero / DFT).
 - `timing` — por digital: `first_rising/falling`, nº de cambios, ancho de pulso, tiempo activo.
 - `interval` — Δt entre dos eventos (p.ej. inception → trip: tiempo de operación).
@@ -491,7 +499,8 @@ read-only y aceptan `--save` (§10).
   - **Inicio de la falla:** el más temprano de los inicios de cada corriente (`measure::onset`, el de
     `align --by onset`) que el cambio confirma: dentro de un ciclo, x(n) − x(n − ciclo) llega a un quinto
     de su máximo en el registro (descarta una deriva o un pico aislado). Sin corrientes, las tensiones.
-    Sin frecuencia (un .pl4): ni inicio, ni RMS, ni segunda página, y lo dice (`--freq`).
+    Sin una sola frecuencia (dos sistemas, o ninguna clara): ni inicio, ni RMS, ni segunda página, y lo
+    dice (`--freq`).
   - **Segunda página, la falla:** de 3 ciclos antes del inicio a 10 después (FILE.fault.png), dentro
     del registro. No con `--window`.
   - **PDF o SVG** con `-o X.pdf|.svg` (vectorial, para acercarse en un visor): X.pdf y X.fault.pdf.
@@ -784,8 +793,8 @@ JavaScript, ni bibliotecas de terceros en la página.
 - **El alto es de los paneles** (2026-12-19): se reparten el de la ventana según su peso; solo hay
   desplazamiento si alguno bajaría de 60 px. La tabla está apagada al abrir (*Table*) y va en una
   columna a la derecha.
-- **Un registro que no dice su frecuencia** (un `.pl4`): la página la pregunta (50 / 60 Hz) y
-  la pasa a `analyze` y `phasor` como `--freq`.
+- **Un registro que no dice su frecuencia** (un `.pl4`): la página muestra la medida
+  (50 / 60 Hz) y deja cambiarla; la elegida va a `analyze` y `phasor` como `--freq`.
 - **Interacción.** Rueda: acerca sobre el puntero. Arrastrar: mueve la ventana; con mayúscula,
   acerca a la franja marcada. Doble clic o `f`: todo el registro. Botón *Fault*: la falla con
   su margen. Clic: cursor A; mayúscula-clic: cursor B; ambos caen siempre sobre una muestra.
@@ -1049,8 +1058,8 @@ una. `--hold` (por defecto `--post`) es el tiempo muerto tras un disparo. Nada s
 `--on` nombra el canal, porque las compuertas de un convertidor cambian miles de veces por
 segundo. Si la corrida aún no empezó, o el anillo es de una que ya terminó, espera la siguiente;
 termina sin captura si la corrida que vio terminar no disparó, o con `--timeout S` sin disparo.
-`--freq`: la frecuencia del sistema, para una corrida cuyo anillo no la dice (`analyze` la
-necesita). Sobre la captura sirven todos los comandos: `analyze`, `phasor`, `sequence`, `stats`,
+`--freq`: la frecuencia del sistema, si se quiere declarar en la captura; sin ella,
+`analyze` la mide. Sobre la captura sirven todos los comandos: `analyze`, `phasor`, `sequence`, `stats`,
 `compare` contra `ctp run` del mismo cambio, `plot`, `note`; para un escalón, `comtrader step`
 (subida, sobrepaso, asentamiento; aún no existe).
 
@@ -1117,9 +1126,9 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   se llama igual en el store, en el COMTRADE y en Comtrader (`M.a.v` → `r.M.a.v`). Los campos
   propios de COMTRADE llevan lo demás: `ch_id` = el nombre (`M.a.v`), `ph` = la fase (`A`),
   `ccbm` = la barra o el elemento (`M`), `uu` = la unidad (`V`), y `station_name` = el caso.
-- **Frecuencia:** la del registro (`line_frequency`), o `--freq 50|60`; nunca un valor por
-  defecto (el `.cfg` la declara y todo lector la toma como la fundamental). Un store la
-  lleva cuando el caso arranca en régimen permanente; si arranca de cero, se pasa `--freq`.
+- **Frecuencia:** la del registro (`line_frequency`), `--freq 50|60`, o la que muestran
+  todas sus tensiones; nunca un valor por defecto (el `.cfg` la declara y todo lector la toma como la
+  fundamental, y hay lugar para una sola: con dos sistemas se pide `--freq`).
 - El lector acepta los cuatro tipos de `.dat` (ASCII, BINARY, BINARY32, FLOAT32) con fin de
   línea CR LF o LF: todo lo que el writer emite se relee igual.
 - Combinar señales de distinta tasa en un COMTRADE requiere grilla común (`resample`); derivadas

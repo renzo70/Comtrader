@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/Frequency.hpp"
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
 #include "measure/Measure.hpp"
@@ -540,7 +541,7 @@ int plot(const Args& args) {
                         if (tf != "rms") throw std::runtime_error("transform \"" + tf + "\": \"rms\" is the one there is");
                         // the signal's "freq" when the record does not say it (a .pl4)
                         const double f0 = sj.getDouble("freq", 0.0) > 0.0 ? sj.getDouble("freq", 0.0)
-                                                                           : fundamentalHz("", metaOf(rec));
+                                                                           : frequencyFor("", *project, rec, metaOf(rec), {ch}).hz;
                         const std::size_t N = f0 > 0 && t.col.sample_rate > 0
                                                   ? static_cast<std::size_t>(std::lround(t.col.sample_rate / f0)) : 0;
                         if (N < 2 || t.col.values.size() < N)
@@ -723,7 +724,7 @@ int plot(const Args& args) {
                     } else if (const std::string ref = it.getString("phasor", ""); !ref.empty()) {
                         const ChannelRef r = parseRef(*project, ref);
                         const store::Column col = readColumnProj(*project, r.record, metaOf(r.record), r.channel);
-                        const double f0 = fundamentalHz("", metaOf(r.record));
+                        const double f0 = frequencyFor("", *project, r.record, metaOf(r.record), {r.channel}).hz;
                         const std::size_t N = static_cast<std::size_t>(std::lround(col.sample_rate / f0));
                         const double pos = (at - col.start) * col.sample_rate;
                         const std::size_t i1 = static_cast<std::size_t>(std::clamp(std::lround(pos) + 1, 0L,

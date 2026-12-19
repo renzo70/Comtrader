@@ -15,6 +15,7 @@
 #include "app/Channels.hpp"
 #include "app/FileMode.hpp"
 #include "app/Findings.hpp"
+#include "app/Frequency.hpp"
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
 #include "measure/Fault.hpp"
@@ -142,7 +143,6 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
     Result out;
     storeEveryChannel(project, rec);
     const Json meta = metaFromStore(*project, rec);
-    const double f0 = fundamentalHz(args.value("--freq", ""), meta);
     const double off = recordOffset(*project, rec);
 
     // ---- the channels: given, or the set of each kind where most happens
@@ -209,6 +209,14 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
         throw std::runtime_error("no three voltages or currents found by their names: say which with --v VA,VB,VC "
                                  "--i IA,IB,IC (comtrader channels " + app::recordArg(rec) + " lists them)");
     }
+
+    // ---- the frequency of this place
+    std::vector<std::string> place;
+    for (const auto* set : {&vch, &ich})
+        for (const std::string& c : *set)
+            for (const std::string& t : store::sumTerms(meta, c)) if (!t.empty()) place.push_back(t);
+    const Frequency freq = frequencyFor(args.value("--freq", ""), *project, rec, meta, place);
+    const double f0 = freq.hz;
 
     // ---- their samples, on one time base, in the window
     std::array<store::Column, 6> col;
@@ -297,6 +305,7 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
     const std::string vunit = has_v ? col[0].unit : "", iunit = has_i ? col[3].unit : "";
     Json& j = out.j;
     j.put("frequency", f0);
+    freq.put(j);
     j.put("sample_rate", fs);
     Json jch = Json::object();
     if (has_v) jch.put("v", toArray({vch[0], vch[1], vch[2]}));
@@ -324,7 +333,7 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
         j.put("window", w);
     }
     {
-        std::string head = rec + "   " + fmt("%g", f0) + " Hz, sampled at " + fmt("%g", fs) + " Hz";
+        std::string head = rec + "   " + freq.said() + ", sampled at " + fmt("%g", fs) + " Hz";
         if (has_v) head += "   voltages " + vch[0] + " " + vch[1] + " " + vch[2];
         if (has_i) head += "   currents " + ich[0] + " " + ich[1] + " " + ich[2];
         if (!par_name.empty()) head += "   parallel line's residual " + par_name;

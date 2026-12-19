@@ -26,11 +26,10 @@ out=$("$ct" analyze "$ex/2-two-records/sel421_ab_1705.cfg" "$ex/2-two-records/se
 [ "$(echo "$out" | grep -o '"ground":false' | wc -l)" -eq 2 ] || fail "no ground" "$out"
 [ "$(echo "$out" | grep -o '"loop":{"name":"ab"' | wc -l)" -eq 2 ] || fail "loop ab" "$out"
 
-# an ATP run does not say its frequency; with it, the voltages of the
-# currents' own bus are taken
-if "$ct" analyze "$ex/3-pl4/psrc074.pl4" >/dev/null 2>err.txt; then fail "pl4 with no --freq should fail" ""; fi
-grep -q 'give --freq' err.txt || fail "pl4 message" "$(cat err.txt)"
-rm -f err.txt
+# an ATP run does not say its frequency: its voltages show it; the voltages of
+# the currents' own bus are taken
+out=$("$ct" analyze "$ex/3-pl4/psrc074.pl4" --json)
+echo "$out" | grep -q '"frequency":60,"frequency_measured_on":"V_BUS1A"' || fail "pl4 frequency" "$out"
 out=$("$ct" analyze "$ex/3-pl4/psrc074.pl4" --freq 60 --json)
 echo "$out" | grep -q '"type":"AG"' || fail "pl4 type" "$out"
 echo "$out" | grep -q '"v":\["V_BUS1A","V_BUS1B","V_BUS1C"\]' || fail "pl4 voltages of BUS1" "$out"
