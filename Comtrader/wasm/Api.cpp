@@ -329,5 +329,8 @@ EMSCRIPTEN_KEEPALIVE const unsigned char* ct_view_frame(const char* json) {
 EMSCRIPTEN_KEEPALIVE int ct_view_width(void) { return scope().width(); }
 EMSCRIPTEN_KEEPALIVE int ct_view_height(void) { return scope().height(); }
 EMSCRIPTEN_KEEPALIVE const char* ct_view_geometry(void) { return scope().geometry().c_str(); }
+// a converter's leg shown, at an instant: out[0] its duty, out[1] its
+// switching frequency, out[2] its state (measure/Pwm.hpp)
+EMSCRIPTEN_KEEPALIVE int ct_view_leg(int panel, int leg, double t, double* out) { return scope().leg(panel, leg, t, out) ? 1 : 0; }
 
 }  // extern "C"

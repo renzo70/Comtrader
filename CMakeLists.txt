@@ -14,7 +14,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # The web build (emcmake cmake ...): C++ exceptions as WebAssembly's own, in
 # every object and at the link.
 if(EMSCRIPTEN)
-    add_compile_options(-fwasm-exceptions)
+    add_compile_options(-fwasm-exceptions -msimd128)     # (and its vector instructions: the plot's pixels)
     add_link_options(-fwasm-exceptions)
 endif()
 
@@ -27,6 +27,7 @@ add_library(comtrader_lib STATIC
         Comtrader/measure/Measure.cpp
         Comtrader/measure/Fault.cpp
         Comtrader/measure/Envelope.cpp
+        Comtrader/measure/Pwm.cpp
         # Reused core (parser), headless-safe (no drawing)
         Comtrader/core/Comtrade.cpp
         Comtrader/core/cfg_analog.cpp

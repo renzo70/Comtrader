@@ -8,7 +8,7 @@ namespace measure {
 
 // The least and the greatest of a signal over equal stretches of it: what a
 // screen shows of a million samples in a thousand columns. Built once over
-// the samples (the minima and maxima of blocks of 16, of 256, ... of them),
+// the samples (the minima and maxima of blocks of 8, of 64, ... of them),
 // then asked for any stretch at the cost of the columns, not of the samples.
 // The answers are exact: the same as going over every sample.
 class Envelope {
@@ -34,14 +34,14 @@ public:
     void columns(double a, double b, std::size_t n, float* out) const;
 
 private:
-    static constexpr std::size_t kStep = 16;
+    static constexpr std::size_t kStep = 8;
     struct Level {
         std::size_t block = 0;          // samples in one block of this level
         std::vector<double> lo, hi;     // of each whole block
     };
     const double* x_ = nullptr;
     std::size_t n_ = 0;
-    std::vector<Level> levels_;         // blocks of 16, 256, ...
+    std::vector<Level> levels_;         // blocks of 8, 64, ...
 };
 
 }  // namespace measure

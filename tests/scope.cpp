@@ -8,6 +8,7 @@
 
 #include "core/Json.hpp"
 #include "draw/Embedded.hpp"
+#include "measure/Pwm.hpp"
 #include "view/Scope.hpp"
 
 static int fails = 0;
@@ -69,6 +70,40 @@ int main() {
         s.scene(std::string("{\"records\":[{\"name\":\"r\",\"marks\":[]}],\"panels\":[{\"kind\":\"digital\",\"rec\":0,\"rows\":[{\"name\":\"") + name +
                 "\",\"has\":true,\"initial\":0,\"tr\":[[0.1,1]]}]}]}");
         CHECK(s.frame("{\"W\":900,\"H\":300,\"dpr\":1,\"view\":[0,1]}", cols, draw::embeddedFonts()));
+    }
+    // a converter's leg: 10 kHz, a duty of 0.5 + 0.4 sin(2 pi 50 t), a dead
+    // time of 2 us, blocked from 0.06 s to 0.07 s
+    {
+        const double T = 1e-4, dead = 2e-6, pi = std::acos(-1.0);
+        measure::Transitions up, dn;
+        auto want = [&](double t) { return 0.5 + 0.4 * std::sin(2 * pi * 50 * t); };
+        for (int k = 0; k < 1000; ++k) {
+            const double t = k * T;
+            if (t >= 0.06 - T / 2 && t < 0.07 - T / 2) continue;
+            const double w = want(t + T / 2) * T;       // up in the middle of the period
+            dn.push_back({t, 1});
+            dn.push_back({t + (T - w) / 2 - dead / 2, 0});
+            up.push_back({t + (T - w) / 2 + dead / 2, 1});
+            up.push_back({t + (T + w) / 2 - dead / 2, 0});
+            dn.push_back({t + (T + w) / 2 + dead / 2, 1});
+            dn.push_back({t + T - 1e-9, 0});
+        }
+        CHECK(std::abs(measure::pwmPeriod(up) - T) < 2e-5);
+        CHECK(measure::pwmPeriod({{0.1, 1}, {0.2, 0}}) == 0);        // a relay's contact
+        const measure::Leg leg(0, up, 0, &dn, 0, 0.1);
+        double worst = 0;
+        for (double t = 0.001; t < 0.099; t += 3.7e-5) {
+            if (t > 0.0597 && t < 0.0703) continue;
+            worst = std::max(worst, std::abs(leg.duty(t) - want(t)));
+        }
+        CHECK(worst < 0.03);
+        CHECK(std::isnan(leg.duty(0.065)) && leg.at(0.065) == measure::Leg::None);
+        CHECK(std::abs(leg.frequency(0.03) - 1e4) < 300 && leg.frequency(0.065) == 0);
+        CHECK(leg.at(0.03 + T / 2) == measure::Leg::Up && leg.at(0.03 + 5e-7) == measure::Leg::Dn);
+        const auto legs = measure::pwmLegs({{"CB.a.closed", 0}, {"inv.a.dn.closed", T}, {"inv.a.up.closed", T}, {"inv.b.up.closed", T}, {"inv.b.dn.closed", 0}, {"chop.closed", T}, {"S_UP", T}});
+        CHECK(legs.size() == 4);
+        CHECK(legs.size() == 4 && legs[0].name == "S_UP" && legs[1].name == "chop" && legs[1].dn.empty() && legs[2].name == "inv.a" &&
+              legs[2].group == "inv" && legs[2].up == "inv.a.up.closed" && legs[2].dn == "inv.a.dn.closed" && legs[3].dn == "inv.b.dn.closed");
     }
     if (fails) { std::printf("%d failure(s)\n", fails); return 1; }
     std::printf("scope: panels share the height, pulses keep their height  ok\n");

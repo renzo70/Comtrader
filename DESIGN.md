@@ -823,6 +823,33 @@ JavaScript, ni bibliotecas de terceros en la página.
   de muestras × 6 canales tardan ~18 s en la página y ~27 s en el nativo de depuración; después
   cada comando es inmediato (el store ya escrito no se vuelve a leer del archivo).
 
+**El PWM no es un digital de relé** (2026-12-19). Las filas de barras se pensaron para contactos: pocos
+cambios, y lo que importa es cuándo. Una válvula que conmuta miles de veces por segundo sale ahí como
+una barra maciza. Se dibuja por pierna, un panel por convertidor (`measure/Pwm`):
+- **De lejos**, el ciclo de trabajo de cada pierna en el período alrededor de cada instante: la
+  moduladora, con la saturación a la vista y un hueco donde está bloqueada.
+- **De cerca** (más de 14 píxeles por período), la onda de cada pierna: alta con `up` cerrado, baja con
+  `dn`, en el medio con ninguno; en rojo, los dos cerrados por más de un par de pasos.
+- Es PWM lo que cambia 40 veces o más, a 200 Hz o más; las piernas se forman por el nombre (`up`/`dn`,
+  `top`/`bot`, `hi`/`lo`…). `events --json` las da en `pwm`. **[abierto]** que CTP declare las piernas en
+  el registro, en vez de deducirlas; y lo mismo en `look` y `plot`.
+- El `K.closed` de CTP es la *conducción* de la válvula, diodo incluido, no la orden de su compuerta:
+  el tiempo muerto no se ve en él.
+
+**El zoom vertical** (2026-12-19) es de un panel; el del tiempo, de todos: voltios y amperios no
+comparten escala. Sin modos ni botones: shift y arrastrar elige un tramo de tiempo, y si el arrastre
+también sube o baja (más de 12 píxeles) es una caja; la rueda y el arrastre sobre los números del eje
+cambian ese panel; doble clic en el eje le devuelve su escala, y en el gráfico (o `f`), todo. Un panel
+así lo dice en una esquina, para que no se lea mal una amplitud, y manda sobre *Scale to the window*.
+Digitales y PWM no lo tienen: su escala es fija.
+
+**La fluidez** (2026-12-19). La meta es 60 cuadros por segundo moviendo el registro entero. El costo
+no depende de las muestras sino de los píxeles, y ahí se atacó: las barras por columna se pintan de a
+16 píxeles, la cuadrícula y las ondas cuadradas como rectángulos (no como una figura del tamaño del
+panel), los mínimos y máximos en bloques de 8, e instrucciones vectoriales (`-msimd128`). En una
+pantalla de muchos píxeles, si el equipo no alcanza, *mientras la ventana se mueve* se dibuja con la
+mitad a lo ancho y al soltarla se dibuja entera; el que alcanza no lo nota.
+
 ### 14.2 El motor en la página (WebAssembly)
 
 **[hecho 2026-12-15]** Con Emscripten, la biblioteca y los comandos se compilan a un solo

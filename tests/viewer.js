@@ -153,6 +153,35 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
     await wait(100);
     const v4 = await S('[S.view, S.extent]');
     check(v4[0][0] === v4[1][0] && v4[0][1] === v4[1][1], 'f: the whole record');
+
+    // the height: a box (shift and a drag up or down too) is the time of all and the scale of its panel
+    const lims = () => S('S.panels.filter(p => p.kind === "analog").map(p => [p.lo, p.hi])');
+    const full = await lims(), P = g.panels[1], yv = (v, l) => box[1] + P[0] + P[1] * (1 - (v - l[0]) / (l[1] - l[0]));
+    const want = [full[1][1] * 0.25, full[1][1] * 0.75];
+    await b.shiftDrag(X(0.12, v4[1]), yv(want[1], full[1]), X(0.18, v4[1]), yv(want[0], full[1]));
+    await wait(200);
+    const l1 = await lims(), v5 = await S('S.view'), px = (full[1][1] - full[1][0]) / P[1] * 1.5;
+    check(Math.abs(v5[0] - 0.12) < 0.002 && Math.abs(v5[1] - 0.18) < 0.002 && Math.abs(l1[1][0] - want[0]) < px && Math.abs(l1[1][1] - want[1]) < px && l1[0].join() === full[0].join(),
+          'a box: its time for all, its height for its panel only: ' + l1[1].map(Math.round));
+    await shot('box');
+    const ax = box[0] + 30;
+    await b.wheel(ax, yv((want[0] + want[1]) / 2, want), 400);
+    await wait(200);
+    const l2 = await lims(), v6 = await S('S.view');
+    check(l2[1][1] - l2[1][0] > 1.5 * (l1[1][1] - l1[1][0]) && v6.join() === v5.join(), 'the wheel on an axis: that scale, and no time');
+    await b.drag(ax, box[1] + P[0] + P[1] / 2, ax, box[1] + P[0] + P[1] / 2 + 40);
+    await wait(200);
+    const l3 = await lims();
+    check(Math.abs((l3[1][0] - l2[1][0]) - 40 / P[1] * (l2[1][1] - l2[1][0])) < px && (await S('S.A')) !== null, 'a drag on an axis moves it');
+    const at2 = { type: 'pointerMove', x: Math.round(ax), y: Math.round(box[1] + P[0] + P[1] / 2) }, dn = { type: 'pointerDown', button: 0 }, upp = { type: 'pointerUp', button: 0 };
+    await b.pointer([at2, dn, upp, dn, upp]);
+    await wait(200);
+    check((await lims()).join() === full.join() && (await S('S.view')).join() === v5.join(), 'a double click on the axis: its own scale again');
+    await b.shiftDrag(X(0.12, v4[1]), box[1] + P[0] + P[1] / 2, X(0.18, v4[1]), box[1] + P[0] + P[1] / 2 + 5);
+    await wait(200);
+    check((await S('S.held.size')) === 0, 'a drag that goes only along: time alone');
+    await b.keys(['f']);
+    await wait(100);
     await shot('zoom');
 
     // a channel taken off and put on in the side

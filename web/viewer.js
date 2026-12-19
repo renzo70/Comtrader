@@ -72,6 +72,7 @@
     hover: null,       // time under the pointer
     A: null, B: null,  // the cursors
     autoY: false,
+    held: new Map(),   // the scales set by hand: a panel's key -> [lo, hi]
     colors: null,
     geom: null,        // the last layout
     freq: new Map(),   // record -> the frequency given here, for one that does not say its own
@@ -117,6 +118,9 @@
   }
 
   // What the page knows of a record, asked of the engine once.
+  // The converter's leg a digital is a switch of, or undefined: it is drawn
+  // as a modulation, not among the contacts.
+  const legOf = (rec, ch) => rec.pwm.find((l) => l.up === ch || l.dn === ch);
   function loadRecord(name) {
     const ct = S.ct;
     const root = ct.m.FS.cwd();
@@ -129,11 +133,11 @@
       units: {},
       f0: meta.line_frequency || 0,
       events: {}, analysis: null, analyses: [], sets: [], cols: new Map(),
-      shownA: new Set(), shownD: new Set(), t0: 0, t1: 0, said: '',
+      shownA: new Set(), shownD: new Set(), pwm: [], shownP: new Set(), t0: 0, t1: 0, said: '',
     };
     for (const ch of rec.analog) rec.units[ch] = (meta.analog && meta.analog[ch] && meta.analog[ch].unit) || '';
     if (rec.digital.length > 0) {
-      try { rec.events = ct.ask(['events', name]).channels || {}; } catch (e) { rec.said = e.message; }
+      try { const ev = ct.ask(['events', name]); rec.events = ev.channels || {}; rec.pwm = ev.pwm || []; } catch (e) { rec.said = e.message; }
     }
     // the fault, if the record holds one: its channels are the first shown
     const given = S.freq.get(name) ? ['--freq', String(S.freq.get(name))] : [];
@@ -169,7 +173,7 @@
     if (rec.shownA.size === 0) for (const ch of rec.analog.slice(0, 6)) rec.shownA.add(ch);
     // the digitals that change, the ones the analysis names first
     const named = a && a.digitals ? a.digitals.map((d) => d.name) : [];
-    rec.changing = Object.keys(rec.events).filter((n) => rec.events[n].transitions.length > 0);
+    rec.changing = Object.keys(rec.events).filter((n) => rec.events[n].transitions.length > 0 && !legOf(rec, n));
     rec.changing.sort((p, q) => {
       const ip = named.indexOf(p), iq = named.indexOf(q);
       if ((ip >= 0) !== (iq >= 0)) return ip >= 0 ? -1 : 1;
@@ -177,6 +181,7 @@
       return rec.events[p].transitions[0][0] - rec.events[q].transitions[0][0];
     });
     for (const n of rec.changing.slice(0, 8)) rec.shownD.add(n);
+    for (const l of rec.pwm.slice(0, 6)) rec.shownP.add(l.name);
     layoutShow(rec);
     // its stretch of time, from a channel (or, with none, from the header)
     let t0 = Infinity, t1 = -Infinity;
@@ -302,15 +307,18 @@
   // What a record shows at first under a layout: what the layout names of it.
   function layoutShow(rec) {
     if (!S.layout) return;
-    const a = new Set(), d = new Set();
+    const a = new Set(), d = new Set(), legs = new Set();
     let digital = false;
     for (const ax of S.layout) {
       if (ax.digital) digital = true;
       for (const g of ax.signals)
-        for (const r of layoutRefs(rec, g, ax.digital ? rec.digital : rec.analog)) (ax.digital ? d : a).add(r.ch);
+        for (const r of layoutRefs(rec, g, ax.digital ? rec.digital : rec.analog)) {
+          const leg = ax.digital && legOf(rec, r.ch);
+          if (leg) legs.add(leg.name); else (ax.digital ? d : a).add(r.ch);
+        }
     }
     if (a.size > 0) rec.shownA = a;
-    if (digital && !rec.live) rec.shownD = d;
+    if (digital && !rec.live) { rec.shownD = d; rec.shownP = legs; }
   }
 
   // ------------------------------------------------------------- panels
@@ -337,7 +345,7 @@
               traces.push({ rec, ch: r.ch, slot: r.slot || traces.length + 1, color: r.color, name: r.label || r.ch, k: g.gain * ax.scale });
             }
           });
-          if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: rec.units[traces[0].ch], title: ax.ylabel || rec.units[traces[0].ch] || '', name: ax.title, ylim: ax.ylim, weight: ax.weight, traces });
+          if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: rec.units[traces[0].ch], title: ax.ylabel || rec.units[traces[0].ch] || '', name: ax.title, ylim: ax.ylim, weight: ax.weight, traces, key: rec.name + '/axis ' + S.layout.indexOf(ax) });
         }
       }
       for (const set of rec.sets) {
@@ -347,7 +355,7 @@
           done.add(ch);
           traces.push({ rec, ch, slot: k + 1 });
         });
-        if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: rec.units[traces[0].ch], title: rec.units[traces[0].ch] || '', traces });
+        if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: rec.units[traces[0].ch], title: rec.units[traces[0].ch] || '', traces, key: rec.name + '/set ' + set.ch[0] });
       }
       const byUnit = new Map();
       for (const ch of rec.analog) {
@@ -362,7 +370,15 @@
           list.slice(at, at + 8).forEach((ch, k) => {
             if (rec.shownA.has(ch)) traces.push({ rec, ch, slot: k + 1 });
           });
-          if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: u, title: u || '', traces });
+          if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: u, title: u || '', traces, key: rec.name + '/' + u + ' ' + at });
+        }
+      }
+      // a converter's legs, each converter its panel
+      for (const group of new Set(rec.pwm.map((l) => l.group))) {
+        const all = rec.pwm.filter((l) => l.group === group);
+        for (let at = 0; at < all.length; at += 8) {
+          const legs = all.slice(at, at + 8).map((leg, k) => ({ leg, slot: k + 1 })).filter((x) => rec.shownP.has(x.leg.name));
+          if (legs.length > 0) panels.push({ kind: 'pwm', rec, title: group, legs });
         }
       }
       const rows = rec.changing.concat(rec.digital.filter((n) => rec.changing.indexOf(n) < 0)).filter((n) => rec.shownD.has(n));
@@ -441,6 +457,7 @@
   // gives it the scene (panels, traces, colours, marks) and each frame's
   // window, cursors and pointer, and puts the pixels it gives on the canvas.
   // What the engine draws a figure with, it draws the page with.
+  const changesText = new WeakMap();
   function sceneOf() {
     const C = S.colors, recs = [], index = new Map();
     for (const rec of S.records.values()) {
@@ -448,21 +465,38 @@
       index.set(rec, recs.length);
       recs.push({ name: rec.name, marks: marksOf(rec) });
     }
-    const panels = S.panels.map((p) => p.kind === 'analog' ? {
+    // (a digital's changes are many, and the same from one frame to the next)
+    const changes = (ev) => {
+      if (!changesText.has(ev)) changesText.set(ev, '{"has":true,"initial":' + (ev.initial ? 1 : 0) + ',"tr":[' + ev.transitions.map(([t, v]) => '[' + t + ',' + (v ? 1 : 0) + ']').join() + ']}');
+      return changesText.get(ev);
+    };
+    const panels = S.panels.map((p) => JSON.stringify(p.kind === 'analog' ? {
       kind: 'analog', rec: index.get(p.rec), title: p.title || '', name: p.name || '', weight: p.weight || 1,
       ylim: p.ylim || null, full: p.full || null, live: !!p.rec.live,
       traces: p.traces.map((tr) => ({ col: tr.col.id, color: strokeOf(tr), k: tr.k || 1, name: tr.name || tr.ch })),
     } : {
-      kind: 'digital', rec: index.get(p.rec), title: p.title || '',
-      rows: p.rows.map((name) => {
-        const ev = p.rec.events[name];
-        return ev ? { name, has: true, initial: ev.initial ? 1 : 0, tr: ev.transitions.map(([t, v]) => [t, v ? 1 : 0]) } : { name, has: false };
-      }),
-    });
+      kind: p.kind, rec: index.get(p.rec), title: p.title || '', weight: 0.6, t0: p.rec.t0, t1: p.rec.t1, dt: stepOf(p.rec),
+    }).slice(0, -1) + (p.kind === 'digital' ? ',"rows":[' + p.rows.map((name) => {
+      const ev = p.rec.events[name], n = '{"name":' + JSON.stringify(name) + ',';
+      return n + (ev ? changes(ev).slice(1) : '"has":false}');
+    }).join() + ']}' : p.kind === 'pwm' ? ',"legs":[' + p.legs.map(({ leg, slot }) => {
+      const up = p.rec.events[leg.up], dn = p.rec.events[leg.dn];
+      return '{"name":' + JSON.stringify(leg.name) + ',"color":"' + colorOf(slot) + '","up":' + changes(up) + (dn ? ',"dn":' + changes(dn) : '') + '}';
+    }).join() + ']}' : '}'));
     return JSON.stringify({
       colors: { surface: C.surface, text: C.text, text2: C.text2, grid: C.grid, line: C.line, digital: C.digital, accent: C.accent },
-      names: S.records.size > 1, records: recs, panels,
-    });
+      names: S.records.size > 1, records: recs,
+    }).slice(0, -1) + ',"panels":[' + panels.join() + ']}';
+  }
+  // the step of a record's samples, from a channel read; 0 if none is
+  function stepOf(rec) {
+    for (const c of rec.cols.values()) if (c.rate > 0) return 1 / c.rate;
+    return 0;
+  }
+  function sendScene() {
+    if (!S.colors) readColors();
+    const scene = sceneOf();
+    if (scene !== S.scene) { S.ct.scene(scene); S.scene = scene; }
   }
 
   const xOf = (t) => S.geom.x0 + (t - S.view[0]) / (S.view[1] - S.view[0]) * (S.geom.x1 - S.geom.x0);
@@ -489,20 +523,43 @@
     return out.map((m) => ({ t: m.t, label: m.what + (m.place ? ' ' + m.place : '') }));
   }
 
+  // On a screen of many pixels a computer may not draw sixty frames a second:
+  // then, only while the window of time moves, a frame has half the pixels
+  // across (never fewer than the screen's own units); a moment after it
+  // stops it is drawn in full. A computer that keeps up always draws in full.
+  const pace = {
+    cost: 0, view: '', moved: -1e9, timer: 0,
+    dpr(full, now) {
+      const view = S.view.join();
+      if (view !== this.view) {
+        // (one step is not a movement: a second within a tenth of a second is)
+        if (now - this.moved < 100) this.going = true;
+        this.view = view;
+        this.moved = now;
+      } else if (now - this.moved > 90) this.going = false;
+      if (!this.going || full < 1.5 || this.cost < 11) return full;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => { this.going = false; redraw(); }, 110);
+      return Math.max(1, full / 2);
+    },
+    took(full, ms) { if (full && this.going) this.cost = this.cost ? 0.7 * this.cost + 0.3 * ms : ms; },
+  };
+
   function draw() {
     S.dirty = false;
     if (S.records.size === 0) return;
     if (!S.colors) readColors();
     const wrap = $('plotwrap'), cv = $('plot');
-    const W = wrap.clientWidth, Hc = wrap.clientHeight, dpr = window.devicePixelRatio || 1;
-    const scene = sceneOf();
-    if (scene !== S.scene) { S.ct.scene(scene); S.scene = scene; }
+    const W = wrap.clientWidth, Hc = wrap.clientHeight, full = window.devicePixelRatio || 1;
+    const began = performance.now(), dpr = pace.dpr(full, began);
+    sendScene();
     // While a run goes the axis counts from the sweep's own instant (the
     // trigger, or now when it rolls): its numbers stand still, as a scope's.
     const sweep = S.live && S.live.running && S.live.info && S.live.size ? S.live : null;
     const f = S.ct.frame(JSON.stringify({
       W, H: Hc, dpr, view: S.view, A: S.A, B: S.B, hover: S.hover, autoY: S.autoY,
-      band: S.drag && S.drag.band ? [S.drag.x, S.drag.xNow] : null,
+      band: bandOf(S.drag),
+      held: S.panels.map((p, i) => (S.held.has(p.key) ? [i].concat(S.held.get(p.key)) : null)).filter(Boolean),
       sweep: sweep ? { tref: sweep.tref, trig: sweep.sweep === 'trig', by: sweep.trigBy } : null,
     }));
     const g = f.geometry;
@@ -512,8 +569,9 @@
     }
     cv.style.height = g.H + 'px';
     cv.getContext('2d').putImageData(new ImageData(f.pixels, f.width, f.height), 0, 0);
+    pace.took(dpr === full, performance.now() - began);
     S.geom = { W: g.W, H: g.H, dpr, x0: g.x0, x1: g.x1, yAxis: g.yAxis };
-    S.panels.forEach((p, i) => { p.y = g.panels[i].y; p.h = g.panels[i].h; });
+    S.panels.forEach((p, i) => { Object.assign(p, { y: g.panels[i].y, h: g.panels[i].h, lo: g.panels[i].lo, hi: g.panels[i].hi }); });
   }
 
   function frame() {
@@ -542,6 +600,11 @@
   function paintKeys() {
     for (const key of document.querySelectorAll('#side .key')) {
       const rec = S.records.get(key.dataset.rec);
+      if (key.dataset.leg !== undefined) {
+        const of = S.panels.filter((p) => p.kind === 'pwm' && p.rec === rec).map((p) => p.legs.find((x) => x.leg.name === key.dataset.leg)).find(Boolean);
+        key.style.borderTopColor = of ? colorOf(of.slot) : 'transparent';
+        continue;
+      }
       const tr = rec ? traceOf(rec, key.dataset.ch) : null;
       key.style.borderTopColor = tr ? strokeOf(tr) : 'transparent';
     }
@@ -613,6 +676,23 @@
         box.appendChild(h('label', { class: 'chan' }, input, key, h('span', { class: 'name', text: ch, title: ch }), h('span', { class: 'unit', text: rec.units[ch] })));
       }
 
+      if (rec.pwm.length > 0) {
+        box.appendChild(h('h3', { text: 'PWM' }));
+        for (const leg of rec.pwm) {
+          const input = h('input', { type: 'checkbox' });
+          input.checked = rec.shownP.has(leg.name);
+          input.addEventListener('change', () => {
+            if (input.checked) rec.shownP.add(leg.name); else rec.shownP.delete(leg.name);
+            buildPanels();
+            renderReadout();
+            paintKeys();
+          });
+          const key = h('span', { class: 'key' });
+          key.dataset.rec = rec.name;
+          key.dataset.leg = leg.name;
+          box.appendChild(h('label', { class: 'chan' }, input, key, h('span', { class: 'name', text: leg.name, title: [leg.up, leg.dn].filter(Boolean).join(', ') }), h('span', { class: 'unit', text: fmtHz(1 / leg.period) })));
+        }
+      }
       if (rec.digital.length > 0) {
         box.appendChild(h('h3', { text: 'Digitals' }));
         const list = h('div');
@@ -670,6 +750,16 @@
           body.appendChild(row);
           cells.push({ tr, td });
         }
+      } else if (p.kind === 'pwm') {
+        p.legs.forEach(({ leg, slot }, k) => {
+          const td = {};
+          const key = h('span', { class: 'key' });
+          key.style.borderTopColor = colorOf(slot);
+          const row = h('tr', {}, h('td', {}, key, ' ' + (S.records.size > 1 ? p.rec.name + '.' : '') + leg.name), h('td', { class: 'u', text: 'duty' }));
+          for (const q of ['p', 'a', 'b', 'd', 'rms', 'ang']) row.appendChild(td[q] = h('td'));
+          body.appendChild(row);
+          cells.push({ leg, slot, panel: p, k, td });
+        });
       } else {
         for (const name of p.rows) {
           const td = {};
@@ -684,6 +774,11 @@
     box.appendChild(table);
     updateReadout();
   }
+
+  // A leg shown at an instant, as the engine has it: {duty, frequency, state}.
+  const legAt = (c, t) => (t === null ? null : S.ct.leg(S.panels.indexOf(c.panel), c.k, t));
+  const dutyText = (v) => (v.duty !== v.duty ? 'blocked' : v.duty.toFixed(3));
+  const fmtHz = (f) => (f >= 1e3 ? Number(sig(f / 1e3, 3)) + ' kHz' : Number(sig(f, 3)) + ' Hz');
 
   function updateReadout() {
     const times = $('times');
@@ -700,8 +795,15 @@
     }
     times.textContent = parts.length ? parts.join('   ·   ') : 'Click on the plot for cursor A, shift-click for B.';
     $('cursors').textContent = S.A === null ? '' : 'A ' + fmtTime(S.A) + (S.B !== null ? '   B ' + fmtTime(S.B) + '   Δ ' + sig((S.B - S.A) * 1e3, 4) + ' ms' : '');
+    if (cells.some((c) => c.leg)) sendScene();
     for (const c of cells) {
-      if (c.tr) {
+      if (c.leg) {
+        const p = legAt(c, S.hover), a = legAt(c, S.A), b = legAt(c, S.B);
+        c.td.p.textContent = p ? dutyText(p) : '';
+        c.td.a.textContent = a ? dutyText(a) : '';
+        c.td.b.textContent = b ? dutyText(b) : '';
+        c.td.d.textContent = a && b ? sig(b.duty - a.duty, 3) : '';
+      } else if (c.tr) {
         const p = valueAt(c.tr.col, S.hover), a = valueAt(c.tr.col, S.A), b = valueAt(c.tr.col, S.B);
         c.td.p.textContent = sig(p);
         c.td.a.textContent = sig(a);
@@ -778,6 +880,15 @@
     let rows = 0, more = 0;
     const on = [];
     for (const c of cells) {
+      if (c.leg) {
+        const v = legAt(c, S.hover);
+        if (!v) continue;
+        const key = h('span', { class: 'key' });
+        key.style.borderTopColor = colorOf(c.slot);
+        tip.appendChild(h('div', { class: 'row' }, key, h('span', { class: 'v', text: dutyText(v) }),
+          h('span', { class: 'n', text: c.leg.name + ' duty' + (v.frequency ? ', ' + fmtHz(v.frequency) : '') })));
+        continue;
+      }
       if (!c.tr) {
         if (stateAt(c.dig.rec.events[c.dig.name], S.hover) === 1) on.push(c.dig.name);
         continue;
@@ -841,15 +952,50 @@
     }
   }
 
+  // ---- the scale of one panel, set by hand: a box drawn in it, or the wheel
+  // and a drag over the numbers of its axis. The time is every panel's; the
+  // height is only its own (volts and amperes share none).
+  const panelAt = (y) => S.panels.find((p) => p.kind === 'analog' && y >= p.y && y <= p.y + p.h);
+  const valueOf = (p, y) => p.lo + (p.y + p.h - y) / p.h * (p.hi - p.lo);
+  function hold(p, lo, hi) {
+    // (no closer than the numbers can tell apart, no further than is of use)
+    const most = 100 * Math.max(Math.abs(p.full[0]), Math.abs(p.full[1]), p.full[1] - p.full[0]);
+    if (!(hi - lo > 1e-9 * Math.max(Math.abs(lo), Math.abs(hi))) || !(hi - lo <= most)) return;
+    S.held.set(p.key, [lo, hi]);
+    redraw();
+  }
+  // What a drag with shift chooses: [xa, xb], and [.., ya, yb] when it is a box.
+  function bandOf(d) {
+    if (!d || !d.band) return null;
+    const p = d.panel;
+    if (!p || Math.abs(d.yNow - d.y) <= 12) return [d.x, d.xNow];
+    const y = Math.min(p.y + p.h, Math.max(p.y, d.yNow));
+    // up and down only: the height, and the time as it is
+    return (Math.abs(d.xNow - d.x) <= 12 ? [S.geom.x0, S.geom.x1] : [d.x, d.xNow]).concat([d.y, y]);
+  }
+  function showAll() {
+    S.held.clear();
+    if (S.live && S.live.running) liveRescale(); else if (S.extent) setView(S.extent[0], S.extent[1]);
+    redraw();
+  }
+
   function wirePlot() {
     const cv = $('plot');
     const local = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     cv.addEventListener('pointermove', (e) => {
       if (!S.geom || S.records.size === 0) return;
-      const [x] = local(e);
+      const [x, y] = local(e);
+      cv.classList.toggle('axis', S.drag ? !!S.drag.axis : x < S.geom.x0 && !!panelAt(y));
+      if (S.drag && S.drag.axis) {
+        const d = S.drag, dv = (y - d.y) / d.axis.h * (d.lim[1] - d.lim[0]);
+        if (Math.abs(y - d.y) > 3) d.moved = true;
+        if (d.moved) hold(d.axis, d.lim[0] + dv, d.lim[1] + dv);
+        return;
+      }
       if (S.drag) {
         S.drag.xNow = x;
-        if (Math.abs(x - S.drag.x) > 3) S.drag.moved = true;
+        S.drag.yNow = y;
+        if (Math.abs(x - S.drag.x) > 3 || (S.drag.band && Math.abs(y - S.drag.y) > 3)) S.drag.moved = true;
         if (S.drag.moved && !S.drag.band) {
           const dt = (S.drag.x - x) / (S.geom.x1 - S.geom.x0) * (S.drag.view[1] - S.drag.view[0]);
           setView(S.drag.view[0] + dt, S.drag.view[1] + dt);
@@ -866,41 +1012,66 @@
     cv.addEventListener('pointerleave', () => { S.hover = null; S.pointer = null; $('tip').hidden = true; updateReadout(); redraw(); });
     cv.addEventListener('pointerdown', (e) => {
       if (!S.geom || e.button !== 0 || S.records.size === 0) return;
-      const [x] = local(e);
-      if (x < S.geom.x0 || x > S.geom.x1) return;
+      const [x, y] = local(e);
+      if (x < S.geom.x0) {
+        const p = panelAt(y);
+        if (!p) return;
+        cv.setPointerCapture(e.pointerId);
+        S.drag = { axis: p, y, lim: [p.lo, p.hi], moved: false };
+        return;
+      }
+      if (x > S.geom.x1) return;
       cv.setPointerCapture(e.pointerId);
       cv.focus({ preventScroll: true });
-      S.drag = { x, xNow: x, view: S.view.slice(), moved: false, band: e.shiftKey };
+      S.drag = { x, xNow: x, y, yNow: y, view: S.view.slice(), moved: false, band: e.shiftKey, panel: panelAt(y) };
       $('tip').hidden = true;
     });
     cv.addEventListener('pointerup', (e) => {
       const d = S.drag;
       S.drag = null;
       cv.classList.remove('grab');
-      if (!d) return;
-      const [x] = local(e);
+      if (!d || d.axis) return;
+      const [x, y] = local(e);
+      d.xNow = x;
+      d.yNow = y;
       if (!d.moved) {
         // a click: cursor A, or B with shift
         if (e.shiftKey) S.B = timeAt(x); else S.A = timeAt(x);
         askPhasors();
       } else if (d.band) {
-        const a = tOf(Math.min(d.x, x)), b = tOf(Math.max(d.x, x));
-        if (b > a) setView(a, b);
+        const box = bandOf(d), a = tOf(Math.min(box[0], box[1])), b = tOf(Math.max(box[0], box[1]));
+        if (box.length === 4) hold(d.panel, valueOf(d.panel, Math.max(box[2], box[3])), valueOf(d.panel, Math.min(box[2], box[3])));
+        if (b > a && (box.length === 2 || Math.abs(d.xNow - d.x) > 12)) setView(a, b);
       }
       updateReadout();
       redraw();
     });
     cv.addEventListener('pointercancel', () => { S.drag = null; cv.classList.remove('grab'); redraw(); });
-    cv.addEventListener('dblclick', () => { if (S.live && S.live.running) liveRescale(); else setView(S.extent[0], S.extent[1]); });
+    cv.addEventListener('dblclick', (e) => {
+      if (!S.geom || S.records.size === 0) return;
+      const [x, y] = local(e);
+      if (x >= S.geom.x0) return showAll();
+      const p = panelAt(y);       // on an axis: that panel's own scale again
+      if (p) { S.held.delete(p.key); redraw(); }
+    });
     cv.addEventListener('wheel', (e) => {
       if (!S.geom || S.records.size === 0) return;
-      const [x] = local(e);
-      if (x < S.geom.x0 || x > S.geom.x1) return;
+      const [x, y] = local(e);
+      const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
+      const factor = Math.exp(Math.max(-1.5, Math.min(1.5, e.deltaY * unit * 0.0016)));
+      if (x < S.geom.x0) {
+        const p = panelAt(y);
+        if (!p) return;
+        e.preventDefault();
+        const at = valueOf(p, y);
+        hold(p, at - (at - p.lo) * factor, at + (p.hi - at) * factor);
+        return;
+      }
+      if (x > S.geom.x1) return;
       if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
         if (!e.ctrlKey && !e.metaKey && !e.shiftKey && $('plotwrap').scrollHeight > $('plotwrap').clientHeight + 1 && e.altKey) return;
         e.preventDefault();
-        const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
-        zoom(Math.exp(Math.max(-1.5, Math.min(1.5, e.deltaY * unit * 0.0016))), tOf(x));
+        zoom(factor, tOf(x));
       } else {
         e.preventDefault();
         const dt = e.deltaX / (S.geom.x1 - S.geom.x0) * (S.view[1] - S.view[0]);
@@ -924,7 +1095,7 @@
         askPhasors();
       } else if (e.key === '+' || e.key === '=') zoom(0.6, S.A);
       else if (e.key === '-' || e.key === '_') zoom(1 / 0.6, S.A);
-      else if (e.key === '0' || e.key === 'f') { if (S.live && S.live.running) liveRescale(); else setView(S.extent[0], S.extent[1]); }
+      else if (e.key === '0' || e.key === 'f') showAll();
       else if (e.key === 'Escape') { if (S.B !== null) S.B = null; else S.A = null; askPhasors(); }
       else used = false;
       if (used) { e.preventDefault(); updateReadout(); redraw(); }
@@ -1069,6 +1240,7 @@
         const old = before.get(name);
         if (old) {   // what was chosen stays chosen
           rec.shownA = new Set(Array.from(old.shownA).filter((c) => rec.analog.indexOf(c) >= 0));
+          rec.shownP = new Set(Array.from(old.shownP).filter((n) => rec.pwm.some((l) => l.name === n)));
           rec.shownD = new Set(Array.from(old.shownD).filter((c) => rec.digital.indexOf(c) >= 0));
         }
       } catch (e) {
@@ -1321,7 +1493,7 @@
     const rec = {
       name, live: true, meta: { line_frequency: info.frequency || 0, sample_rate: 1 / L.dt, groups },
       analog: names, digital: [], units: {}, f0: info.frequency || S.freq.get(name) || 0,
-      events: {}, analysis: null, analyses: [], sets: [], cols: new Map(), changing: [], freqArgs: [],
+      events: {}, analysis: null, analyses: [], sets: [], cols: new Map(), changing: [], pwm: [], shownP: new Set(), freqArgs: [],
       shownA: new Set(), shownD: new Set(), t0: 0, t1: 0, said: '',
     };
     // (the samples are kept in the engine's memory, where it draws them from)
@@ -1670,7 +1842,9 @@
           const ch = ref.indexOf(rec.name + '.') === 0 ? ref.slice(rec.name.length + 1) : S.records.size === 1 ? ref : null;
           if (ch === null) continue;
           const set = rec.analog.indexOf(ch) >= 0 ? rec.shownA : rec.digital.indexOf(ch) >= 0 ? rec.shownD : null;
-          if (set) { if (add) set.add(ch); else set.delete(ch); }
+          const leg = rec.pwm.find((l) => l.name === ch) || legOf(rec, ch);
+          if (leg && set !== rec.shownA) { if (add) rec.shownP.add(leg.name); else rec.shownP.delete(leg.name); }
+          else if (set) { if (add) set.add(ch); else set.delete(ch); }
         }
       }
     }
@@ -1700,7 +1874,7 @@
     $('b-open').addEventListener('click', () => $('f-open').click());
     $('b-open2').addEventListener('click', () => $('f-open').click());
     $('f-open').addEventListener('change', (e) => { openFiles(e.target.files).catch((err) => status(err.message, true)); e.target.value = ''; });
-    $('b-fit').addEventListener('click', () => S.extent && setView(S.extent[0], S.extent[1]));
+    $('b-fit').addEventListener('click', showAll);
     $('b-fault').addEventListener('click', showFault);
     $('c-autoy').addEventListener('change', (e) => { S.autoY = e.target.checked; redraw(); });
     $('c-table').addEventListener('change', (e) => { $('readout').hidden = !e.target.checked; redraw(); });

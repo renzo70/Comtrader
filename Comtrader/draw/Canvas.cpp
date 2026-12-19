@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -194,6 +195,15 @@ std::string xmlEsc(const std::string& s) {
 
 // ---- the rasterizer: signed area accumulated per pixel, then integrated
 // along the row (the coverage of a non-zero fill, anti-aliased) ----------
+// polygons one after another, in one run of points (a trace's stroke is
+// thousands of small ones: a vector each would cost more than filling them)
+struct Polys {
+    std::vector<Pt> pts;
+    std::vector<std::size_t> ends;
+    void clear() { pts.clear(); ends.clear(); }
+    void end() { ends.push_back(pts.size()); }
+};
+
 class Raster {
 public:
     // white, or the pixels given (RGBA, w x h) to draw over
@@ -204,16 +214,15 @@ public:
     }
 
     // polygons (closed implicitly), filled non-zero, within the clip
-    void fill(const std::vector<std::vector<Pt>>& polys, const RGBA& c, const Rect& clip) {
-        if (polys.size() == 1 && rect(polys[0], c, clip)) return;
+    void fill(const Polys& polys, const RGBA& c, const Rect& clip) {
+        if (polys.ends.size() == 1 && rect(polys.pts, c, clip)) return;
         double X0 = 0, Y0 = 0, X1 = w_, Y1 = h_;
         if (clip.on) {
             X0 = std::max(X0, std::round(clip.x0)); Y0 = std::max(Y0, std::round(clip.y0));
             X1 = std::min(X1, std::round(clip.x1)); Y1 = std::min(Y1, std::round(clip.y1));
         }
         double bx0 = 1e300, by0 = 1e300, bx1 = -1e300, by1 = -1e300;
-        for (const auto& p : polys)
-            for (const Pt& q : p) { bx0 = std::min(bx0, q.x); bx1 = std::max(bx1, q.x); by0 = std::min(by0, q.y); by1 = std::max(by1, q.y); }
+        for (const Pt& q : polys.pts) { bx0 = std::min(bx0, q.x); bx1 = std::max(bx1, q.x); by0 = std::min(by0, q.y); by1 = std::max(by1, q.y); }
         X0 = std::max(X0, std::floor(bx0)); X1 = std::min(X1, std::ceil(bx1));
         Y0 = std::max(Y0, std::floor(by0)); Y1 = std::min(Y1, std::ceil(by1));
         if (X1 <= X0 || Y1 <= Y0) return;
@@ -235,10 +244,14 @@ public:
             if (mk.size() < needM) mk.assign(needM, 0);
             mark_ = mk.data();
         }
-        for (const auto& p : polys) {
-            const std::size_t n = p.size();
+        std::size_t from = 0;
+        for (const std::size_t to : polys.ends) {
+            const Pt* p = polys.pts.data() + from;
+            const std::size_t n = to - from;
+            from = to;
             if (n < 2) continue;
-            for (std::size_t i = 0; i < n; ++i) edge(p[i], p[(i + 1) % n], X0, Y0, X1, Y1);
+            for (std::size_t i = 0; i + 1 < n; ++i) edge(p[i], p[i + 1], X0, Y0, X1, Y1);
+            edge(p[n - 1], p[0], X0, Y0, X1, Y1);
         }
         const std::size_t RW = static_cast<std::size_t>(rw_) + 2;
         const float cr = static_cast<float>(std::clamp(c.r, 0.0, 1.0)) * 255.0f, cg = static_cast<float>(std::clamp(c.g, 0.0, 1.0)) * 255.0f,
@@ -289,6 +302,44 @@ public:
         const float cr = static_cast<float>(std::clamp(c.r, 0.0, 1.0)) * 255.0f, cg = static_cast<float>(std::clamp(c.g, 0.0, 1.0)) * 255.0f,
                     cb = static_cast<float>(std::clamp(c.b, 0.0, 1.0)) * 255.0f, ca = static_cast<float>(std::clamp(c.a, 0.0, 1.0));
         const unsigned char solid[3] = {static_cast<unsigned char>(cr + 0.5f), static_cast<unsigned char>(cg + 0.5f), static_cast<unsigned char>(cb + 0.5f)};
+        if (ca >= 1.0f && std::abs(step - 1) < 1e-6 && std::abs(x0 - std::round(x0)) < 1e-6) {
+            // a bar to a pixel column, as the viewer's are: sixteen columns
+            // at a time, a row at a time, and then each bar's two ends
+            constexpr int N = 16;
+            const Pixel px = pixel(cr, cg, cb);
+            const long n = static_cast<long>(std::min(top.size(), bot.size())), from = std::lround(x0);
+            const long ca0 = std::max(static_cast<long>(X0), from), ca1 = std::min(static_cast<long>(X1), from + n);
+            auto end = [&](long x, int y, double k) {
+                if (y < Y0 || y >= Y1 || k <= 0) return;
+                unsigned char* q = img_.data() + (static_cast<std::size_t>(y) * w_ + static_cast<std::size_t>(x)) * 4;
+                const float f = static_cast<float>(std::min(1.0, k));
+                q[0] = static_cast<unsigned char>(q[0] + (cr - q[0]) * f + 0.5f);
+                q[1] = static_cast<unsigned char>(q[1] + (cg - q[1]) * f + 0.5f);
+                q[2] = static_cast<unsigned char>(q[2] + (cb - q[2]) * f + 0.5f);
+            };
+            for (long g = ca0; g < ca1; g += N) {
+                const int gn = static_cast<int>(std::min<long>(N, ca1 - g));
+                int a[N], b[N], ya = static_cast<int>(Y1), yb = static_cast<int>(Y0);
+                for (int c = 0; c < N; ++c) {
+                    a[c] = b[c] = 0;
+                    if (c >= gn) continue;
+                    const double t = std::max(top[static_cast<std::size_t>(g + c - from)], Y0), u = std::min(bot[static_cast<std::size_t>(g + c - from)], Y1);
+                    if (!(u > t)) continue;
+                    a[c] = static_cast<int>(std::ceil(t));
+                    b[c] = static_cast<int>(std::floor(u));
+                    if (b[c] < a[c]) { end(g + c, b[c], u - t); a[c] = b[c] = 0; continue; }     // within a pixel
+                    end(g + c, a[c] - 1, a[c] - t);
+                    end(g + c, b[c], u - b[c]);
+                    if (b[c] > a[c]) { ya = std::min(ya, a[c]); yb = std::max(yb, b[c]); }
+                }
+                for (int y = ya; y < yb; ++y) {
+                    Pixel* p = reinterpret_cast<Pixel*>(img_.data()) + static_cast<std::size_t>(y) * w_ + static_cast<std::size_t>(g);
+                    if (gn == N) for (int c = 0; c < N; ++c) p[c] = ((y >= a[c]) & (y < b[c])) ? px : p[c];
+                    else for (int c = 0; c < gn; ++c) p[c] = ((y >= a[c]) & (y < b[c])) ? px : p[c];
+                }
+            }
+            return;
+        }
         // the coverage of G pixel columns at a time, summed over the bars in
         // each, then laid on the pixels a row at a time
         constexpr int G = 16;
@@ -345,41 +396,51 @@ public:
         }
     }
 
-    // a rectangle on whole pixels, upright: laid on directly (a background)
+    // an upright rectangle wherever its sides fall: each pixel covered by
+    // the part of it across times the part down
+    void upright(double x0, double y0, double x1, double y1, const RGBA& c, const Rect& clip) {
+        double X0 = 0, Y0 = 0, X1 = w_, Y1 = h_;
+        if (clip.on) {
+            X0 = std::max(X0, std::round(clip.x0)); Y0 = std::max(Y0, std::round(clip.y0));
+            X1 = std::min(X1, std::round(clip.x1)); Y1 = std::min(Y1, std::round(clip.y1));
+        }
+        x0 = std::max(x0, X0); y0 = std::max(y0, Y0); x1 = std::min(x1, X1); y1 = std::min(y1, Y1);
+        if (!(x1 > x0) || !(y1 > y0)) return;
+        const float cr = static_cast<float>(std::clamp(c.r, 0.0, 1.0)) * 255.0f, cg = static_cast<float>(std::clamp(c.g, 0.0, 1.0)) * 255.0f,
+                    cb = static_cast<float>(std::clamp(c.b, 0.0, 1.0)) * 255.0f, ca = static_cast<float>(std::clamp(c.a, 0.0, 1.0));
+        const Pixel solid = pixel(cr, cg, cb);
+        const int xa = static_cast<int>(x0), xb = static_cast<int>(std::ceil(x1)), ya = static_cast<int>(y0), yb = static_cast<int>(std::ceil(y1));
+        auto part = [](int k, double a, double b) { return static_cast<float>(std::min(b, k + 1.0) - std::max(a, static_cast<double>(k))); };
+        for (int y = ya; y < yb; ++y) {
+            const float down = part(y, y0, y1) * ca;
+            unsigned char* q = img_.data() + (static_cast<std::size_t>(y) * w_ + static_cast<std::size_t>(xa)) * 4;
+            auto one = [&](unsigned char* at, float k) {
+                if (k >= 0.9999f) { *reinterpret_cast<Pixel*>(at) = solid; return; }
+                at[0] = static_cast<unsigned char>(at[0] + (cr - at[0]) * k + 0.5f);
+                at[1] = static_cast<unsigned char>(at[1] + (cg - at[1]) * k + 0.5f);
+                at[2] = static_cast<unsigned char>(at[2] + (cb - at[2]) * k + 0.5f);
+            };
+            const int n = xb - xa;
+            one(q, part(xa, x0, x1) * down);
+            if (n > 1) one(q + 4 * static_cast<std::size_t>(n - 1), part(xb - 1, x0, x1) * down);
+            if (n < 3) continue;
+            if (down >= 0.9999f) std::fill_n(reinterpret_cast<Pixel*>(q) + 1, n - 2, solid);
+            else for (int i = 1; i < n - 1; ++i) one(q + 4 * static_cast<std::size_t>(i), down);
+        }
+    }
+
+    // one upright rectangle: laid on directly
     bool rect(const std::vector<Pt>& p, const RGBA& c, const Rect& clip) {
         if (p.size() != 4 && !(p.size() == 5 && p[4].x == p[0].x && p[4].y == p[0].y)) return false;
         double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
-        for (int i = 0; i < 4; ++i) {
-            if (std::abs(p[i].x - std::round(p[i].x)) > 1e-9 || std::abs(p[i].y - std::round(p[i].y)) > 1e-9) return false;
-            x0 = std::min(x0, p[i].x); x1 = std::max(x1, p[i].x); y0 = std::min(y0, p[i].y); y1 = std::max(y1, p[i].y);
-        }
+        for (int i = 0; i < 4; ++i) { x0 = std::min(x0, p[i].x); x1 = std::max(x1, p[i].x); y0 = std::min(y0, p[i].y); y1 = std::max(y1, p[i].y); }
         for (int i = 0; i < 4; ++i) {
             const Pt& a = p[i];
             const Pt& b = p[(i + 1) % 4];
             if (a.x != b.x && a.y != b.y) return false;
             if ((a.x != x0 && a.x != x1) || (a.y != y0 && a.y != y1)) return false;
         }
-        if (clip.on) {
-            x0 = std::max(x0, std::round(clip.x0)); y0 = std::max(y0, std::round(clip.y0));
-            x1 = std::min(x1, std::round(clip.x1)); y1 = std::min(y1, std::round(clip.y1));
-        }
-        const int X0 = std::max(0, static_cast<int>(x0)), X1 = std::min(w_, static_cast<int>(x1));
-        const int Y0 = std::max(0, static_cast<int>(y0)), Y1 = std::min(h_, static_cast<int>(y1));
-        const float cr = static_cast<float>(std::clamp(c.r, 0.0, 1.0)) * 255.0f, cg = static_cast<float>(std::clamp(c.g, 0.0, 1.0)) * 255.0f,
-                    cb = static_cast<float>(std::clamp(c.b, 0.0, 1.0)) * 255.0f, ca = static_cast<float>(std::clamp(c.a, 0.0, 1.0));
-        for (int y = Y0; y < Y1; ++y) {
-            unsigned char* q = img_.data() + (static_cast<std::size_t>(y) * w_ + static_cast<std::size_t>(X0)) * 4;
-            if (ca >= 1.0f) {
-                const unsigned char px[4] = {static_cast<unsigned char>(cr + 0.5f), static_cast<unsigned char>(cg + 0.5f), static_cast<unsigned char>(cb + 0.5f), 255};
-                for (int x = X0; x < X1; ++x, q += 4) std::memcpy(q, px, 4);
-            } else {
-                for (int x = X0; x < X1; ++x, q += 4) {
-                    q[0] = static_cast<unsigned char>(q[0] + (cr - q[0]) * ca + 0.5f);
-                    q[1] = static_cast<unsigned char>(q[1] + (cg - q[1]) * ca + 0.5f);
-                    q[2] = static_cast<unsigned char>(q[2] + (cb - q[2]) * ca + 0.5f);
-                }
-            }
-        }
+        upright(x0, y0, x1, y1, c, clip);
         return true;
     }
 
@@ -387,6 +448,14 @@ public:
     void take(std::vector<unsigned char>& out) { out.swap(img_); }
 
 private:
+    // four bytes, R G B A, written as one
+    typedef std::uint32_t __attribute__((may_alias)) Pixel;
+    static Pixel pixel(float r, float g, float b) {
+        const unsigned char v[4] = {static_cast<unsigned char>(r + 0.5f), static_cast<unsigned char>(g + 0.5f), static_cast<unsigned char>(b + 0.5f), 255};
+        std::uint32_t p;
+        std::memcpy(&p, v, 4);
+        return p;
+    }
     int w_, h_, rw_ = 0, rh_ = 0;
     double rx0_ = 0, ry0_ = 0;
     std::vector<unsigned char> img_;      // RGBA
@@ -440,11 +509,14 @@ private:
         double x = p0.x;
         const int ys = std::max(0, static_cast<int>(p0.y));
         if (p0.y < 0) x -= p0.y * dxdy;
+        // (the step along the edge rounds: never a hair out of the region)
+        const double wide = rw_;
+        x = std::clamp(x, 0.0, wide);
         const int ye = std::min(rh_, static_cast<int>(std::ceil(p1.y)));
         for (int y = ys; y < ye; ++y) {
             float* row = acc_ + static_cast<std::size_t>(y) * RW;
             const double dy = std::min(static_cast<double>(y + 1), p1.y) - std::max(static_cast<double>(y), p0.y);
-            const double xn = x + dxdy * dy;
+            const double xn = std::clamp(x + dxdy * dy, 0.0, wide);
             const float d = static_cast<float>(dy) * dir;
             const double xa = std::min(x, xn), xb = std::max(x, xn);
             const double xa0 = std::floor(xa);
@@ -515,11 +587,11 @@ std::vector<Poly> flatten(const std::vector<Seg>& path) {
     return out;
 }
 
-double area(const std::vector<Pt>& p) {
+double area(const Pt* p, std::size_t n) {
     double a = 0;
-    for (std::size_t i = 0; i < p.size(); ++i) {
+    for (std::size_t i = 0; i < n; ++i) {
         const Pt& u = p[i];
-        const Pt& v = p[(i + 1) % p.size()];
+        const Pt& v = p[i + 1 < n ? i + 1 : 0];
         a += u.x * v.y - v.x * u.y;
     }
     return a;
@@ -528,21 +600,23 @@ double area(const std::vector<Pt>& p) {
 // a stroke as polygons all turning the same way, so where they overlap
 // they add up instead of cancelling
 void strokePolys(const std::vector<Poly>& polys, double w, const std::vector<double>& dash, double dashOff,
-                 Join join, Cap cap, std::vector<std::vector<Pt>>& out) {
+                 Join join, Cap cap, Polys& out) {
     const double hw = w / 2;
-    auto add = [&](std::vector<Pt> p) {
-        if (p.size() < 3) return;
-        if (area(p) < 0) std::reverse(p.begin(), p.end());
-        out.push_back(std::move(p));
+    auto add = [&](std::initializer_list<Pt> p) {
+        if (area(p.begin(), p.size()) >= 0) out.pts.insert(out.pts.end(), p.begin(), p.end());
+        else for (const Pt* q = p.end(); q != p.begin();) out.pts.push_back(*--q);
+        out.end();
     };
-    auto circle = [&](Pt c) {
+    // the circle of a round join or cap, once
+    std::vector<Pt> round;
+    {
         const int n = std::clamp(static_cast<int>(std::ceil(hw * 3)), 8, 48);
-        std::vector<Pt> p;
-        for (int i = 0; i < n; ++i) {
-            const double a = 2 * M_PI * i / n;
-            p.push_back({c.x + hw * std::cos(a), c.y + hw * std::sin(a)});
-        }
-        add(std::move(p));
+        for (int i = 0; i < n; ++i) { const double a = 2 * M_PI * i / n; round.push_back({hw * std::cos(a), hw * std::sin(a)}); }
+        if (area(round.data(), round.size()) < 0) std::reverse(round.begin(), round.end());
+    }
+    auto circle = [&](Pt c) {
+        for (const Pt& q : round) out.pts.push_back({c.x + q.x, c.y + q.y});
+        out.end();
     };
     auto piece = [&](const std::vector<Pt>& pts, bool closed) {
         const std::size_t n = pts.size();
@@ -565,11 +639,14 @@ void strokePolys(const std::vector<Poly>& polys, double w, const std::vector<dou
             d1x /= l1; d1y /= l1; d2x /= l2; d2y /= l2;
             const double cr = d1x * d2y - d1y * d2x;
             if (std::abs(cr) * hw < 0.02) continue;   // straight on: nothing shows
-            if (join == Join::Round) { circle(p); continue; }
+            // (a round join that bulges less than a twentieth of a pixel
+            // past the flat one is drawn flat)
+            const double half = std::sqrt(std::max(0.0, (1 + d1x * d2x + d1y * d2y) / 2));
+            if (join == Join::Round && hw * (1 - half) > 0.05) { circle(p); continue; }
             const double s = cr > 0 ? -1.0 : 1.0;     // the outer side
             const Pt e1{p.x - s * d1y * hw, p.y + s * d1x * hw};
             const Pt e2{p.x - s * d2y * hw, p.y + s * d2x * hw};
-            const double cosh = std::sqrt(std::max(0.0, (1 + d1x * d2x + d1y * d2y) / 2));
+            const double cosh = half;
             if (join == Join::Miter && cosh > 0 && 1.0 / cosh <= 10.0) {
                 double mx = e1.x + e2.x - 2 * p.x, my = e1.y + e2.y - 2 * p.y;
                 const double ml = std::hypot(mx, my);
@@ -908,22 +985,60 @@ void Context::rgba(std::vector<unsigned char>& out, bool over) const {
     r.take(out);
 }
 
+// A stroke of lines along and down only (a grid, a frame, a square wave):
+// each a rectangle, and the region between them not gone over. False when it
+// is not that.
+bool uprightLines(const Op& o, const std::vector<Poly>& lines, Raster& r) {
+    if (o.c.a < 1 || !o.dash.empty()) return false;
+    const double hw = o.width / 2;
+    for (const Poly& p : lines) {
+        if (p.pts.size() > 2 && o.join != Join::Miter) return false;
+        if (o.cap != Cap::Butt && !p.closed && p.pts.size() > 1) return false;
+        for (std::size_t i = 0, n = p.pts.size(); i + 1 < n + (p.closed ? 1 : 0); ++i) {
+            const Pt &a = p.pts[i], &b = p.pts[(i + 1) % n];
+            if (std::abs(a.x - b.x) > 1e-9 && std::abs(a.y - b.y) > 1e-9) return false;
+        }
+    }
+    for (const Poly& p : lines) {
+        const std::size_t n = p.pts.size();
+        if (n < 2) continue;
+        for (std::size_t i = 0; i + 1 < n + (p.closed ? 1 : 0); ++i) {
+            const Pt &a = p.pts[i], &b = p.pts[(i + 1) % n];
+            // a corner belongs to the line that runs along it
+            const bool along = std::abs(a.y - b.y) <= 1e-9;
+            auto corner = [&](const Pt& u, const Pt& v) { return (std::abs(u.y - v.y) <= 1e-9) != along ? (along ? hw : -hw) : 0.0; };
+            const double ea = i > 0 || p.closed ? corner(p.pts[(i + n - 1) % n], a) : 0, eb = i + 2 < n || p.closed ? corner(b, p.pts[(i + 2) % n]) : 0;
+            if (along) {
+                const bool fwd = b.x > a.x;
+                r.upright(fwd ? a.x - ea : b.x - eb, a.y - hw, fwd ? b.x + eb : a.x + ea, a.y + hw, o.c, o.clip);
+            } else {
+                const bool fwd = b.y > a.y;
+                r.upright(a.x - hw, fwd ? a.y - ea : b.y - eb, a.x + hw, fwd ? b.y + eb : a.y + ea, o.c, o.clip);
+            }
+        }
+    }
+    return true;
+}
+
 void Context::Impl::raster(Raster& r) const {
+    Polys polys;
     for (const Op& o : ops) {
         if (o.k == Op::Fill && o.barStep > 0) {
             r.bars(o.barX0, o.barStep, o.barTop, o.barBot, o.c, o.clip);
         } else if (o.k == Op::Fill) {
-            std::vector<std::vector<Pt>> polys;
-            for (Poly& p : flatten(o.path)) if (p.pts.size() > 2) polys.push_back(std::move(p.pts));
+            polys.clear();
+            for (const Poly& p : flatten(o.path)) if (p.pts.size() > 2) { polys.pts.insert(polys.pts.end(), p.pts.begin(), p.pts.end()); polys.end(); }
             r.fill(polys, o.c, o.clip);
         } else if (o.k == Op::Stroke) {
-            std::vector<std::vector<Pt>> polys;
-            strokePolys(flatten(o.path), o.width, o.dash, o.dashOff, o.join, o.cap, polys);
+            const std::vector<Poly> lines = flatten(o.path);
+            if (uprightLines(o, lines, r)) continue;
+            polys.clear();
+            strokePolys(lines, o.width, o.dash, o.dashOff, o.join, o.cap, polys);
             r.fill(polys, o.c, o.clip);
         } else {
             const Font& f = font(o.font);
             const double k = o.size / f.unitsPerEm();
-            std::vector<std::vector<Pt>> polys;
+            polys.clear();
             for (std::size_t i = 0; i < o.gids.size(); ++i) {
                 for (const Contour& ct : f.outline(o.gids[i])) {
                     // glyph units -> local (u, v down) -> device
@@ -939,7 +1054,8 @@ void Context::Impl::raster(Raster& r) const {
                     GlyphPoint first = s0 < n ? ct[s0]
                         : GlyphPoint{(ct[0].x + ct[1].x) / 2, (ct[0].y + ct[1].y) / 2, true};
                     if (s0 == n) s0 = 0;
-                    std::vector<Pt> poly{D(first.x, first.y)};
+                    std::vector<Pt>& poly = polys.pts;
+                    poly.push_back(D(first.x, first.y));
                     GlyphPoint prev = first;
                     const double size = o.size * std::sqrt(std::abs(o.tm[0] * o.tm[3] - o.tm[1] * o.tm[2]));
                     const int steps = std::clamp(static_cast<int>(size / 6), 2, 10);
@@ -970,7 +1086,7 @@ void Context::Impl::raster(Raster& r) const {
                         }
                     }
                     if (haveCtl) quad(prev, ctl, first);
-                    polys.push_back(std::move(poly));
+                    polys.end();
                 }
             }
             r.fill(polys, o.c, o.clip);

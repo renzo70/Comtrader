@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "core/Json.hpp"
+#include "measure/Pwm.hpp"
 
 namespace view {
 
@@ -34,6 +35,7 @@ RGB color(const std::string& c) {
 
 struct Trace { int col = -1; RGB color; double k = 1; std::string name; };
 struct Row { std::string name; int initial = 0; std::vector<std::pair<double, int>> tr; bool has = false; };
+struct PwmLeg { std::string name; RGB color; measure::Leg leg; };
 struct Mark { double t; std::string label; };
 struct Record { std::string name; std::vector<Mark> marks; double bandY = NaN, bottom = 0; };
 struct Panel {
@@ -41,10 +43,13 @@ struct Panel {
     int rec = 0;
     std::string title, name;
     double weight = 1;
-    bool hasYlim = false, live = false;
+    bool hasYlim = false, live = false, held = false;   // held: its scale set by hand
     double ylim[2] = {0, 0}, full[2] = {-1, 1};
     std::vector<Trace> traces;
     std::vector<Row> rows;
+    bool pwm = false;
+    std::vector<PwmLeg> legs;
+    double dt = 0;          // of the record: closer than this is at once
     double y = 0, h = 0, lo = 0, hi = 0;
 };
 
@@ -130,6 +135,7 @@ struct Scope::Impl {
     // the frame
     double W = 0, Hc = 0, H = 0, dpr = 1, t0 = 0, t1 = 1;
     double A = NaN, B = NaN, hover = NaN, bandA = NaN, bandB = NaN;
+    double boxA = NaN, boxB = NaN;      // the band's, when it is a box: from here down to here
     bool autoY = false, sweep = false, trig = false;
     double tref = 0;
     std::string trigBy;
@@ -146,6 +152,8 @@ struct Scope::Impl {
     void drawOver(draw::Context& c);
     void drawAnalog(draw::Context& c, Panel& p, const Columns& cols);
     void drawDigital(draw::Context& c, Panel& p);
+    void drawPwm(draw::Context& c, Panel& p);
+    void drawBars(draw::Context& c, const std::vector<double>& top, const std::vector<double>& bot);
 
     void rgb(draw::Context& c, const RGB& k, double a = 1) { c.set_source_rgba(k.r, k.g, k.b, a); }
     double width(draw::Context& c, const std::string& s, double size = FONT) {
@@ -232,6 +240,25 @@ void Scope::scene(const std::string& text) {
                         }
                     p.rows.push_back(std::move(row));
                 }
+            p.pwm = pj.getString("kind") == "pwm";
+            p.dt = pj.getDouble("dt");
+            if (const Json* ls = pj.getValue("legs"))
+                for (const Json& l : ls->arrayItems()) {
+                    auto side = [&](const char* k, int& s0, measure::Transitions& tr) {
+                        const Json* v = l.getValue(k);
+                        if (!v || !v->isObject()) return false;
+                        s0 = static_cast<int>(v->getDouble("initial"));
+                        if (const Json* a = v->getValue("tr"))
+                            for (const Json& e : a->arrayItems())
+                                if (e.arrayItems().size() >= 2) tr.push_back({e.arrayItems()[0].asDouble(), static_cast<int>(e.arrayItems()[1].asDouble())});
+                        return true;
+                    };
+                    int u0 = 0, d0 = 0;
+                    measure::Transitions up, dn;
+                    side("up", u0, up);
+                    const bool two = side("dn", d0, dn);
+                    p.legs.push_back({l.getString("name"), color(l.getString("color")), measure::Leg(u0, up, d0, two ? &dn : nullptr, pj.getDouble("t0"), pj.getDouble("t1"))});
+                }
             s.panels.push_back(std::move(p));
         }
 }
@@ -285,7 +312,7 @@ void Scope::Impl::draw(draw::Context& c, const Columns& cols) {
         c.set_line_width(1);
         for (double x : tx) { c.move_to(std::round(x) + 0.5, p.y); c.line_to(std::round(x) + 0.5, p.y + p.h); }
         c.stroke();
-        if (p.digital) drawDigital(c, p); else drawAnalog(c, p, cols);
+        if (p.digital) drawDigital(c, p); else if (p.pwm) drawPwm(c, p); else drawAnalog(c, p, cols);
         rgb(c, line);
         c.set_line_width(1);
         c.rectangle(x0 + 0.5, p.y + 0.5, wpx - 1, p.h - 1);
@@ -377,15 +404,54 @@ void Scope::Impl::drawOver(draw::Context& c) {
     if (!std::isnan(bandA)) {
         const double xa = std::min(bandA, bandB), xb = std::max(bandA, bandB);
         rgb(c, accent, 0.15);
-        c.rectangle(xa, TOP + BAND, xb - xa, yAxis - TOP - BAND);
-        c.fill();
+        if (std::isnan(boxA)) {
+            c.rectangle(xa, TOP + BAND, xb - xa, yAxis - TOP - BAND);
+            c.fill();
+        } else {
+            // the time is every panel's, the scale only its own
+            const double ya = std::min(boxA, boxB), yb = std::max(boxA, boxB);
+            c.rectangle(xa, ya, xb - xa, yb - ya);
+            c.fill();
+            rgb(c, accent);
+            c.set_line_width(1);
+            c.rectangle(std::round(xa) + 0.5, std::round(ya) + 0.5, xb - xa, yb - ya);
+            c.stroke();
+        }
     }
+}
+
+// A trace as upright bars, one a pixel column from x0: top and bot, the
+// least and the greatest of each (device rows up and down; NaN, none), made
+// as thick as a stroked line.
+void Scope::Impl::drawBars(draw::Context& c, const std::vector<double>& top, const std::vector<double>& bot) {
+    const double hw = 0.625, step = 1.0 / dpr;
+    std::vector<double> T(top), B(bot);
+    for (std::size_t k = 0; k < top.size(); ++k) {
+        if (std::isnan(top[k])) continue;
+        double slope = 0, upper = top[k], lower = bot[k];
+        for (const std::size_t q : {k - 1, k + 1}) {
+            if (q >= top.size() || std::isnan(top[q])) continue;
+            if (bot[q] < top[k]) T[k] = std::min(T[k], (top[k] + bot[q]) / 2);
+            if (top[q] > bot[k]) B[k] = std::max(B[k], (bot[k] + top[q]) / 2);
+            upper = std::min(upper, top[q]);
+            lower = std::max(lower, bot[q]);
+            slope = std::max(slope, std::abs((top[q] + bot[q]) - (top[k] + bot[k])) / 2 / step);
+        }
+        const double t = hw * std::sqrt(1 + slope * slope);
+        // (never past what the trace reaches there: a pulse's edge
+        // does not make its top higher)
+        T[k] = std::max(T[k] - t, upper - hw);
+        B[k] = std::min(B[k] + t, lower + hw);
+    }
+    c.fill_bars(x0, step, T, B);
 }
 
 void Scope::Impl::drawAnalog(draw::Context& c, Panel& p, const Columns& cols) {
     const double wpx = x1 - x0;
     double lo, hi;
-    if (autoY) {
+    if (p.held) {
+        lo = p.lo; hi = p.hi;
+    } else if (autoY) {
         double a = 1e300, b = -1e300;
         for (const Trace& tr : p.traces) {
             if (!cols.has(tr.col)) continue;
@@ -485,26 +551,7 @@ void Scope::Impl::drawAnalog(draw::Context& c, Panel& p, const Columns& cols) {
                 top[static_cast<std::size_t>(k)] = std::min(ya, yb);
                 bot[static_cast<std::size_t>(k)] = std::max(ya, yb);
             }
-            const double hw = 0.625, step = 1.0 / dpr;
-            std::vector<double> T(top), B(bot);
-            for (std::size_t k = 0; k < top.size(); ++k) {
-                if (std::isnan(top[k])) continue;
-                double slope = 0, upper = top[k], lower = bot[k];
-                for (const std::size_t q : {k - 1, k + 1}) {
-                    if (q >= top.size() || std::isnan(top[q])) continue;
-                    if (bot[q] < top[k]) T[k] = std::min(T[k], (top[k] + bot[q]) / 2);
-                    if (top[q] > bot[k]) B[k] = std::max(B[k], (bot[k] + top[q]) / 2);
-                    upper = std::min(upper, top[q]);
-                    lower = std::max(lower, bot[q]);
-                    slope = std::max(slope, std::abs((top[q] + bot[q]) - (top[k] + bot[k])) / 2 / step);
-                }
-                const double t = hw * std::sqrt(1 + slope * slope);
-                // (never past what the trace reaches there: a pulse's edge
-                // does not make its top higher)
-                T[k] = std::max(T[k] - t, upper - hw);
-                B[k] = std::min(B[k] + t, lower + hw);
-            }
-            c.fill_bars(x0, step, T, B);
+            drawBars(c, top, bot);
         } else {
             const long i0 = std::max(0L, static_cast<long>(std::floor((t0 - start) * rate)) - 1);
             const long i1 = std::min(static_cast<long>(size), static_cast<long>(std::ceil((t1 - start) * rate)) + 2);
@@ -529,6 +576,16 @@ void Scope::Impl::drawAnalog(draw::Context& c, Panel& p, const Columns& cols) {
         }
     }
     c.restore();
+
+    if (p.held) {       // not the scale the signals ask for: said, so no height is misread
+        const char* s = "scale set by hand";
+        const double w = width(c, s, 10);
+        rgb(c, accent, 0.14);
+        c.rectangle(x1 - w - 18, p.y + p.h - 21, w + 12, 16);
+        c.fill();
+        rgb(c, text);
+        say(c, s, x1 - w - 12, p.y + p.h - 13, Al::Left, 10);
+    }
 
     // the legend: a stroke of the trace's colour, its name in the text's
     double lx = x0 + 10;
@@ -617,6 +674,164 @@ void Scope::Impl::drawDigital(draw::Context& c, Panel& p) {
     c.restore();
 }
 
+// A converter's legs. Far: each one's duty, one curve over the switching
+// period about each instant, which is what modulates it; a gap where it is
+// blocked. Near, when a period has room: the legs one above the other, each
+// its wave -- high while the upper switch is closed, low while the lower is,
+// in the middle while neither is.
+void Scope::Impl::drawPwm(draw::Context& c, Panel& p) {
+    const double wpx = x1 - x0, perPx = (t1 - t0) / wpx;
+    double T = 0;
+    for (const PwmLeg& l : p.legs) if (l.leg.period() > 0) T = T > 0 ? std::min(T, l.leg.period()) : l.leg.period();
+    const bool near = T > 14 * perPx;
+    auto title = [&](const std::string& s) {
+        c.save();
+        c.translate(12, p.y + p.h / 2);
+        c.rotate(-M_PI / 2);
+        rgb(c, text2);
+        say(c, s, 0, 0, Al::Center);
+        c.restore();
+    };
+    p.lo = -0.08;
+    p.hi = near ? 1.08 : 1.2;       // (room above 1 for the names)
+    const std::string of = p.title.empty() ? "" : p.title + " ";
+    if (near) {
+        title(of + "switching");
+        const double lane = p.h / static_cast<double>(std::max<std::size_t>(1, p.legs.size()));
+        for (std::size_t k = 0; k < p.legs.size(); ++k) {
+            const PwmLeg& l = p.legs[k];
+            const double top = p.y + lane * static_cast<double>(k), hi = top + lane * 0.2, lo = top + lane * 0.8, mid_ = (hi + lo) / 2;
+            if (k) {
+                rgb(c, grid);
+                c.set_line_width(1);
+                c.move_to(x0, std::round(top) + 0.5);
+                c.line_to(x1, std::round(top) + 0.5);
+                c.stroke();
+            }
+            rgb(c, text2);
+            say(c, fit(c, l.name, LEFT - 30), x0 - 8, mid_, Al::Right);
+            const auto& ch = l.leg.changes();
+            auto it = std::upper_bound(ch.begin(), ch.end(), t0, [](double t, const measure::Leg::Change& q) { return t < q.t; });
+            // the stretches in view; two closed for as long as it takes one
+            // to hand over to the other (a step or two) is that, not a short
+            struct Part { double a, b; measure::Leg::State s; };
+            std::vector<Part> parts;
+            measure::Leg::State s = it == ch.begin() ? l.leg.initial() : (it - 1)->s;
+            double a = it == ch.begin() ? -1e300 : (it - 1)->t;
+            const double brief = std::max(2.5 * p.dt, T / 100);
+            for (;; ++it) {
+                const double b = it == ch.end() ? 1e300 : it->t;
+                if (s == measure::Leg::Both && b - a <= brief && it != ch.end()) s = it->s;
+                if (!parts.empty() && parts.back().s == s) parts.back().b = b;
+                else parts.push_back({a, b, s});
+                if (it == ch.end() || b > t1) break;
+                a = b;
+                s = it->s;
+            }
+            auto X = [&](double t) { return std::clamp(xOf(std::clamp(t, t0 - (t1 - t0), t1 + (t1 - t0))), x0 - 4, x1 + 4); };
+            auto Y = [&](measure::Leg::State q) { return q == measure::Leg::Up ? hi : q == measure::Leg::Dn ? lo : mid_; };
+            c.save();
+            c.rectangle(x0, top, wpx, lane);
+            c.clip();
+            rgb(c, l.color, 0.16);
+            for (const Part& q : parts)
+                if (q.s == measure::Leg::Up) { c.rectangle(X(q.a), hi, X(q.b) - X(q.a), lo - hi); c.fill(); }
+            rgb(c, RGB{0.82, 0.12, 0.12}, 0.85);
+            for (const Part& q : parts)
+                if (q.s == measure::Leg::Both) { c.rectangle(X(q.a), hi, std::max(2.0, X(q.b) - X(q.a)), lo - hi); c.fill(); }
+            rgb(c, l.color);
+            c.set_line_width(1.5);
+            c.set_line_join(draw::Join::Miter);
+            bool pen = false;
+            for (const Part& q : parts) {
+                if (pen) c.line_to(X(q.a), Y(q.s)); else c.move_to(X(q.a), Y(q.s));
+                c.line_to(X(q.b), Y(q.s));
+                pen = true;
+            }
+            c.stroke();
+            c.restore();
+        }
+        return;
+    }
+    title(of + "duty");
+    auto yOf = [&](double v) { return p.y + p.h - (v - p.lo) / (p.hi - p.lo) * p.h; };
+    for (double v : {0.0, 0.5, 1.0}) {
+        const double y = std::round(yOf(v)) + 0.5;
+        rgb(c, grid);
+        c.set_line_width(1);
+        c.move_to(x0, y);
+        c.line_to(x1, y);
+        c.stroke();
+        rgb(c, text2);
+        say(c, v == 0.5 ? "0.5" : fixed(v, 0), x0 - 8, y, Al::Right);
+    }
+    c.save();
+    c.rectangle(x0, p.y, wpx, p.h);
+    c.clip();
+    c.set_line_width(1.75);
+    c.set_line_join(draw::Join::Round);
+    c.set_line_cap(draw::Cap::Round);
+    for (const PwmLeg& l : p.legs) {
+        // twice a period; when that is closer than the pixels, the least and
+        // the greatest of each column, as the traces of samples are
+        if (!(l.leg.period() > 0)) continue;
+        rgb(c, l.color);
+        const double col = perPx / dpr;
+        if (l.leg.period() / 2 < col) {
+            const std::size_t n = static_cast<std::size_t>(std::max(1.0, std::round(wpx * dpr)));
+            std::vector<double> top(n, NaN), bot(n, NaN);
+            for (std::size_t k = 0; k < n; ++k)
+                for (const double at : {0.25, 0.75}) {
+                    const double d = l.leg.duty(t0 + (static_cast<double>(k) + at) * col);
+                    if (std::isnan(d)) continue;
+                    const double y = yOf(d);
+                    top[k] = std::isnan(top[k]) ? y : std::min(top[k], y);
+                    bot[k] = std::isnan(bot[k]) ? y : std::max(bot[k], y);
+                }
+            drawBars(c, top, bot);
+            continue;
+        }
+        const double step = l.leg.period() / 2;
+        bool pen = false;
+        for (double k = std::floor(t0 / step), end = std::ceil(t1 / step); k <= end; k += 1) {
+            const double d = l.leg.duty(k * step);
+            if (std::isnan(d)) { pen = false; continue; }
+            const double x = xOf(k * step), y = yOf(d);
+            if (pen) c.line_to(x, y); else c.move_to(x, y);
+            pen = true;
+        }
+        c.stroke();
+    }
+    c.restore();
+    double lx = x0 + 10;
+    for (const PwmLeg& l : p.legs) {
+        const double w = width(c, l.name);
+        if (lx + 18 + w > x1 - 6) break;
+        rgb(c, surface, 0.8);
+        c.rectangle(lx - 3, p.y + 4, w + 24, 16);
+        c.fill();
+        rgb(c, l.color);
+        c.set_line_width(2);
+        c.move_to(lx, p.y + 12);
+        c.line_to(lx + 13, p.y + 12);
+        c.stroke();
+        rgb(c, text);
+        say(c, l.name, lx + 18, p.y + 12, Al::Left);
+        lx += w + 36;
+    }
+}
+
+bool Scope::leg(int panel, int leg, double t, double out[3]) const {
+    if (panel < 0 || panel >= static_cast<int>(p_->panels.size())) return false;
+    const auto& legs = p_->panels[static_cast<std::size_t>(panel)].legs;
+    if (leg < 0 || leg >= static_cast<int>(legs.size())) return false;
+    const measure::Leg& l = legs[static_cast<std::size_t>(leg)].leg;
+    out[0] = l.duty(t);
+    out[1] = l.frequency(t);
+    out[2] = l.at(t);
+    return true;
+}
+
 bool Scope::frame(const std::string& text, const Columns& cols, const draw::Fonts& fonts) {
     try {
         const Json j = Json::parseObject(text);
@@ -632,8 +847,23 @@ bool Scope::frame(const std::string& text, const Columns& cols, const draw::Font
         s.B = opt("B");
         s.hover = opt("hover");
         const std::vector<double> band = j.getDoubleArray("band");
-        s.bandA = band.size() == 2 ? band[0] : NaN;
-        s.bandB = band.size() == 2 ? band[1] : NaN;
+        s.bandA = band.size() >= 2 ? band[0] : NaN;
+        s.bandB = band.size() >= 2 ? band[1] : NaN;
+        s.boxA = band.size() == 4 ? band[2] : NaN;
+        s.boxB = band.size() == 4 ? band[3] : NaN;
+        std::string held;       // the panels whose scale was set by hand: [panel, lo, hi], ...
+        for (Panel& p : s.panels) p.held = false;
+        if (const Json* hs = j.getValue("held"); hs && hs->isArray())
+            for (const Json& e : hs->arrayItems()) {
+                if (!e.isArray() || e.arrayItems().size() != 3) continue;
+                const double k = e.arrayItems()[0].asDouble(-1), lo = e.arrayItems()[1].asDouble(), hi = e.arrayItems()[2].asDouble();
+                if (!(k >= 0 && k < static_cast<double>(s.panels.size()) && hi > lo)) continue;
+                Panel& p = s.panels[static_cast<std::size_t>(k)];
+                p.held = true;
+                p.lo = lo;
+                p.hi = hi;
+                held += e.dump();
+            }
         s.autoY = j.getBool("autoY");
         s.sweep = false;
         if (const Json* sw = j.getValue("sweep"); sw && sw->isObject()) {
@@ -652,12 +882,13 @@ bool Scope::frame(const std::string& text, const Columns& cols, const draw::Font
         char key[512];
         std::snprintf(key, sizeof key, "%lu %lu %d %d %.17g %.17g %.17g %d %d %d %.17g %s", s.sceneGen, cols.revision(), w_, h_, s.dpr,
                       s.t0, s.t1, s.autoY, s.sweep, s.trig, s.tref, s.trigBy.c_str());
-        if (baseKey_ != key || base_.size() != static_cast<std::size_t>(w_) * h_ * 4) {
+        const std::string whole = key + held;
+        if (baseKey_ != whole || base_.size() != static_cast<std::size_t>(w_) * h_ * 4) {
             draw::Context c(draw::Format::Png, w_, h_, fonts);
             c.scale(s.dpr, s.dpr);
             s.draw(c, cols);
             c.rgba(base_);
-            baseKey_ = key;
+            baseKey_ = whole;
         }
         px_ = base_;
         draw::Context over(draw::Format::Png, w_, h_, fonts);

@@ -308,6 +308,45 @@ int main(int argc, char** argv) {
         CHECK(a[0] == 0 && a[3] == 255 && std::equal(a.begin() + 80 * 4 * 10, a.end(), keep.begin() + 80 * 4 * 10));
     }
 
+    {
+        // strokes and shapes anywhere, at any scale, in and out of a clip:
+        // nothing is written outside (a canvas of one colour keeps it there)
+        unsigned seed = 7;
+        auto rnd = [&](double a, double b) { seed = seed * 1103515245u + 12345u; return a + (b - a) * ((seed >> 8) & 0xffff) / 65535.0; };
+        std::vector<unsigned char> px;
+        for (int k = 0; k < 400; ++k) {
+            draw::Context c(draw::Format::Png, 90, 70, {&sans, &sans});
+            c.rectangle(20, 15, 50, 40);
+            c.clip();
+            c.set_source_rgba(0, 0, 0, 1);
+            c.set_line_width(rnd(0.3, 6));
+            c.set_line_join(k % 2 ? draw::Join::Round : draw::Join::Miter);
+            c.move_to(rnd(-200, 300), rnd(-200, 300));
+            for (int i = 0; i < 12; ++i) c.line_to(rnd(-1, 1) * std::pow(10.0, rnd(-9, 3)) + 20, rnd(-1, 1) * std::pow(10.0, rnd(-9, 3)) + 15);
+            if (k % 3) c.stroke(); else c.fill();
+            c.rgba(px);
+            bool out = false;
+            for (int y = 0; y < 70; ++y)
+                for (int x = 0; x < 90; ++x)
+                    if ((x < 20 || x >= 70 || y < 15 || y >= 55) && px[4 * static_cast<std::size_t>(y * 90 + x)] != 255) out = true;
+            CHECK(!out);
+        }
+        // a grid is the same drawn line by line or as one figure, and a bar
+        // to a pixel covers the part of each pixel it reaches
+        draw::Context g(draw::Format::Png, 40, 30, {&sans, &sans});
+        g.set_source_rgba(0, 0, 0, 1);
+        g.set_line_width(1);
+        g.move_to(10.5, 0); g.line_to(10.5, 30); g.move_to(0, 20.25); g.line_to(40, 20.25);
+        g.stroke();
+        g.fill_bars(25, 1, {5.25, 8.0, 12.2}, {9.5, 8.5, 12.7});
+        g.rgba(px);
+        auto at = [&](int x, int y) { return static_cast<int>(px[4 * static_cast<std::size_t>(y * 40 + x)]); };
+        CHECK(at(10, 3) == 0 && at(9, 3) == 255 && at(11, 3) == 255);
+        CHECK(std::abs(at(3, 19) - 191) <= 1 && std::abs(at(3, 20) - 64) <= 1);
+        CHECK(std::abs(at(25, 5) - 64) <= 1 && at(25, 6) == 0 && at(25, 8) == 0 && std::abs(at(25, 9) - 128) <= 1 && at(25, 10) == 255);
+        CHECK(std::abs(at(26, 8) - 128) <= 1 && at(26, 7) == 255 && at(26, 9) == 255 && std::abs(at(27, 12) - 128) <= 1);
+    }
+
     if (fails) { std::printf("%d failure(s)\n", fails); return 1; }
     std::printf("draw: font, subset, deflate, PNG, PDF, SVG, RGBA, bars  ok\n");
     return 0;

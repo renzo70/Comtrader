@@ -169,6 +169,15 @@
         geometry: JSON.parse(m.UTF8ToString(m._ct_view_geometry())),
       };
     }
+    // A converter's leg of the scene (panel, leg: their places in it) at an
+    // instant: {duty (NaN: blocked), frequency, state}; null if there is none.
+    leg(panel, leg, t) {
+      const m = this.m, p = m._malloc(24);
+      const ok = m._ct_view_leg(panel, leg, t, p);
+      const [duty, frequency, state] = ok ? m.HEAPF64.subarray(p >> 3, (p >> 3) + 3) : [NaN, 0, 0];
+      m._free(p);
+      return ok ? { duty, frequency, state } : null;
+    }
   }
 
   // `factory` is what comtrader_engine.js defines (ComtraderEngine).

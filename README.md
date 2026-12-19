@@ -165,6 +165,9 @@ a cursor finds is measured afterwards with a command, which the page
 offers ready to copy. The same page, `web/dist/comtrader.html`, opens from
 the disk without the command: drop a `.cfg` with its `.dat`, a `.cff`, a
 `.pl4` or a `.cev` on it. Wheel: zoom about the pointer. Drag: move.
+Shift-drag: zoom to a stretch of time, or to a box (the time of every panel,
+the height of the one it is drawn in). On a panel's vertical axis, the
+wheel and a drag change its scale, a double click gives it back.
 Click: cursor A; shift-click: cursor B; the arrows move A sample by
 sample. `f`: the whole record.
 

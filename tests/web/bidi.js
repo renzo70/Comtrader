@@ -79,6 +79,15 @@ class Browser {
     return this.pointer([{ type: 'pointerMove', x: Math.round(x0), y: Math.round(y0) }, { type: 'pointerDown', button: 0 },
                          { type: 'pointerMove', x: Math.round((x0 + x1) / 2), y: Math.round(y1), duration: 50 }, { type: 'pointerMove', x: Math.round(x1), y: Math.round(y1), duration: 50 }, { type: 'pointerUp', button: 0 }]);
   }
+  // the same with the shift key down
+  shiftDrag(x0, y0, x1, y1) {
+    const k = [{ type: 'keyDown', value: '\uE008' }], pause = { type: 'pause' };
+    const p = [pause, { type: 'pointerMove', x: Math.round(x0), y: Math.round(y0) }, { type: 'pointerDown', button: 0 },
+               { type: 'pointerMove', x: Math.round((x0 + x1) / 2), y: Math.round((y0 + y1) / 2), duration: 50 }, { type: 'pointerMove', x: Math.round(x1), y: Math.round(y1), duration: 50 }, { type: 'pointerUp', button: 0 }];
+    for (let i = 0; i < p.length; i++) k.push(pause);
+    k.push({ type: 'keyUp', value: '\uE008' });
+    return this.send('input.performActions', { context: this.ctx, actions: [{ type: 'key', id: 'kbd', actions: k }, { type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: p }] });
+  }
   async wheel(x, y, deltaY, deltaX) {
     await this.send('input.performActions', { context: this.ctx, actions: [{ type: 'wheel', id: 'wheel', actions: [{ type: 'scroll', x: Math.round(x), y: Math.round(y), deltaX: deltaX || 0, deltaY }] }] });
   }

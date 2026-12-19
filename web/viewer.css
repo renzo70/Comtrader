@@ -119,6 +119,7 @@ button:focus-visible, input:focus-visible, canvas:focus-visible, summary:focus-v
 #plotwrap { flex: 1; position: relative; overflow-y: auto; overflow-x: hidden; min-height: 0; background: var(--surface-1); }
 #plot { display: block; width: 100%; cursor: crosshair; touch-action: none; }
 #plot.grab { cursor: grabbing; }
+#plot.axis { cursor: ns-resize; }
 #empty {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   text-align: center; color: var(--text-secondary); padding: 20px;

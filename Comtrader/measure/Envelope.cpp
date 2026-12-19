@@ -43,27 +43,28 @@ Envelope::Envelope(const double* x, std::size_t n) : x_(x), n_(n) {
 bool Envelope::range(std::size_t i0, std::size_t i1, double& lo, double& hi) const {
     if (i1 > n_) i1 = n_;
     double l = kInf, h = -kInf;
-    std::size_t i = i0;
-    while (i < i1) {
-        // the largest block that starts at i and ends within the stretch
-        std::size_t used = 0;
-        for (std::size_t k = levels_.size(); k-- > 0;) {
-            const Level& level = levels_[k];
-            if (i % level.block != 0 || i + level.block > i1) continue;
-            const std::size_t b = i / level.block;
-            if (b >= level.lo.size()) continue;
-            if (level.lo[b] < l) l = level.lo[b];
-            if (level.hi[b] > h) h = level.hi[b];
-            used = level.block;
-            break;
+    // from both ends in, the samples up to whole blocks of 8, those up to
+    // whole blocks of 64, ...
+    const double* lo_ = x_;
+    const double* hi_ = x_;
+    std::size_t a = i0, b = i1;
+    for (std::size_t level = 0; a < b; ++level) {
+        const bool last = level >= levels_.size();
+        while (a < b && (last || a % kStep != 0)) {
+            if (lo_[a] < l) l = lo_[a];
+            if (hi_[a] > h) h = hi_[a];
+            ++a;
         }
-        if (used == 0) {
-            const double v = x_[i];
-            if (v < l) l = v;
-            if (v > h) h = v;
-            used = 1;
+        while (a < b && b % kStep != 0) {
+            --b;
+            if (lo_[b] < l) l = lo_[b];
+            if (hi_[b] > h) h = hi_[b];
         }
-        i += used;
+        if (a >= b) break;
+        a /= kStep;
+        b /= kStep;
+        lo_ = levels_[level].lo.data();
+        hi_ = levels_[level].hi.data();
     }
     if (!(l <= h)) return false;
     lo = l;

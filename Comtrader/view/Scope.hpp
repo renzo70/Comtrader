@@ -2,7 +2,8 @@
 // puts the pixels on its canvas): the panels of the records shown, their
 // grids and scales, the traces -- the least and the greatest of each pixel
 // column when there are more samples than columns, the samples themselves
-// when there is room --, the digitals as bars, the marks of each record's
+// when there is room --, the digitals as bars, a converter's legs as their
+// duty or, close up, their switching (measure/Pwm.hpp), the marks of each record's
 // analysis, the cursors, the sweep of a live run.
 //
 // What it draws comes in two parts, both JSON: the scene (the panels, their
@@ -43,6 +44,9 @@ public:
     const std::vector<unsigned char>& pixels() const { return px_; }
     int width() const { return w_; }
     int height() const { return h_; }
+    // a leg of a panel of the scene at an instant: its duty (NaN: blocked),
+    // its switching frequency about it, its state (measure::Leg::State)
+    bool leg(int panel, int leg, double t, double out[3]) const;
     const std::string& geometry() const { return geo_; }
     const std::string& error() const { return err_; }
 

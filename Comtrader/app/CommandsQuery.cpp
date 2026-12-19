@@ -11,6 +11,7 @@
 
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
+#include "measure/Pwm.hpp"
 #include "store/Store.hpp"
 
 namespace commands {
@@ -101,6 +102,26 @@ int events(const Args& args) {
         Json response = cli::ok();
         response.put("record", record);
         response.put("channels", channels);
+        // a converter's legs among them
+        std::vector<measure::PwmChannel> all;
+        for (const auto& [name, sig] : channels.objectItems()) {
+            measure::Transitions tr;
+            if (const Json* a = sig.getValue("transitions"))
+                for (const Json& t : a->arrayItems())
+                    if (t.arrayItems().size() >= 2) tr.push_back({t.arrayItems()[0].asDouble(0), static_cast<int>(t.arrayItems()[1].asDouble(0))});
+            all.push_back({name, measure::pwmPeriod(tr)});
+        }
+        Json pwm = Json::array();
+        for (const measure::PwmLeg& leg : measure::pwmLegs(all)) {
+            Json l = Json::object();
+            l.put("name", leg.name);
+            l.put("group", leg.group);
+            l.put("up", leg.up);
+            if (!leg.dn.empty()) l.put("dn", leg.dn);
+            l.put("period", leg.period);
+            pwm.push(l);
+        }
+        if (!pwm.arrayItems().empty()) response.put("pwm", pwm);
         if (json) return cli::emit(response, true);
         for (const auto& [name, sig] : channels.objectItems()) {
             std::cout << name << " (initial " << sig.getDouble("initial") << "):";
