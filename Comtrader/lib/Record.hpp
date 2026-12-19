@@ -26,8 +26,10 @@ public:
     // A COMTRADE record: its .cfg (the .dat beside it) or one .cff. The
     // channels asked for are kept as a canonical store in `store_dir`; with
     // none given, in a directory of the system's temporary one, removed with
-    // the Record. Throws std::runtime_error on a file it cannot read.
-    static Record open(const std::string& file, const fs::path& store_dir = {});
+    // the Record. A record sampled at several rates is read one rate at a
+    // time: `rate` (from 1) says which, io::ComtradeReader::rateCount how
+    // many there are. Throws std::runtime_error on a file it cannot read.
+    static Record open(const std::string& file, const fs::path& store_dir = {}, int rate = 1);
 
     Record(Record&&) noexcept;
     Record& operator=(Record&&) noexcept;

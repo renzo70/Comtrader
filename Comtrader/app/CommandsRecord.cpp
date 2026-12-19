@@ -8,6 +8,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -325,21 +326,56 @@ int open(const Args& args) {
                 opened_path = paths.cfg;
             }
 
-            const fs::path record_dir = project->signalsDir() / alias;
-            fs::create_directories(record_dir);
-            writeFile(record_dir / "meta.json", meta.dump());
-
-            Json& session = project->session();
-            Json records = session.contains("records") ? *session.getValue("records") : Json::object();
-            entry.put("meta", ("signals/" + alias + "/meta.json"));
-            records.put(alias, entry);
-            session.put("records", records);
-            if (session.getString("active", "").empty()) {
-                session.put("active", alias);
+            // A COMTRADE sampled at several rates: a record of each rate,
+            // the first under the alias, the others ALIAS~2, ALIAS~3...
+            std::vector<std::tuple<std::string, Json, Json>> parts;
+            const std::string cfg_path = entry.getString("cfg", "");
+            const int nrates = cfg_path.empty() ? 1 : ComtradeReader::rateCount(cfg_path);
+            if (nrates > 1) {
+                const RecordPaths whole{entry.getString("stem", ""), cfg_path, entry.getString("dat", "")};
+                if (whole.dat.empty()) throw std::runtime_error("no .dat for " + cfg_path);
+                for (int k = 1; k <= nrates; ++k) {
+                    const std::string a = k == 1 ? alias : alias + "~" + std::to_string(k);
+                    const fs::path dir = project->signalsDir() / a;
+                    fs::create_directories(dir);
+                    const RecordPaths part = ComtradeReader::splitRate(whole, k, (dir / "rate").string());
+                    Json m = ComtradeReader::readMeta(part.cfg, a);
+                    Json src = *m.getValue("source");
+                    if (entry.contains("cff")) src.put("cff", entry.getString("cff", ""));
+                    if (const Json* h = meta.getValue("source"); h && h->contains("hdr")) src.put("hdr", h->getString("hdr", ""));
+                    Json rate = Json::object();
+                    rate.put("part", static_cast<double>(k));
+                    rate.put("of", static_cast<double>(nrates));
+                    rate.put("cfg", cfg_path);
+                    rate.put("dat", whole.dat);
+                    src.put("rate", rate);
+                    m.put("source", src);
+                    Json e = entry;
+                    e.put("stem", part.stem);
+                    e.put("cfg", part.cfg);
+                    e.put("dat", part.dat);
+                    parts.emplace_back(a, m, e);
+                }
+            } else {
+                parts.emplace_back(alias, meta, entry);
             }
 
+            for (auto& [a, m, e] : parts) {
+                const fs::path record_dir = project->signalsDir() / a;
+                fs::create_directories(record_dir);
+                writeFile(record_dir / "meta.json", m.dump());
+
+                Json& session = project->session();
+                Json records = session.contains("records") ? *session.getValue("records") : Json::object();
+                e.put("meta", ("signals/" + a + "/meta.json"));
+                records.put(a, e);
+                session.put("records", records);
+                if (session.getString("active", "").empty()) {
+                    session.put("active", a);
+                }
+                opened.push(summary(m));
+            }
             project->appendHistory("open " + opened_path + " --as " + alias);
-            opened.push(summary(meta));
         }
         project->save();
 

@@ -49,7 +49,7 @@ fs::path ownDir() {
 
 }  // namespace
 
-Record Record::open(const std::string& file, const fs::path& store_dir) {
+Record Record::open(const std::string& file, const fs::path& store_dir, int rate) {
     Record r;
     r.own_dir_ = store_dir.empty();
     r.dir_ = r.own_dir_ ? ownDir() : store_dir;
@@ -62,9 +62,18 @@ Record Record::open(const std::string& file, const fs::path& store_dir) {
             paths = io::ComtradeReader::resolve(file);
         if (paths.cfg.empty() || !fs::exists(paths.cfg))
             throw std::runtime_error("no COMTRADE .cfg at '" + file + "'");
+        const std::string name = fs::path(paths.stem).filename().string();
+        const int rates = io::ComtradeReader::rateCount(paths.cfg);
+        if (rate < 1 || rate > rates)
+            throw std::runtime_error(file + ": no sampling rate " + std::to_string(rate) + " (it has "
+                                     + std::to_string(rates) + ")");
+        if (rates > 1) {
+            if (paths.dat.empty()) throw std::runtime_error("no .dat for " + paths.cfg);
+            paths = io::ComtradeReader::splitRate(paths, rate, (r.dir_ / "rate").string());
+        }
         r.cfg_ = fs::absolute(paths.cfg).string();
         r.dat_ = paths.dat.empty() ? std::string() : fs::absolute(paths.dat).string();
-        r.meta_ = io::ComtradeReader::readMeta(r.cfg_, fs::path(paths.stem).filename().string());
+        r.meta_ = io::ComtradeReader::readMeta(r.cfg_, name);
         // the store's own readers look for the source here
         Json source = r.meta_.contains("source") ? *r.meta_.getValue("source") : Json::object();
         source.put("format", Json(std::string("comtrade")));

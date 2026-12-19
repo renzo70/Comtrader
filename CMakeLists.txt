@@ -218,6 +218,9 @@ add_test(NAME library_use COMMAND test_library_use
 if(NOT WIN32)
     add_test(NAME analyze_file COMMAND sh ${CMAKE_SOURCE_DIR}/tests/analyze_file.sh $<TARGET_FILE:comtrader>
              ${CMAKE_SOURCE_DIR}/examples)
+    # C37.111's records, as each revision allows them
+    add_test(NAME comtrade_conformance COMMAND sh ${CMAKE_SOURCE_DIR}/tests/comtrade_conformance.sh
+             $<TARGET_FILE:comtrader>)
 endif()
 
 # a run's store as CTP writes it: channels named as the case names them, in

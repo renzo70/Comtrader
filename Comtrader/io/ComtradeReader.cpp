@@ -1,6 +1,10 @@
 #include "io/ComtradeReader.hpp"
 
 #include <algorithm>
+#include <cstring>
+#include <vector>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -33,6 +37,79 @@ std::string normalizeDate(const std::string& raw, const std::string& revision) {
     char out[96];
     std::snprintf(out, sizeof out, "%02d/%02d/%04d,%s", day, month, y, rest);
     return out;
+}
+
+// Days from 1970-01-01 to a civil date, and back (proleptic Gregorian, no
+// time zone: a cfg's dates are the recorder's clock, moved as they are).
+long long daysFromCivil(long long y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    const long long era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + static_cast<long long>(doe) - 719468;
+}
+
+void civilFromDays(long long z, long long& y, unsigned& m, unsigned& d) {
+    z += 719468;
+    const long long era = (z >= 0 ? z : z - 146096) / 146097;
+    const unsigned doe = static_cast<unsigned>(z - era * 146097);
+    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    y = static_cast<long long>(yoe) + era * 400;
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const unsigned mp = (5 * doy + 2) / 153;
+    d = doy - (153 * mp + 2) / 5 + 1;
+    m = mp + (mp < 10 ? 3 : -9);
+    y += m <= 2;
+}
+
+// A cfg date moved `seconds` on, written as the cfg wrote it: month first
+// in a 1991 cfg, day first after; the fraction with as many digits as it
+// had (6 at least). Unreadable, it is left as it is.
+std::string shiftDate(const std::string& raw, const std::string& revision, double seconds) {
+    int a = 0, b = 0, y = 0, hh = 0, mm = 0, ss = 0;
+    char frac[32] = {0};
+    if (std::sscanf(raw.c_str(), "%d/%d/%d,%d:%d:%d.%31[0-9]", &a, &b, &y, &hh, &mm, &ss, frac) < 6) return raw;
+    bool month_first = revision == "1991" || revision.empty();
+    if (a > 12) month_first = false;
+    else if (b > 12) month_first = true;
+    const int day = month_first ? b : a, month = month_first ? a : b;
+    if (y < 100) y += y >= 70 ? 1900 : 2000;
+    int digits = static_cast<int>(std::strlen(frac));
+    long long ns = 0;
+    for (int k = 0; k < 9; ++k) ns = ns * 10 + (k < digits ? frac[k] - '0' : 0);
+    long long t = (daysFromCivil(y, static_cast<unsigned>(month), static_cast<unsigned>(day)) * 86400
+                   + hh * 3600LL + mm * 60LL + ss);
+    ns += std::llround(seconds * 1e9);
+    t += ns >= 0 ? ns / 1000000000 : -((-ns + 999999999) / 1000000000);
+    ns -= (ns >= 0 ? ns / 1000000000 : -((-ns + 999999999) / 1000000000)) * 1000000000;
+    long long days = t >= 0 ? t / 86400 : -((-t + 86399) / 86400);
+    long long sod = t - days * 86400;
+    long long yy; unsigned mo, dd;
+    civilFromDays(days, yy, mo, dd);
+    digits = std::max(6, std::min(9, digits));
+    long long f = ns;
+    for (int k = 9; k > digits; --k) f /= 10;
+    char out[96];
+    std::snprintf(out, sizeof out, "%02u/%02u/%04lld,%02lld:%02lld:%02lld.%0*lld",
+                  month_first ? mo : dd, month_first ? dd : mo, yy,
+                  sod / 3600, sod / 60 % 60, sod % 60, digits, f);
+    return out;
+}
+
+// The lines of a text file, each with its own end (LF or CR LF) kept.
+std::vector<std::string> linesOf(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) throw std::runtime_error("cannot read " + path);
+    const std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::vector<std::string> lines;
+    for (std::size_t p = 0; p < all.size();) {
+        const std::size_t nl = all.find('\n', p);
+        const std::size_t end = nl == std::string::npos ? all.size() : nl + 1;
+        lines.push_back(all.substr(p, end - p));
+        p = end;
+    }
+    return lines;
 }
 
 std::string lower(std::string s) {
@@ -148,6 +225,104 @@ RecordPaths ComtradeReader::splitCff(const std::string& path, const std::string&
     return paths;
 }
 
+int ComtradeReader::rateCount(const std::string& cfg) {
+    Comtrade comtrade(cfg);
+    comtrade.read_cfg();
+    return std::max(1, comtrade.getNumRates());
+}
+
+RecordPaths ComtradeReader::splitRate(const RecordPaths& paths, int part, const std::string& out_stem) {
+    Comtrade comtrade(paths.cfg, paths.dat);
+    comtrade.read_cfg();
+    const auto& rates = comtrade.getRates();
+    if (part < 1 || part > static_cast<int>(rates.size()))
+        throw std::runtime_error(paths.cfg + ": no sampling rate " + std::to_string(part));
+    const int A = comtrade.getAnalogChannelCount(), D = comtrade.getDigitalChannelCount();
+    const int ft = comtrade.getFileType();
+    // the part's samples, counted from 0: [first, end)
+    const long first = part == 1 ? 0 : rates[part - 2].second;
+    const long end = rates[part - 1].second;
+    if (end <= first) throw std::runtime_error(paths.cfg + ": sampling rate " + std::to_string(part) + " has no samples");
+
+    // The .dat: the part's samples as they are. A binary sample is a fixed
+    // number of bytes; an ASCII one, a line.
+    const long bytes = 8 + A * (ft == 0 ? 2 : 4) + 2 * ((D + 15) / 16);
+    std::vector<std::string> ascii;
+    std::string binary;
+    if (ft == 1) {
+        ascii = linesOf(paths.dat);
+    } else {
+        std::ifstream in(paths.dat, std::ios::binary);
+        if (!in.is_open()) throw std::runtime_error("cannot read " + paths.dat);
+        binary.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    const long have = ft == 1 ? static_cast<long>(ascii.size()) : static_cast<long>(binary.size() / bytes);
+    if (have < end)
+        throw std::runtime_error(paths.dat + ": " + std::to_string(have) + " samples, the .cfg counts "
+                                 + std::to_string(end));
+    // A sample's stamp in seconds; NaN where it is missing (an empty field,
+    // or 0xFFFFFFFF).
+    auto stamp = [&](long i) {
+        if (ft == 1) {
+            const std::string& l = ascii[i];
+            const std::size_t c1 = l.find(',');
+            const std::size_t c2 = c1 == std::string::npos ? c1 : l.find(',', c1 + 1);
+            if (c2 == std::string::npos) return std::nan("");
+            const std::string f = l.substr(c1 + 1, c2 - c1 - 1);
+            if (f.find_first_not_of(" \t") == std::string::npos) return std::nan("");
+            return std::atof(f.c_str()) * 1e-6 * comtrade.getTimeMultiplier();
+        }
+        uint32_t v = 0;
+        std::memcpy(&v, binary.data() + i * bytes + 4, 4);
+        return v == 0xFFFFFFFFu ? std::nan("") : v * 1e-6 * comtrade.getTimeMultiplier();
+    };
+    // When the part starts: by its stamp, the recorder's word for the time
+    // the rate changed; without stamps, one period of the rate before it
+    // after that rate's last sample.
+    double start = 0.0;
+    for (int k = 1; k < part; ++k) {
+        const long a = k == 1 ? 0 : rates[k - 2].second, z = rates[k - 1].second;
+        start += static_cast<double>(z - a) / rates[k - 1].first;
+    }
+    const double s0 = stamp(0), sf = stamp(first);
+    if (part > 1 && std::isfinite(s0) && std::isfinite(sf) && sf >= s0) start = sf - s0;
+
+    RecordPaths out;
+    out.stem = out_stem;
+    out.dat = out_stem + ".dat";
+    {
+        std::ofstream o(out.dat, std::ios::binary);
+        if (!o.is_open()) throw std::runtime_error("cannot write " + out.dat);
+        if (ft == 1)
+            for (long i = first; i < end; ++i) o << ascii[i];
+        else
+            o.write(binary.data() + first * bytes, (end - first) * bytes);
+    }
+
+    // The .cfg: its lines as they are, but for the rates and the first
+    // sample's time.
+    const std::vector<std::string> lines = linesOf(paths.cfg);
+    const std::size_t nrates_line = 2 + static_cast<std::size_t>(A + D) + 1;
+    const std::size_t date_line = nrates_line + 1 + rates.size();
+    if (lines.size() <= date_line) throw std::runtime_error(paths.cfg + ": cut short");
+    const std::string eol = lines[nrates_line].size() >= 2 && lines[nrates_line][lines[nrates_line].size() - 2] == '\r'
+                                ? "\r\n" : "\n";
+    std::string date = lines[date_line];
+    while (!date.empty() && (date.back() == '\n' || date.back() == '\r')) date.pop_back();
+    char rate[64];
+    std::snprintf(rate, sizeof rate, "%.10g,%ld", rates[part - 1].first, end - first);
+    out.cfg = out_stem + ".cfg";
+    std::ofstream o(out.cfg, std::ios::binary);
+    if (!o.is_open()) throw std::runtime_error("cannot write " + out.cfg);
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (i == nrates_line) o << "1" << eol << rate << eol;
+        else if (i > nrates_line && i < date_line) continue;
+        else if (i == date_line) o << shiftDate(date, comtrade.getRevisionYear(), start) << eol;
+        else o << lines[i];
+    }
+    return out;
+}
+
 Json ComtradeReader::readMeta(const std::string& input, const std::string& record_name) {
     const RecordPaths paths = resolve(input);
 
@@ -203,8 +378,20 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
         time.put("samples", comtrade.getEndSample());
         time.put("unit", "s");
     } else {
-        time.put("type", "multirate");      // per-segment detail: see DESIGN [fase futura]
+        // `open` makes a record of each rate; read as one, it says them
+        time.put("type", "multirate");
         time.put("nrates", comtrade.getNumRates());
+        Json segments = Json::array();
+        long from = 0;
+        for (const auto& [r, last] : comtrade.getRates()) {
+            Json seg = Json::object();
+            seg.put("start_sample", static_cast<double>(from));
+            seg.put("rate", r);
+            seg.put("samples", static_cast<double>(last - from));
+            segments.push(seg);
+            from = last;
+        }
+        time.put("segments", segments);
         time.put("samples", comtrade.getEndSample());
         time.put("unit", "s");
     }

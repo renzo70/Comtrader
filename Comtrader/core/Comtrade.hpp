@@ -9,6 +9,7 @@
 #include<iostream>
 #include<string>
 #include<vector>
+#include<utility>
 #include<fstream>
 #include<ostream>
 #include"cfg_analog.hpp"
@@ -83,6 +84,7 @@ private:
     int nrates;
     double samp;
     int endsamp;
+    vector<pair<double, long>> rate_table;
     string Time1;
     string TimeTrigger;
     int ft = -1; // 0 BINARY (int16), 1 ASCII, 2 BINARY32 (int32), 3 FLOAT32
@@ -127,6 +129,11 @@ public:
     const vector<cfg_analog>& analogChannels() const { return analog_var; }
     const vector<cfg_digital>& digitalChannels() const { return digital_var; }
     int getNumRates() const { return nrates; }
+    // the cfg's rate lines: {samples per second, number of the last sample at it}
+    const vector<pair<double, long>>& getRates() const { return rate_table; }
+    // the .dat's data type: 0 BINARY, 1 ASCII, 2 BINARY32, 3 FLOAT32
+    int getFileType() const { return ft; }
+    double getTimeMultiplier() const { return timemult; }
     vector<DigitalEvent> getDigitalEvents(const vector<string>& channel_ids) const;
     vector<DigitalActivity> getDigitalActivity(const vector<string>& channel_ids) const;
     int writeAnalogSamplesCsv(ostream& output, const vector<string>& channel_ids,

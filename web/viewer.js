@@ -1304,15 +1304,20 @@
         said.push(f.name + ': ' + ((r.json && r.json.error) || r.err || 'cannot be read'));
         continue;
       }
-      try {
-        status('reading ' + f.name + '…');
-        await paint();
-        loadRecord(alias);
-        opened++;
-      } catch (e) {
-        said.push(f.name + ': ' + e.message);
-        S.records.delete(alias);
-        ct.run(['rm', alias]);
+      // a COMTRADE of several sampling rates opens as a record of each
+      const names = r.json && Array.isArray(r.json.records) && r.json.records.length
+        ? r.json.records.map((x) => x.record) : [alias];
+      for (const name of names) {
+        try {
+          status('reading ' + f.name + '…');
+          await paint();
+          loadRecord(name);
+          opened++;
+        } catch (e) {
+          said.push(f.name + ': ' + e.message);
+          S.records.delete(name);
+          ct.run(['rm', name]);
+        }
       }
     }
     if (opened > 0) refreshAll();

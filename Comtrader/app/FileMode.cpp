@@ -125,6 +125,13 @@ int runOnFiles(const std::vector<std::string>& tokens, int (*cmd)(const cli::Arg
             std::cout << sink.str();
             return rc;
         }
+        // a record of several sampling rates opens as one of each: the
+        // command reads the first, and says so
+        std::size_t parts = 0;
+        for (std::size_t p = 0; (p = sink.str().find("opened ", p)) != std::string::npos; ++p) ++parts;
+        if (parts > 1)
+            std::cerr << "note: " << tokens[i] << " is sampled at " << parts
+                      << " rates; this is the first. In a project, `comtrader open` makes a record of each.\n";
         args[i] = alias;
         sources()[alias] = tokens[i];
     }

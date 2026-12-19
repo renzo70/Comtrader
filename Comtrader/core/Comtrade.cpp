@@ -161,15 +161,19 @@ void Comtrade::read_cfg() {
 
     getline(fileCFG,token);
     nrates=stoi(token);
-    //cout<<"nrates="<<nrates<<endl;
 
-    getline(fileCFG,token,',');
-    samp=stod(token);
-    //cout<<"samp="<<samp<<endl;
-
-    getline(fileCFG,token);
-    endsamp=stoi(token);
-    //cout<<"endsamp="<<endsamp<<endl;
+    // one "samp,endsamp" line per rate; with nrates 0 (no fixed rate, the
+    // .dat stamps give the times) still one line, "0,endsamp". endsamp is
+    // the number of the last sample at that rate, counted from the first.
+    rate_table.clear();
+    for (int k = 0; k < std::max(nrates, 1); ++k) {
+        getline(fileCFG,token,',');
+        const double rate = stod(token);
+        getline(fileCFG,token);
+        rate_table.push_back({rate, stol(token)});
+    }
+    samp = rate_table.front().first;
+    endsamp = static_cast<int>(rate_table.back().second);
 
     getline(fileCFG, Time1);
     trim_in_place(Time1);

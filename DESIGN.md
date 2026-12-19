@@ -191,7 +191,15 @@ Reglas:
 - **`roles`**: mapeo de roles canónicos → canal, para plantillas cross-vendor (§15).
   Auto-detectable desde `ph` + unidades; override manual con `comtrader map`.
 - **Modelo de tiempo** (`time.type`): `uniform` (start/step/samples) · `multirate`
-  (`segments:[{start_sample,rate}]`, COMTRADE `nrates>1`) · `explicit` (`file:"time.f64"`).
+  (`segments:[{start_sample,rate,samples}]`, COMTRADE `nrates>1`) · `explicit` (`file:"time.f64"`).
+- **Un registro por frecuencia de muestreo** (2026-12-19): `open` de un COMTRADE con `nrates>1`
+  hace un registro uniforme de cada tramo: el primero con el alias, los otros `ALIAS~2`,
+  `ALIAS~3`... Cada uno es un `.cfg`/`.dat` de una sola frecuencia en su directorio
+  (`rate.cfg`, `rate.dat`): las muestras del `.dat` copiadas tal cual, nada interpolado; el
+  `.cfg` igual salvo la frecuencia y la hora de la primera muestra, que es la del tramo (su
+  estampa en el `.dat`; sin estampas, un periodo del tramo anterior después de su última
+  muestra). `source.rate` dice `{part, of, cfg, dat}`. `align --by abs-time` los pone en su
+  lugar. `multirate` queda solo para leer el `.cfg` entero (`info FILE.cfg`).
 - **`source.checksum`** detecta "el `.dat` cambió bajo tus pies".
 - **Nombres de una corrida de CTP** (2026-12-15): el canal se llama como la expresión que lo
   registra en el lenguaje del caso -- `Foz500.a.v` (la tensión de un nudo), `BFoz.a.i` (la
