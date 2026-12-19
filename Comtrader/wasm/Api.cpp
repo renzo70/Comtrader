@@ -34,6 +34,7 @@
 #include "app/Project.hpp"
 #include "draw/Embedded.hpp"
 #include "measure/Envelope.hpp"
+#include "measure/Pwm.hpp"
 #include "store/Store.hpp"
 #include "view/Scope.hpp"
 
@@ -329,6 +330,40 @@ EMSCRIPTEN_KEEPALIVE const unsigned char* ct_view_frame(const char* json) {
 EMSCRIPTEN_KEEPALIVE int ct_view_width(void) { return scope().width(); }
 EMSCRIPTEN_KEEPALIVE int ct_view_height(void) { return scope().height(); }
 EMSCRIPTEN_KEEPALIVE const char* ct_view_geometry(void) { return scope().geometry().c_str(); }
+// the converters' legs among columns of samples (a live run's gates come so):
+// `json` {"columns":[{"col":3,"name":"conv.GHA"},...]}, the answer
+// {"legs":[{"name","group","up","dn","period"},...]}
+EMSCRIPTEN_KEEPALIVE const char* ct_pwm(const char* json) {
+    static std::string answer;
+    Json legs = Json::array();
+    try {
+        const Json j = Json::parseObject(json);
+        std::vector<measure::PwmChannel> all;
+        measure::Transitions tr;
+        if (const Json* cs = j.getValue("columns"))
+            for (const Json& c : cs->arrayItems()) {
+                const Kept* k = at(static_cast<int>(c.getDouble("col", -1)));
+                int s0 = 0;
+                if (k == nullptr || k->size() < 2 || !measure::isLogic(k->col.values.data(), k->size()) || !measure::edgesOf(k->col.values.data(), k->size(), k->col.start, 1 / k->col.sample_rate, s0, tr)) continue;
+                all.push_back({c.getString("name"), measure::pwmPeriod(tr)});
+            }
+        for (const measure::PwmLeg& l : measure::pwmLegs(all)) {
+            Json o = Json::object();
+            o.put("name", l.name);
+            o.put("group", l.group);
+            o.put("up", l.up);
+            if (!l.dn.empty()) o.put("dn", l.dn);
+            o.put("period", l.period);
+            legs.push(o);
+        }
+    } catch (const std::exception& ex) {
+        lastError() = ex.what();
+    }
+    Json r = Json::object();
+    r.put("legs", legs);
+    answer = r.dump();
+    return answer.c_str();
+}
 // a converter's leg shown, at an instant: out[0] its duty, out[1] its
 // switching frequency, out[2] its state (measure/Pwm.hpp)
 EMSCRIPTEN_KEEPALIVE int ct_view_leg(int panel, int leg, double t, double* out) { return scope().leg(panel, leg, t, out) ? 1 : 0; }

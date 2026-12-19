@@ -23,6 +23,41 @@ double pwmPeriod(const Transitions& tr) {
     return p <= 5e-3 ? p : 0;
 }
 
+bool isLogic(const double* x, std::size_t n) {
+    std::size_t part = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!(x[i] >= 0 && x[i] <= 1)) return false;
+        part += x[i] != 0 && x[i] != 1;
+    }
+    return n > 0 && part <= n / 2;
+}
+
+bool edgesOf(const double* x, std::size_t n, double start, double dt, int& initial, Transitions& tr) {
+    tr.clear();
+    initial = 0;
+    for (std::size_t i = 0; i < n; ++i) if (!(x[i] >= 0 && x[i] <= 1)) return false;
+    if (n == 0) return true;
+    int s = x[0] >= 0.5 ? 1 : 0;
+    initial = s;
+    for (std::size_t i = 1; i < n; ++i) {
+        const double v = x[i], a = start + static_cast<double>(i - 1) * dt;     // it covers a .. a + dt
+        if (v == s) continue;
+        if (v == 0 || v == 1) { s = v > 0; tr.push_back({a, s}); continue; }
+        // in part: it changed once within it, or, if what follows is as
+        // before, it went and came back
+        const bool back = i + 1 < n && x[i + 1] == s;
+        const double part = s ? 1 - v : v;          // of the other state
+        if (back) {
+            tr.push_back({a + (1 - part) / 2 * dt, !s});
+            tr.push_back({a + (1 + part) / 2 * dt, s});
+        } else {
+            s = !s;
+            tr.push_back({a + (1 - part) * dt, s});
+        }
+    }
+    return true;
+}
+
 std::vector<PwmLeg> pwmLegs(const std::vector<PwmChannel>& all) {
     static const std::pair<const char*, const char*> pairs[] = {{"up", "dn"}, {"upper", "lower"}, {"top", "bot"}, {"hi", "lo"}, {"p", "n"}};
     std::map<std::string, const PwmChannel*> byName;
@@ -63,6 +98,19 @@ std::vector<PwmLeg> pwmLegs(const std::vector<PwmChannel>& all) {
                 break;
             }
         }
+        for (std::size_t i = parts.size(); i-- > 0 && leg.up.empty() && c.period > 0;)
+            for (std::size_t k = 0; k < parts[i].size() && leg.up.empty(); ++k) {
+                const char ch = parts[i][k];
+                if (ch != 'H' && ch != 'L') continue;
+                std::vector<std::string> other = parts;
+                other[i][k] = ch == 'H' ? 'L' : 'H';
+                const auto it = byName.find(join(other));
+                if (it == byName.end() || !(it->second->period > 0) || used[it->first]) continue;
+                leg.up = ch == 'H' ? c.name : it->first;
+                leg.dn = ch == 'H' ? it->first : c.name;
+                leg.period = std::max(c.period, it->second->period);
+                parts[i].erase(k, 1);
+            }
         if (leg.up.empty()) { leg.up = c.name; leg.period = c.period; }
         if (!(leg.period > 0)) continue;
         used[leg.up] = true;
@@ -77,8 +125,8 @@ std::vector<PwmLeg> pwmLegs(const std::vector<PwmChannel>& all) {
     return legs;
 }
 
-Leg::Leg(int up0, const Transitions& up, int dn0, const Transitions* dn, double t0, double t1) : t0_(t0), t1_(t1), alone_(dn == nullptr) {
-    period_ = std::max(pwmPeriod(up), dn ? pwmPeriod(*dn) : 0.0);
+Leg::Leg(int up0, const Transitions& up, int dn0, const Transitions* dn, double t0, double t1, double period) : t0_(t0), t1_(t1), alone_(dn == nullptr) {
+    period_ = period > 0 ? period : std::max(pwmPeriod(up), dn ? pwmPeriod(*dn) : 0.0);
     static const Transitions none;
     const Transitions& d = dn ? *dn : none;
     int u = up0 ? 1 : 0, l = dn && dn0 ? 1 : 0;

@@ -105,6 +105,42 @@ int main() {
         CHECK(legs.size() == 4 && legs[0].name == "S_UP" && legs[1].name == "chop" && legs[1].dn.empty() && legs[2].name == "inv.a" &&
               legs[2].group == "inv" && legs[2].up == "inv.a.up.closed" && legs[2].dn == "inv.a.dn.closed" && legs[3].dn == "inv.b.dn.closed");
     }
+    // gates sampled every 10 us, each sample the part of the time since the
+    // one before that it was 1: the edges come back to where they were
+    {
+        const double dt = 1e-5, T = 1e-4, pi = std::acos(-1.0);
+        measure::Transitions up;
+        for (int k = 0; k < 200; ++k) {
+            const double w = (0.5 + 0.45 * std::sin(2 * pi * 50 * k * T)) * T;
+            up.push_back({k * T + (T - w) / 2, 1});
+            up.push_back({k * T + (T + w) / 2, 0});
+        }
+        std::vector<double> x{0};
+        std::size_t e = 0;
+        int s = 0;
+        for (int i = 1; i <= 2000; ++i) {
+            double a = (i - 1) * dt, on = 0;
+            const double b = i * dt;
+            while (e < up.size() && up[e].first < b) { if (s) on += up[e].first - a; a = up[e].first; s = up[e].second; ++e; }
+            if (s) on += b - a;
+            x.push_back(std::min(1.0, std::max(0.0, std::abs(on / dt - 1) < 1e-9 ? 1.0 : on / dt < 1e-9 ? 0.0 : on / dt)));
+        }
+        measure::Transitions got;
+        int s0 = 1;
+        CHECK(measure::edgesOf(x.data(), x.size(), 0, dt, s0, got) && s0 == 0 && got.size() == up.size());
+        double worst = 0;
+        const measure::Leg a(0, up, 0, nullptr, 0, 0.02), b(0, got, 0, nullptr, 0, 0.02, T);
+        for (double t = 1e-3; t < 0.019; t += 1.3e-5) worst = std::max(worst, std::abs(a.duty(t) - b.duty(t)));
+        CHECK(worst < 0.01);
+        CHECK(measure::isLogic(x.data(), x.size()));
+        std::vector<double> ref(2001);
+        for (std::size_t i = 0; i < ref.size(); ++i) ref[i] = 0.5 + 0.4 * std::sin(0.3 * static_cast<double>(i));
+        CHECK(!measure::isLogic(ref.data(), ref.size()));
+        x[7] = 1.5;
+        CHECK(!measure::edgesOf(x.data(), x.size(), 0, dt, s0, got));
+        const auto legs = measure::pwmLegs({{"s.GHA", T}, {"s.GHB", T}, {"s.GLA", T}, {"s.GLB", T}, {"s.HA", 0}, {"s.LA", 0}});
+        CHECK(legs.size() == 2 && legs[0].name == "s.GA" && legs[0].up == "s.GHA" && legs[0].dn == "s.GLA" && legs[1].group == "s");
+    }
     if (fails) { std::printf("%d failure(s)\n", fails); return 1; }
     std::printf("scope: panels share the height, pulses keep their height  ok\n");
 }

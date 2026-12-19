@@ -182,6 +182,11 @@
     });
     for (const n of rec.changing.slice(0, 8)) rec.shownD.add(n);
     for (const l of rec.pwm.slice(0, 6)) rec.shownP.add(l.name);
+    const from = S.live && S.live.rec;
+    if (from && from.name === name && rec.pwm.length === 0) {      // a stretch of a live run: the legs it had
+      rec.pwm = from.pwm;
+      rec.shownP = new Set(from.shownP);
+    }
     layoutShow(rec);
     // its stretch of time, from a channel (or, with none, from the header)
     let t0 = Infinity, t1 = -Infinity;
@@ -480,8 +485,11 @@
       const ev = p.rec.events[name], n = '{"name":' + JSON.stringify(name) + ',';
       return n + (ev ? changes(ev).slice(1) : '"has":false}');
     }).join() + ']}' : p.kind === 'pwm' ? ',"legs":[' + p.legs.map(({ leg, slot }) => {
-      const up = p.rec.events[leg.up], dn = p.rec.events[leg.dn];
-      return '{"name":' + JSON.stringify(leg.name) + ',"color":"' + colorOf(slot) + '","up":' + changes(up) + (dn ? ',"dn":' + changes(dn) : '') + '}';
+      const up = p.rec.events[leg.up], dn = p.rec.events[leg.dn], head = '{"name":' + JSON.stringify(leg.name) + ',"color":"' + colorOf(slot) + '",';
+      if (!up) {      // its switches are columns of samples (a live run's)
+        return head + '"period":' + leg.period + ',"upCol":' + column(p.rec, leg.up).id + ',"dnCol":' + (leg.dn ? column(p.rec, leg.dn).id : -1) + '}';
+      }
+      return head + '"up":' + changes(up) + (dn ? ',"dn":' + changes(dn) : '') + '}';
     }).join() + ']}' : '}'));
     return JSON.stringify({
       colors: { surface: C.surface, text: C.text, text2: C.text2, grid: C.grid, line: C.line, digital: C.digital, accent: C.accent },
@@ -1514,6 +1522,12 @@
     const kept = old ? Array.from(old.shownA).filter((ch) => names.indexOf(ch) >= 0) : [];
     for (const ch of kept.length ? kept : names.slice(0, 8)) rec.shownA.add(ch);
     if (!kept.length) layoutShow(rec);
+    // (and its converters' legs, found once)
+    if (old && old.live && old.pwm.every((l) => names.indexOf(l.up) >= 0 && (!l.dn || names.indexOf(l.dn) >= 0))) {
+      rec.pwm = old.pwm;
+      rec.shownP = old.shownP;
+    }
+    L.pwmAt = 0;
     if (L.rec) S.records.delete(L.rec.name);
     L.rec = rec;
     L.running = true;
@@ -1570,8 +1584,25 @@
     L.next = b.first + b.n;
     L.rec.t0 = L.first * L.dt;
     L.rec.t1 = (L.first + L.size - 1) * L.dt;
+    if (L.running && L.rec.pwm.length === 0) livePwm(L);
     if (L.running) liveFollow();
     S.dirty = true;
+  }
+  // The converters' legs among the channels of the run: looked for twice a
+  // second, until there are some, for its first seconds.
+  function livePwm(L) {
+    const now = performance.now();
+    if (L.size * L.dt < 0.05 || now - (L.pwmAt || 0) < 500 || (L.pwmTries || 0) > 20) return;
+    L.pwmAt = now;
+    L.pwmTries = (L.pwmTries || 0) + 1;
+    const rec = L.rec, maybe = rec.analog.filter((ch) => rec.units[ch] !== 'V' && rec.units[ch] !== 'A');
+    const legs = S.ct.pwm(maybe.map((ch) => ({ col: rec.cols.get(ch).id, name: ch })));
+    if (legs.length === 0) return;
+    rec.pwm = legs;
+    for (const l of legs.slice(0, 6)) rec.shownP.add(l.name);
+    buildPanels();
+    renderSide();
+    renderReadout();
   }
 
   async function liveBlock(L, b) {
@@ -1705,6 +1736,7 @@
       if (L.frozen) {
         const chosen = S.records.get(L.frozen);
         if (chosen) L.rec.shownA = new Set(Array.from(chosen.shownA).filter((ch) => L.rec.analog.indexOf(ch) >= 0));
+        if (chosen) L.rec.shownP = chosen.shownP;
         S.ct.forget();
         S.ct.run(['rm', L.frozen]);
         S.ct.remove(L.dir);

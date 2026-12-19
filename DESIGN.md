@@ -833,6 +833,10 @@ una barra maciza. Se dibuja por pierna, un panel por convertidor (`measure/Pwm`)
 - Es PWM lo que cambia 40 veces o más, a 200 Hz o más; las piernas se forman por el nombre (`up`/`dn`,
   `top`/`bot`, `hi`/`lo`…). `events --json` las da en `pwm`. **[abierto]** que CTP declare las piernas en
   el registro, en vez de deducirlas; y lo mismo en `look` y `plot`.
+- **En vivo** las compuertas llegan como canales 0/1 del anillo: la página busca las piernas en los primeros
+  segundos (`ct_pwm`: 0 o 1 exactos en más de la mitad de las muestras; también `GHA`/`GLA`) y las dibuja desde
+  las muestras de la ventana. Un valor entre 0 y 1 es la parte de la muestra en que la señal valió 1
+  (`--parts` de OpenHIL), y da el instante del cambio. Congelada, la captura conserva sus piernas.
 - El `K.closed` de CTP es la *conducción* de la válvula, diodo incluido, no la orden de su compuerta:
   el tiempo muerto no se ve en él.
 

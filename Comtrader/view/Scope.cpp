@@ -35,7 +35,9 @@ RGB color(const std::string& c) {
 
 struct Trace { int col = -1; RGB color; double k = 1; std::string name; };
 struct Row { std::string name; int initial = 0; std::vector<std::pair<double, int>> tr; bool has = false; };
-struct PwmLeg { std::string name; RGB color; measure::Leg leg; };
+// a leg's switches: their changes, or the columns that hold them (then the
+// leg is made again of what the window shows)
+struct PwmLeg { std::string name; RGB color; measure::Leg leg; int up = -1, dn = -1; double period = 0; };
 struct Mark { double t; std::string label; };
 struct Record { std::string name; std::vector<Mark> marks; double bandY = NaN, bottom = 0; };
 struct Panel {
@@ -152,7 +154,7 @@ struct Scope::Impl {
     void drawOver(draw::Context& c);
     void drawAnalog(draw::Context& c, Panel& p, const Columns& cols);
     void drawDigital(draw::Context& c, Panel& p);
-    void drawPwm(draw::Context& c, Panel& p);
+    void drawPwm(draw::Context& c, Panel& p, const Columns& cols);
     void drawBars(draw::Context& c, const std::vector<double>& top, const std::vector<double>& bot);
 
     void rgb(draw::Context& c, const RGB& k, double a = 1) { c.set_source_rgba(k.r, k.g, k.b, a); }
@@ -253,11 +255,19 @@ void Scope::scene(const std::string& text) {
                                 if (e.arrayItems().size() >= 2) tr.push_back({e.arrayItems()[0].asDouble(), static_cast<int>(e.arrayItems()[1].asDouble())});
                         return true;
                     };
+                    if (const double T = l.getDouble("period"); T > 0) {
+                        PwmLeg leg{l.getString("name"), color(l.getString("color")), {}};
+                        leg.up = static_cast<int>(l.getDouble("upCol", -1));
+                        leg.dn = static_cast<int>(l.getDouble("dnCol", -1));
+                        leg.period = T;
+                        p.legs.push_back(std::move(leg));
+                        continue;
+                    }
                     int u0 = 0, d0 = 0;
                     measure::Transitions up, dn;
                     side("up", u0, up);
                     const bool two = side("dn", d0, dn);
-                    p.legs.push_back({l.getString("name"), color(l.getString("color")), measure::Leg(u0, up, d0, two ? &dn : nullptr, pj.getDouble("t0"), pj.getDouble("t1"))});
+                    p.legs.push_back({l.getString("name"), color(l.getString("color")), measure::Leg(u0, up, d0, two ? &dn : nullptr, pj.getDouble("t0"), pj.getDouble("t1")), -1, -1, 0});
                 }
             s.panels.push_back(std::move(p));
         }
@@ -312,7 +322,7 @@ void Scope::Impl::draw(draw::Context& c, const Columns& cols) {
         c.set_line_width(1);
         for (double x : tx) { c.move_to(std::round(x) + 0.5, p.y); c.line_to(std::round(x) + 0.5, p.y + p.h); }
         c.stroke();
-        if (p.digital) drawDigital(c, p); else if (p.pwm) drawPwm(c, p); else drawAnalog(c, p, cols);
+        if (p.digital) drawDigital(c, p); else if (p.pwm) drawPwm(c, p, cols); else drawAnalog(c, p, cols);
         rgb(c, line);
         c.set_line_width(1);
         c.rectangle(x0 + 0.5, p.y + 0.5, wpx - 1, p.h - 1);
@@ -679,7 +689,24 @@ void Scope::Impl::drawDigital(draw::Context& c, Panel& p) {
 // blocked. Near, when a period has room: the legs one above the other, each
 // its wave -- high while the upper switch is closed, low while the lower is,
 // in the middle while neither is.
-void Scope::Impl::drawPwm(draw::Context& c, Panel& p) {
+void Scope::Impl::drawPwm(draw::Context& c, Panel& p, const Columns& cols) {
+    for (PwmLeg& l : p.legs) {
+        if (l.up < 0) continue;
+        l.leg = {};
+        if (!cols.has(l.up) || cols.size(l.up) < 2) continue;
+        // the window, and what the averages at its ends reach
+        const double rate = cols.rate(l.up), start = cols.start(l.up), far = 3 * l.period;
+        const long n = cols.size(l.up), i0 = std::clamp(static_cast<long>(std::floor((t0 - far - start) * rate)), 0L, n),
+                   i1 = std::clamp(static_cast<long>(std::ceil((t1 + far - start) * rate)) + 1, i0, n);
+        if (i1 - i0 < 2) continue;
+        const double a = start + static_cast<double>(i0) / rate, b = start + static_cast<double>(i1 - 1) / rate;
+        int u0 = 0, d0 = 0;
+        measure::Transitions up, dn;
+        if (!measure::edgesOf(cols.data(l.up) + i0, static_cast<std::size_t>(i1 - i0), a, 1 / rate, u0, up)) continue;
+        const bool two = l.dn >= 0 && cols.has(l.dn) && cols.size(l.dn) >= i1 &&
+                         measure::edgesOf(cols.data(l.dn) + i0, static_cast<std::size_t>(i1 - i0), a, 1 / rate, d0, dn);
+        l.leg = measure::Leg(u0, up, d0, two ? &dn : nullptr, a, b, l.period);
+    }
     const double wpx = x1 - x0, perPx = (t1 - t0) / wpx;
     double T = 0;
     for (const PwmLeg& l : p.legs) if (l.leg.period() > 0) T = T > 0 ? std::min(T, l.leg.period()) : l.leg.period();

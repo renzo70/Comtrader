@@ -169,6 +169,11 @@
         geometry: JSON.parse(m.UTF8ToString(m._ct_view_geometry())),
       };
     }
+    // The converters' legs among columns: [{col, name}, ...] -> [{name, group, up, dn, period}, ...]
+    pwm(columns) {
+      const m = this.m;
+      return JSON.parse(m.UTF8ToString(m.ccall('ct_pwm', 'number', ['string'], [JSON.stringify({ columns })]))).legs;
+    }
     // A converter's leg of the scene (panel, leg: their places in it) at an
     // instant: {duty (NaN: blocked), frequency, state}; null if there is none.
     leg(panel, leg, t) {
