@@ -43,7 +43,7 @@ exit codes. It composes with the shell (`jq`, `xargs`, globbing) as git
 does.
 
 **Written from the ground up, on no library.** Comtrader is plain C++20
-and its standard library. Everything is its own code, about 11,100 lines: the COMTRADE
+and its standard library. Everything is its own code, about 20,000 lines: the COMTRADE
 reader and writer (also the 2013 single `.cff`), the `.CEV` and `.pl4` readers, the JSON it keeps its state in, the
 phasor filters, sequence components, power and impedance, fault location, the alignment of records by the fault itself, the zip of a store, the
 command line, and the whole plot: axes, ticks, legends, digital bars and
@@ -117,8 +117,8 @@ cmake --build build                 # the program, with the new page
 ```
 
 `ctest` in `build-wasm` checks the engine against the native program, and
-drives the page in a Firefox with no window. `view` itself is not on
-Windows yet; the page from the disk is.
+drives the page in a Firefox with no window. `view` itself and
+`capture` are not on Windows yet; the page from the disk is.
 
 ## Use
 
@@ -139,12 +139,12 @@ comtrader analyze relay.cfg           # the fault: its type, onset, clearing, tr
 ```
 comtrader view relay.cfg              # the record in the browser: zoom, cursors, values
 comtrader view                        # in a project: its records, followed as the project changes
-comtrader view --live energ500        # a real-time run as it goes (OpenHIL's ring, /dev/shm/openhil.energ500)
+comtrader view --live energ500        # a real-time run on this computer, as it goes
 comtrader view --live gfl --spec fig.json   # laid out as the figure plot --spec draws, followed as it is edited
 ```
 
 ```
-comtrader capture --live pwm --on conv.GHA --pre 0.001 --post 0.002 --freq 50   # when the gate switches
+comtrader capture --live pwm --on conv.GHA --pre 0.001 --post 0.002   # when the gate switches
 comtrader capture --live gfl --on Lf.a.i --above 2000 --follow --json            # every rise above 2 kA, a line each
 ```
 
@@ -154,6 +154,13 @@ the run's name and the trigger's time), with its line in history and
 `analyze` read from it; every command reads it. Where the names of the
 channels do not tell the phases, `--v VA,VB,VC --i IA,IB,IC` say which to
 analyze, given again for another place (the two ends of a line).
+
+What is measured on a cycle (a phasor, an impedance, the fault) needs the
+system's frequency. Where the record does not declare it, as a simulation's
+often does not, it is measured on the signals of that place, 50 or 60 Hz, and the
+result says on which: `50 Hz (measured on B2.a.v)`. A record may hold two
+systems, as the two sides of a dc link. What is not clear is asked for
+(`--freq`), not guessed.
 
 `analyze` prints in the terminal. With `--save` the analysis is also kept in
 the project, and a page open on it (`view`) shows it: what it found, marked on
@@ -169,7 +176,9 @@ Shift-drag: zoom to a stretch of time, or to a box (the time of every panel,
 the height of the one it is drawn in). On a panel's vertical axis, the
 wheel and a drag change its scale, a double click gives it back.
 Click: cursor A; shift-click: cursor B; the arrows move A sample by
-sample. `f`: the whole record.
+sample. `f`: the whole record. The pages a CTP case defines are tabs over
+the waveforms. A converter's gate signals are drawn by leg, as its duty, and
+as its switching when the window is short enough to see it.
 
 With `--live` the page is a scope on a run that is going on: the last
 stretch of it, moving. Space freezes it, and the frozen stretch is a record
