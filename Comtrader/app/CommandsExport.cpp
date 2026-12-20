@@ -95,6 +95,10 @@ io::WriteRecord gather(const Project& project, const std::string& record, const 
     if (const Json* ts = meta.getValue("timestamps")) {
         rec.first_sample = ts->getString("first_sample", "");
         rec.trigger = ts->getString("trigger", "");
+        rec.time_code = ts->getString("time_code", "");
+        rec.local_code = ts->getString("local_code", "");
+        rec.tmq_code = ts->getString("tmq_code", "");
+        rec.leapsec = ts->getString("leapsec", "");
     }
 
     const Json* meta_analog = meta.getValue("analog");

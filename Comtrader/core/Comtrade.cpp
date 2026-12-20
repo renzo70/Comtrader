@@ -207,6 +207,19 @@ void Comtrade::read_cfg() {
             if (!token.empty()) timemult = stod(token);
         }
     }
+    // 2013: time_code,local_code then tmq_code,leapsec
+    if (rev_year == "2013") {
+        auto pair_of = [&](string& first, string& second) {
+            if (!getline(fileCFG, token)) return;
+            const auto comma = token.find(',');
+            first = token.substr(0, comma);
+            second = comma == string::npos ? string() : token.substr(comma + 1);
+            trim_in_place(first);
+            trim_in_place(second);
+        };
+        pair_of(time_code, local_code);
+        pair_of(tmq_code, leapsec);
+    }
     fileCFG.close();
 }
 

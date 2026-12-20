@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "app/Project.hpp"
+#include "core/CivilTime.hpp"
 #include "core/Json.hpp"
 #include "store/Store.hpp"
 
@@ -335,9 +336,10 @@ inline double triggerOffset(const Json& meta, bool& ok) {
     ok = false;
     const Json* ts = meta.getValue("timestamps");
     if (ts == nullptr) return 0.0;
-    const double tr = parseTimestamp(ts->getString("trigger", ""));
-    const double fs = parseTimestamp(ts->getString("first_sample", ""));
-    if (tr > 0 && fs > 0) { ok = true; return tr - fs; }
+    // on the recorder's own clock: no time zone, no summer time, to the ns
+    const civil::Time tr = civil::parse(ts->getString("trigger", ""));
+    const civil::Time fs = civil::parse(ts->getString("first_sample", ""));
+    if (tr.ok && fs.ok && tr.sec > 0 && fs.sec > 0) { ok = true; return civil::between(tr, fs); }
     return 0.0;
 }
 

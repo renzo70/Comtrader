@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "core/CivilTime.hpp"
 #include "core/Comtrade.hpp"
 
 namespace io {
@@ -39,30 +40,6 @@ std::string normalizeDate(const std::string& raw, const std::string& revision) {
     return out;
 }
 
-// Days from 1970-01-01 to a civil date, and back (proleptic Gregorian, no
-// time zone: a cfg's dates are the recorder's clock, moved as they are).
-long long daysFromCivil(long long y, unsigned m, unsigned d) {
-    y -= m <= 2;
-    const long long era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = static_cast<unsigned>(y - era * 400);
-    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + static_cast<long long>(doe) - 719468;
-}
-
-void civilFromDays(long long z, long long& y, unsigned& m, unsigned& d) {
-    z += 719468;
-    const long long era = (z >= 0 ? z : z - 146096) / 146097;
-    const unsigned doe = static_cast<unsigned>(z - era * 146097);
-    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    y = static_cast<long long>(yoe) + era * 400;
-    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    const unsigned mp = (5 * doy + 2) / 153;
-    d = doy - (153 * mp + 2) / 5 + 1;
-    m = mp + (mp < 10 ? 3 : -9);
-    y += m <= 2;
-}
-
 // A cfg date moved `seconds` on, written as the cfg wrote it: month first
 // in a 1991 cfg, day first after; the fraction with as many digits as it
 // had (6 at least). Unreadable, it is left as it is.
@@ -78,7 +55,7 @@ std::string shiftDate(const std::string& raw, const std::string& revision, doubl
     int digits = static_cast<int>(std::strlen(frac));
     long long ns = 0;
     for (int k = 0; k < 9; ++k) ns = ns * 10 + (k < digits ? frac[k] - '0' : 0);
-    long long t = (daysFromCivil(y, static_cast<unsigned>(month), static_cast<unsigned>(day)) * 86400
+    long long t = (civil::daysFromCivil(y, static_cast<unsigned>(month), static_cast<unsigned>(day)) * 86400
                    + hh * 3600LL + mm * 60LL + ss);
     ns += std::llround(seconds * 1e9);
     t += ns >= 0 ? ns / 1000000000 : -((-ns + 999999999) / 1000000000);
@@ -86,7 +63,7 @@ std::string shiftDate(const std::string& raw, const std::string& revision, doubl
     long long days = t >= 0 ? t / 86400 : -((-t + 86399) / 86400);
     long long sod = t - days * 86400;
     long long yy; unsigned mo, dd;
-    civilFromDays(days, yy, mo, dd);
+    civil::civilFromDays(days, yy, mo, dd);
     digits = std::max(6, std::min(9, digits));
     long long f = ns;
     for (int k = 9; k > digits; --k) f /= 10;
@@ -484,6 +461,17 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
     // as the cfg wrote them
     timestamps.put("first_sample_cfg", comtrade.get_Time1());
     timestamps.put("trigger_cfg", comtrade.get_TimeTrigger());
+    // 2013: the stamps' offset from UTC (time_code), the place's
+    // (local_code), the clock's quality (tmq_code) and a leap second
+    if (rev == "2013") {
+        timestamps.put("time_code", comtrade.getTimeCode());
+        timestamps.put("local_code", comtrade.getLocalCode());
+        timestamps.put("tmq_code", comtrade.getTmqCode());
+        timestamps.put("leapsec", comtrade.getLeapSec());
+        bool ok = false;
+        const double off = civil::utcOffset(comtrade.getTimeCode(), ok);
+        if (ok) timestamps.put("utc_offset", off);
+    }
 
     Json alignment = Json::object();
     alignment.put("mode", "none");

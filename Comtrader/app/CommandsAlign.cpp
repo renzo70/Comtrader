@@ -48,12 +48,12 @@ int align(const Args& args) {
                 auto first = [&](const std::string& rec) {
                     const Json meta = metaFromStore(*project, rec);
                     const Json* ts = meta.getValue("timestamps");
-                    const double t = ts ? parseTimestamp(ts->getString("first_sample", "")) : 0.0;
-                    if (!(t > 0)) throw std::runtime_error(rec + ": no date to read its clock from");
+                    const civil::Time t = civil::parse(ts ? ts->getString("first_sample", "") : "");
+                    if (!t.ok || t.sec <= 0) throw std::runtime_error(rec + ": no date to read its clock from");
                     return t;
                 };
                 const double ref_off = offsets.contains(ref) ? offsets.getValue(ref)->asDouble(0.0) : 0.0;
-                offsets.put(set, ref_off + (first(set) - first(ref)));
+                offsets.put(set, ref_off + civil::between(first(set), first(ref)));
                 history = "align --set " + set + " --clock " + ref;
             } else {
                 offsets.put(set, std::stod(args.value("--offset", "0")));
@@ -167,28 +167,54 @@ int align(const Args& args) {
             if (records.empty()) {
                 return cli::emit(cli::fail("no records to align", "align"), json);
             }
-            // Collect absolute first-sample / trigger times.
-            std::vector<double> first(records.size()), trigger(records.size());
-            double project_t0 = std::numeric_limits<double>::max();
+            // The first sample's and the trigger's times, on each recorder's
+            // clock, compared to the nanosecond; with abs-time, in UTC where
+            // every record tells its clock's offset from it (2013's time_code)
+            std::vector<civil::Time> first(records.size()), trigger(records.size());
+            std::vector<std::string> first_text(records.size());
+            std::vector<double> utc(records.size(), 0.0);
+            std::vector<std::string> told, untold;
             for (std::size_t i = 0; i < records.size(); ++i) {
                 const Json meta = metaFromStore(*project, records[i]);
                 const Json* ts = meta.getValue("timestamps");
-                first[i] = ts ? parseTimestamp(ts->getString("first_sample", "")) : 0.0;
-                trigger[i] = ts ? parseTimestamp(ts->getString("trigger", "")) : 0.0;
-                project_t0 = std::min(project_t0, first[i]);
+                first_text[i] = ts ? ts->getString("first_sample", "") : "";
+                first[i] = civil::parse(first_text[i]);
+                trigger[i] = civil::parse(ts ? ts->getString("trigger", "") : "");
+                if (ts && ts->contains("utc_offset")) {
+                    utc[i] = ts->getDouble("utc_offset", 0.0);
+                    told.push_back(records[i]);
+                } else {
+                    untold.push_back(records[i]);
+                }
             }
+            const bool in_utc = by == "abs-time" && untold.empty();
+            auto list = [](const std::vector<std::string>& v) {
+                std::string out;
+                for (const std::string& x : v) out += (out.empty() ? "" : ", ") + x;
+                return out;
+            };
+            if (by == "abs-time" && !told.empty() && !untold.empty())
+                std::cerr << "warning: " << list(told) << " tell their clocks' offset from UTC, "
+                          << list(untold) << " do not: the clocks are taken as they read\n";
+            std::size_t earliest = 0;
+            auto at = [&](std::size_t i) {   // seconds from the earliest record's first sample
+                return civil::between(first[i], first[earliest]) - (in_utc ? utc[i] - utc[earliest] : 0.0);
+            };
+            for (std::size_t i = 1; i < records.size(); ++i)
+                if (at(i) < 0) earliest = i;
             for (std::size_t i = 0; i < records.size(); ++i) {
                 double off = 0.0;
                 if (by == "abs-time") {
-                    off = first[i] - project_t0;           // local 0 -> project time
-                } else {
-                    off = -(trigger[i] - first[i]);          // put each trigger at project t=0
+                    off = first[i].ok && first[earliest].ok ? at(i) : 0.0;   // local 0 -> project time
+                } else if (first[i].ok && trigger[i].ok) {
+                    off = -civil::between(trigger[i], first[i]);   // put each trigger at project t=0
                 }
                 offsets.put(records[i], off);
             }
             mode = by;
             if (by == "abs-time") {
-                alignment.put("project_t0", project_t0);
+                alignment.put("project_t0", parseTimestamp(first_text[earliest]));
+                alignment.put("clock", in_utc ? "utc" : "recorders");
             }
             history = "align --by " + by;
         } else {

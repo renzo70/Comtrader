@@ -165,10 +165,12 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
     cfg << (is_ascii ? "ASCII" : is_float ? "FLOAT32" : "BINARY") << EOL;
     if (!r1991) cfg << 1 << EOL;  // timemult, from 1999 on
     if (record.revision == "2013") {
-        // time_code,local_code: the stamps' offset from UTC, unknown here;
-        // tmq_code,leapsec: no time quality reported, no leap second
-        cfg << "0,0" << EOL;
-        cfg << "0,0" << EOL;
+        // time_code,local_code: the stamps' offset from UTC, the source's
+        // where it gave them (a 2013 record), else 0; tmq_code,leapsec:
+        // the source's, else no quality reported and no leap second
+        auto or0 = [](const std::string& v) { return v.empty() ? std::string("0") : v; };
+        cfg << or0(record.time_code) << "," << or0(record.local_code) << EOL;
+        cfg << or0(record.tmq_code) << "," << or0(record.leapsec) << EOL;
     }
     cfg.close();
 

@@ -65,6 +65,7 @@ grep -q 'opened m~2: .* 4 samples @ 500 Hz' out.txt || fail "second rate: $(cat 
 "$ct" events m~2 | grep -q 'TRIP (initial 0): \[0.002,1\]' || fail "second rate's digital: $("$ct" events m~2)"
 "$ct" samples -o s.csv > /dev/null
 [ "$(sed -n 2p s.csv | cut -d, -f4)" = 10 ] || fail "first rate's samples: $(cat s.csv)"
+"$ct" align --by abs-time | grep -q '  m~2: 0.005 s' || fail "second rate's place: $("$ct" align --by abs-time)"
 cd ..
 "$ct" look multi.cfg 2>&1 >/dev/null | grep -q 'sampled at 2 rates' || fail "look does not say the rates"
 rm -f multi.look*.png
@@ -161,3 +162,26 @@ if "$ct" open bad.cfg --as b > out.txt 2>&1; then fail "stamps that do not incre
 grep -q 'do not increase at sample 3' out.txt || fail "not said: $(cat out.txt)"
 cd ..
 echo "ok    no sampling rate: the rate the stamps show, a record of each step"
+
+# ---- 2013's time_code: two clocks, one in UTC-5, aligned in UTC
+mkdir p6 && cd p6
+code() {   # code NAME TIME_CODE FIRST_SAMPLE_TIME: set a 2013 .cfg's time_code and first sample
+    n=$(wc -l < "$1.cfg")
+    awk -v n="$n" -v c="$2" -v t="$3" 'NR == n - 1 { $0 = c "," c "\r" } NR == 8 { $0 = "15/07/2024," t "\r" } 1' "$1.cfg" > x && mv x "$1.cfg"
+}
+for r in e w; do one $r 2013 ASCII; printf '1,0,1,0\r\n2,1000,2,0\r\n3,2000,3,0\r\n4,3000,4,0\r\n' > $r.dat; done
+code e -5 10:00:00.000000
+code w 0 15:00:00.002000
+"$ct" open e.cfg --as e > /dev/null && "$ct" open w.cfg --as w > /dev/null
+grep -q '"utc_offset":-18000' .comtrader/signals/e/meta.json || fail "time_code not read: $(cat .comtrader/signals/e/meta.json)"
+"$ct" align --by abs-time > out.txt 2>&1
+grep -q '  e: 0 s' out.txt && grep -q '  w: 0.002 s' out.txt || fail "UTC alignment: $(cat out.txt)"
+# a record that does not tell its offset: the clocks as they read, and said
+one o 1999 ASCII; printf '1,0,1,0\r\n2,1000,2,0\r\n3,2000,3,0\r\n4,3000,4,0\r\n' > o.dat
+"$ct" open o.cfg --as o > /dev/null
+"$ct" align --by abs-time > out.txt 2>&1
+grep -q 'warning: e, w tell their clocks' out.txt || fail "mixed clocks not said: $(cat out.txt)"
+"$ct" select e -a VA > /dev/null 2>&1 && "$ct" export e --comtrade ee > /dev/null
+[ "$(tr -d '\r' < ee.cfg | tail -n 2 | head -n 1)" = "-5,-5" ] || fail "time_code not written back: $(tail -n 2 ee.cfg)"
+cd ..
+echo "ok    2013's time_code: records aligned in UTC, and written back"

@@ -32,6 +32,8 @@ struct WriteRecord {
     double sample_rate = 0.0;
     std::string first_sample;    // COMTRADE timestamp string
     std::string trigger;         // COMTRADE timestamp string
+    // 2013's codes, as the source gave them; empty: unknown
+    std::string time_code, local_code, tmq_code, leapsec;
     std::vector<WriteChannel> analog;
     std::vector<WriteDigital> digital;
 };

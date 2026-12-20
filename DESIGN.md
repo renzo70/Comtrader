@@ -206,6 +206,13 @@ Reglas:
   unidad, no lo distinguen de él (4800 Hz con estampas de 208 y 209 µs). Un salto de paso mayor
   que dos unidades de la estampa y que el 5 % abre otro tramo; estampas que no avanzan son un
   error. Leído entero, su `time.type` es `stamps`.
+- **Códigos de tiempo de 2013** (2026-12-20): `time_code,local_code` y `tmq_code,leapsec` se leen
+  a `timestamps` tal cual, y `time_code` además a `utc_offset` (segundos; `-5h30` → −19800; `x`
+  no da ninguno). `align --by abs-time` compara los relojes en UTC si todos los registros dicen su
+  `utc_offset`; si unos sí y otros no, los toma como leen y lo avisa. `export` de 2013 escribe los
+  códigos del registro; sin ellos, `0`. Las horas se comparan sin zona horaria ni horario de
+  verano, al nanosegundo (`core/CivilTime.hpp`): `abs-time`, `trigger`, `--clock` y el desfase del
+  disparo.
 - **Datos faltantes** (2026-12-19): lo que C37.111 marca como faltante -- un campo vacío en
   ASCII (1999, 2013), `99999` en ASCII de 1991, `0x8000` en BINARY, `0x80000000` en BINARY32 --
   se guarda como NaN en el store. `select` avisa cuántos hay por canal y `meta.analog[ch].missing`

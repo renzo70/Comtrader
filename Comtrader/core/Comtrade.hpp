@@ -86,6 +86,7 @@ private:
     double samp;
     int endsamp;
     vector<pair<double, long>> rate_table;
+    string time_code, local_code, tmq_code, leapsec;
     string Time1;
     string TimeTrigger;
     int ft = -1; // 0 BINARY (int16), 1 ASCII, 2 BINARY32 (int32), 3 FLOAT32
@@ -135,6 +136,11 @@ public:
     // the .dat's data type: 0 BINARY, 1 ASCII, 2 BINARY32, 3 FLOAT32
     int getFileType() const { return ft; }
     double getTimeMultiplier() const { return timemult; }
+    // C37.111-2013's last two lines, as written ("" before 2013)
+    string getTimeCode() const { return time_code; }
+    string getLocalCode() const { return local_code; }
+    string getTmqCode() const { return tmq_code; }
+    string getLeapSec() const { return leapsec; }
     vector<DigitalEvent> getDigitalEvents(const vector<string>& channel_ids) const;
     vector<DigitalActivity> getDigitalActivity(const vector<string>& channel_ids) const;
     int writeAnalogSamplesCsv(ostream& output, const vector<string>& channel_ids,
