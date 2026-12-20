@@ -33,10 +33,16 @@ public:
     // returns the file set of the parts.
     static RecordPaths splitCff(const std::string& path, const std::string& out_stem);
 
-    // How many sampling rates the .cfg declares (its nrates; at least 1).
-    static int rateCount(const std::string& cfg);
+    // How many sampling rates the record has: the .cfg's nrates; with
+    // nrates 0 (the times are the stamps'), the runs of samples a constant
+    // step apart in the .dat.
+    static int rateCount(const RecordPaths& paths);
 
-    // A record sampled at several rates (nrates > 1), one part of it: the
+    // Whether the .cfg gives exactly one rate (nrates 1): a record read as
+    // it is. Any other is read a part at a time, with splitRate.
+    static bool hasOneRate(const std::string& cfg);
+
+    // A record of several rates, or of none (nrates 0), one part of it: the
     // samples of rate `part` (from 1) written as a record of one rate, at
     // <out_stem>.cfg/.dat. The .dat bytes are copied as they are; the .cfg
     // keeps every line but the rate and the first sample's time, which is

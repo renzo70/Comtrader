@@ -327,13 +327,16 @@ int open(const Args& args) {
             }
 
             // A COMTRADE sampled at several rates: a record of each rate,
-            // the first under the alias, the others ALIAS~2, ALIAS~3...
+            // the first under the alias, the others ALIAS~2, ALIAS~3...; one
+            // with no rate (nrates 0), at the rate its stamps show, or a
+            // record of each run of them a constant step apart.
             std::vector<std::tuple<std::string, Json, Json>> parts;
             const std::string cfg_path = entry.getString("cfg", "");
-            const int nrates = cfg_path.empty() ? 1 : ComtradeReader::rateCount(cfg_path);
-            if (nrates > 1) {
-                const RecordPaths whole{entry.getString("stem", ""), cfg_path, entry.getString("dat", "")};
-                if (whole.dat.empty()) throw std::runtime_error("no .dat for " + cfg_path);
+            const RecordPaths whole{entry.getString("stem", ""), cfg_path, entry.getString("dat", "")};
+            const bool split = !cfg_path.empty() && !ComtradeReader::hasOneRate(cfg_path);
+            if (split && whole.dat.empty()) throw std::runtime_error("no .dat for " + cfg_path);
+            const int nrates = split ? ComtradeReader::rateCount(whole) : 1;
+            if (split) {
                 for (int k = 1; k <= nrates; ++k) {
                     const std::string a = k == 1 ? alias : alias + "~" + std::to_string(k);
                     const fs::path dir = project->signalsDir() / a;

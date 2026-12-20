@@ -200,6 +200,12 @@ Reglas:
   estampa en el `.dat`; sin estampas, un periodo del tramo anterior después de su última
   muestra). `source.rate` dice `{part, of, cfg, dat}`. `align --by abs-time` los pone en su
   lugar. `multirate` queda solo para leer el `.cfg` entero (`info FILE.cfg`).
+- **Sin frecuencia de muestreo** (`nrates 0`, 2026-12-20): los tiempos son las estampas. `open`
+  lee las estampas y hace un registro uniforme de cada tramo de paso constante (en general uno),
+  a la frecuencia que muestran: un número entero de Hz cuando las estampas, redondeadas a su
+  unidad, no lo distinguen de él (4800 Hz con estampas de 208 y 209 µs). Un salto de paso mayor
+  que dos unidades de la estampa y que el 5 % abre otro tramo; estampas que no avanzan son un
+  error. Leído entero, su `time.type` es `stamps`.
 - **Datos faltantes** (2026-12-19): lo que C37.111 marca como faltante -- un campo vacío en
   ASCII (1999, 2013), `99999` en ASCII de 1991, `0x8000` en BINARY, `0x80000000` en BINARY32 --
   se guarda como NaN en el store. `select` avisa cuántos hay por canal y `meta.analog[ch].missing`

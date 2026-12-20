@@ -63,12 +63,13 @@ Record Record::open(const std::string& file, const fs::path& store_dir, int rate
         if (paths.cfg.empty() || !fs::exists(paths.cfg))
             throw std::runtime_error("no COMTRADE .cfg at '" + file + "'");
         const std::string name = fs::path(paths.stem).filename().string();
-        const int rates = io::ComtradeReader::rateCount(paths.cfg);
+        const bool one = io::ComtradeReader::hasOneRate(paths.cfg);
+        if (!one && paths.dat.empty()) throw std::runtime_error("no .dat for " + paths.cfg);
+        const int rates = one ? 1 : io::ComtradeReader::rateCount(paths);
         if (rate < 1 || rate > rates)
             throw std::runtime_error(file + ": no sampling rate " + std::to_string(rate) + " (it has "
                                      + std::to_string(rates) + ")");
-        if (rates > 1) {
-            if (paths.dat.empty()) throw std::runtime_error("no .dat for " + paths.cfg);
+        if (!one) {
             paths = io::ComtradeReader::splitRate(paths, rate, (r.dir_ / "rate").string());
         }
         r.cfg_ = fs::absolute(paths.cfg).string();

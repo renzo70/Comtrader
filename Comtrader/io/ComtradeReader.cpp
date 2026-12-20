@@ -225,44 +225,36 @@ RecordPaths ComtradeReader::splitCff(const std::string& path, const std::string&
     return paths;
 }
 
-int ComtradeReader::rateCount(const std::string& cfg) {
-    Comtrade comtrade(cfg);
-    comtrade.read_cfg();
-    return std::max(1, comtrade.getNumRates());
-}
+namespace {
 
-RecordPaths ComtradeReader::splitRate(const RecordPaths& paths, int part, const std::string& out_stem) {
-    Comtrade comtrade(paths.cfg, paths.dat);
-    comtrade.read_cfg();
-    const auto& rates = comtrade.getRates();
-    if (part < 1 || part > static_cast<int>(rates.size()))
-        throw std::runtime_error(paths.cfg + ": no sampling rate " + std::to_string(part));
-    const int A = comtrade.getAnalogChannelCount(), D = comtrade.getDigitalChannelCount();
-    const int ft = comtrade.getFileType();
-    // the part's samples, counted from 0: [first, end)
-    const long first = part == 1 ? 0 : rates[part - 2].second;
-    const long end = rates[part - 1].second;
-    if (end <= first) throw std::runtime_error(paths.cfg + ": sampling rate " + std::to_string(part) + " has no samples");
-
-    // The .dat: the part's samples as they are. A binary sample is a fixed
-    // number of bytes; an ASCII one, a line.
-    const long bytes = 8 + A * (ft == 0 ? 2 : 4) + 2 * ((D + 15) / 16);
+// A .dat in memory, sample by sample: a binary sample is a fixed number of
+// bytes, an ASCII one a line.
+struct DatImage {
+    int ft = 0;
+    long bytes = 0;
+    double unit = 1e-6;              // one step of a stamp, in seconds
     std::vector<std::string> ascii;
     std::string binary;
-    if (ft == 1) {
-        ascii = linesOf(paths.dat);
-    } else {
-        std::ifstream in(paths.dat, std::ios::binary);
-        if (!in.is_open()) throw std::runtime_error("cannot read " + paths.dat);
-        binary.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+    DatImage(const Comtrade& c, const std::string& dat)
+        : ft(c.getFileType()),
+          bytes(8 + c.getAnalogChannelCount() * (c.getFileType() == 0 ? 2 : 4)
+                + 2 * ((c.getDigitalChannelCount() + 15) / 16)),
+          unit(1e-6 * c.getTimeMultiplier()) {
+        if (ft == 1) {
+            ascii = linesOf(dat);
+        } else {
+            std::ifstream in(dat, std::ios::binary);
+            if (!in.is_open()) throw std::runtime_error("cannot read " + dat);
+            binary.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        }
     }
-    const long have = ft == 1 ? static_cast<long>(ascii.size()) : static_cast<long>(binary.size() / bytes);
-    if (have < end)
-        throw std::runtime_error(paths.dat + ": " + std::to_string(have) + " samples, the .cfg counts "
-                                 + std::to_string(end));
+    long count() const {
+        return ft == 1 ? static_cast<long>(ascii.size()) : static_cast<long>(binary.size() / bytes);
+    }
     // A sample's stamp in seconds; NaN where it is missing (an empty field,
     // or 0xFFFFFFFF).
-    auto stamp = [&](long i) {
+    double stamp(long i) const {
         if (ft == 1) {
             const std::string& l = ascii[i];
             const std::size_t c1 = l.find(',');
@@ -270,12 +262,89 @@ RecordPaths ComtradeReader::splitRate(const RecordPaths& paths, int part, const 
             if (c2 == std::string::npos) return std::nan("");
             const std::string f = l.substr(c1 + 1, c2 - c1 - 1);
             if (f.find_first_not_of(" \t") == std::string::npos) return std::nan("");
-            return std::atof(f.c_str()) * 1e-6 * comtrade.getTimeMultiplier();
+            return std::atof(f.c_str()) * unit;
         }
         uint32_t v = 0;
         std::memcpy(&v, binary.data() + i * bytes + 4, 4);
-        return v == 0xFFFFFFFFu ? std::nan("") : v * 1e-6 * comtrade.getTimeMultiplier();
+        return v == 0xFFFFFFFFu ? std::nan("") : v * unit;
+    }
+};
+
+// The record's rates, as the .cfg's lines give them: {rate, number of the
+// last sample at it}. A .cfg with no rate (nrates 0) leaves the times to
+// the stamps: then the runs of samples a constant step apart, each at the
+// rate its stamps show (a whole number of Hz where the stamps cannot tell
+// it from one).
+std::vector<std::pair<double, long>> rateTable(const Comtrade& c, const DatImage* dat, const std::string& where) {
+    if (c.getNumRates() > 0) return c.getRates();
+    if (dat == nullptr) return c.getRates();
+    const long n = std::min<long>(c.getEndSample(), dat->count());
+    if (n < 2) throw std::runtime_error(where + ": no sampling rate, and too few samples to read one from the stamps");
+    std::vector<double> t(static_cast<std::size_t>(n));
+    for (long i = 0; i < n; ++i) {
+        t[i] = dat->stamp(i);
+        if (!std::isfinite(t[i]))
+            throw std::runtime_error(where + ": sample " + std::to_string(i + 1)
+                                     + " has no time stamp, and the .cfg gives no sampling rate");
+        if (i > 0 && !(t[i] > t[i - 1]))
+            throw std::runtime_error(where + ": the time stamps do not increase at sample " + std::to_string(i + 1));
+    }
+    const double tol = 2.0 * dat->unit;   // a stamp is rounded to its unit
+    auto rateOf = [&](long a, long z) {   // samples [a, z)
+        if (z - a < 2) {                  // one sample: the step to its neighbour
+            const long j = z < n ? z : a;
+            return 1.0 / (t[j] - t[j - 1]);
+        }
+        const double span = t[z - 1] - t[a], raw = static_cast<double>(z - a - 1) / span;
+        const double whole = std::round(raw);
+        return whole > 0 && std::abs(static_cast<double>(z - a - 1) / whole - span) <= dat->unit ? whole : raw;
     };
+    std::vector<std::pair<double, long>> table;
+    long a = 0;
+    for (long i = 2; i < n; ++i) {
+        const double step = (t[i - 1] - t[a]) / static_cast<double>(i - 1 - a);
+        const double d = t[i] - t[i - 1];
+        if (std::abs(d - step) > std::max(tol, 0.05 * step)) {
+            table.push_back({rateOf(a, i), i});
+            a = i;
+            ++i;   // a run has two samples at least before its step is known
+        }
+    }
+    table.push_back({rateOf(a, n), n});
+    return table;
+}
+
+}  // namespace
+
+int ComtradeReader::rateCount(const RecordPaths& paths) {
+    Comtrade comtrade(paths.cfg, paths.dat);
+    comtrade.read_cfg();
+    if (comtrade.getNumRates() > 0 || paths.dat.empty()) return std::max(1, comtrade.getNumRates());
+    const DatImage dat(comtrade, paths.dat);
+    return static_cast<int>(rateTable(comtrade, &dat, paths.cfg).size());
+}
+
+bool ComtradeReader::hasOneRate(const std::string& cfg) {
+    Comtrade comtrade(cfg);
+    comtrade.read_cfg();
+    return comtrade.getNumRates() == 1;
+}
+
+RecordPaths ComtradeReader::splitRate(const RecordPaths& paths, int part, const std::string& out_stem) {
+    Comtrade comtrade(paths.cfg, paths.dat);
+    comtrade.read_cfg();
+    const DatImage dat(comtrade, paths.dat);
+    const auto rates = rateTable(comtrade, &dat, paths.cfg);
+    if (part < 1 || part > static_cast<int>(rates.size()))
+        throw std::runtime_error(paths.cfg + ": no sampling rate " + std::to_string(part));
+    const int A = comtrade.getAnalogChannelCount(), D = comtrade.getDigitalChannelCount();
+    // the part's samples, counted from 0: [first, end)
+    const long first = part == 1 ? 0 : rates[part - 2].second;
+    const long end = rates[part - 1].second;
+    if (end <= first) throw std::runtime_error(paths.cfg + ": sampling rate " + std::to_string(part) + " has no samples");
+    if (dat.count() < end)
+        throw std::runtime_error(paths.dat + ": " + std::to_string(dat.count()) + " samples, the .cfg counts "
+                                 + std::to_string(end));
     // When the part starts: by its stamp, the recorder's word for the time
     // the rate changed; without stamps, one period of the rate before it
     // after that rate's last sample.
@@ -284,7 +353,7 @@ RecordPaths ComtradeReader::splitRate(const RecordPaths& paths, int part, const 
         const long a = k == 1 ? 0 : rates[k - 2].second, z = rates[k - 1].second;
         start += static_cast<double>(z - a) / rates[k - 1].first;
     }
-    const double s0 = stamp(0), sf = stamp(first);
+    const double s0 = dat.stamp(0), sf = dat.stamp(first);
     if (part > 1 && std::isfinite(s0) && std::isfinite(sf) && sf >= s0) start = sf - s0;
 
     RecordPaths out;
@@ -293,17 +362,17 @@ RecordPaths ComtradeReader::splitRate(const RecordPaths& paths, int part, const 
     {
         std::ofstream o(out.dat, std::ios::binary);
         if (!o.is_open()) throw std::runtime_error("cannot write " + out.dat);
-        if (ft == 1)
-            for (long i = first; i < end; ++i) o << ascii[i];
+        if (dat.ft == 1)
+            for (long i = first; i < end; ++i) o << dat.ascii[i];
         else
-            o.write(binary.data() + first * bytes, (end - first) * bytes);
+            o.write(dat.binary.data() + first * dat.bytes, (end - first) * dat.bytes);
     }
 
     // The .cfg: its lines as they are, but for the rates and the first
     // sample's time.
     const std::vector<std::string> lines = linesOf(paths.cfg);
     const std::size_t nrates_line = 2 + static_cast<std::size_t>(A + D) + 1;
-    const std::size_t date_line = nrates_line + 1 + rates.size();
+    const std::size_t date_line = nrates_line + 1 + static_cast<std::size_t>(std::max(comtrade.getNumRates(), 1));
     if (lines.size() <= date_line) throw std::runtime_error(paths.cfg + ": cut short");
     const std::string eol = lines[nrates_line].size() >= 2 && lines[nrates_line][lines[nrates_line].size() - 2] == '\r'
                                 ? "\r\n" : "\n";
@@ -371,7 +440,13 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
 
     const double rate = comtrade.getSampleRate();
     Json time = Json::object();
-    if (comtrade.getNumRates() <= 1) {
+    if (comtrade.getNumRates() == 0) {
+        // no rate: the .dat's stamps give the times (`open` reads the rate
+        // they show)
+        time.put("type", "stamps");
+        time.put("samples", comtrade.getEndSample());
+        time.put("unit", "s");
+    } else if (comtrade.getNumRates() == 1) {
         time.put("type", "uniform");
         time.put("start", 0.0);
         time.put("step", rate > 0 ? 1.0 / rate : 0.0);

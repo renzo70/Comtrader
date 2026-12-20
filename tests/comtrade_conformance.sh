@@ -13,14 +13,15 @@ le() {
     n=$1; i=0
     while [ $i -lt "$2" ]; do printf "\\$(printf %03o $((n & 255)))"; n=$((n >> 8)); i=$((i + 1)); done
 }
-# a one-analog, one-status .cfg: one REV TYPE [RATE,LAST]
+# a one-analog, one-status .cfg: one NAME REV TYPE [RATE,LAST]
 one() {
     if [ "$2" = 1991 ]; then
         printf 'ST,DEV\n2,1A,1D\n1,VA,A,,V,1,0,0,-32767,32767\n1,TRIP,0\n'
     else
         printf 'ST,DEV,%s\n2,1A,1D\n1,VA,A,,V,1,0,0,-32767,32767,1,1,P\n1,TRIP,,,0\n' "$2"
     fi | crlf > "$1.cfg"
-    { printf '50\n1\n%s\n' "${4:-1000,4}"
+    case "${4:-}" in 0,*) nrates=0 ;; *) nrates=1 ;; esac   # 0,LAST: no rate, the stamps give the times
+    { printf '50\n%s\n%s\n' "$nrates" "${4:-1000,4}"
       if [ "$2" = 1991 ]; then printf '07/15/94,10:00:00.000000\n07/15/94,10:00:00.010000\n%s\n' "$3"
       else printf '15/07/2024,10:00:00.000000\n15/07/2024,10:00:00.010000\n%s\n1\n' "$3"; fi
       [ "$2" = 2013 ] && printf '0,0\n0,0\n'
@@ -138,3 +139,25 @@ for want in 0.25 -0.5 0.75 1; do
 done
 cd "$dir"
 echo "ok    FLOAT32's values written in 16 bits over their range"
+
+# ---- no sampling rate (nrates 0): the times are the stamps'
+mkdir p5 && cd p5
+# 4800 Hz, the stamps rounded to the microsecond (208 or 209 us apart)
+one s48 1999 ASCII 0,960
+awk 'BEGIN { for (i = 0; i < 960; i++) printf "%d,%d,%d,0\r\n", i + 1, int(i * 1e6 / 4800 + 0.5), i }' > s48.dat
+"$ct" open s48.cfg --as r > out.txt || fail "nrates 0: $(cat out.txt)"
+grep -q 'opened r: .* 960 samples @ 4800 Hz' out.txt || fail "nrates 0, 4800 Hz: $(cat out.txt)"
+# 1000 Hz, then 250 Hz from the 11th sample: a record of each run
+one s2 1999 ASCII 0,20
+awk 'BEGIN { t = 0; for (i = 0; i < 20; i++) { printf "%d,%d,%d,0\r\n", i + 1, t, i; t += i < 9 ? 1000 : 4000 } }' > s2.dat
+"$ct" open s2.cfg --as q > out.txt || fail "two steps: $(cat out.txt)"
+grep -q 'opened q: .* 10 samples @ 1000 Hz' out.txt || fail "two steps, first: $(cat out.txt)"
+grep -q 'opened q~2: .* 10 samples @ 250 Hz' out.txt || fail "two steps, second: $(cat out.txt)"
+"$ct" info q~2 | grep -q 'start_time: *15/07/2024,10:00:00.013000' || fail "second step's start: $("$ct" info q~2)"
+# stamps that do not go forward
+one bad 1999 ASCII 0,3
+printf '1,0,1,0\r\n2,1000,2,0\r\n3,1000,3,0\r\n' > bad.dat
+if "$ct" open bad.cfg --as b > out.txt 2>&1; then fail "stamps that do not increase were taken"; fi
+grep -q 'do not increase at sample 3' out.txt || fail "not said: $(cat out.txt)"
+cd ..
+echo "ok    no sampling rate: the rate the stamps show, a record of each step"
