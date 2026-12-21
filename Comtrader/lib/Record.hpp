@@ -24,8 +24,9 @@ using ctjson::Json;
 class Record {
 public:
     // A record from its file: COMTRADE (its .cfg, the .dat beside it, or one
-    // .cff), a SEL .cev, an ATP .pl4, a CSV (.csv, .tsv) or a MATLAB .mat,
-    // each as the command reads it (io::CsvReader, io::MatReader say how).
+    // .cff), a SEL .cev, an ATP .pl4, a PSCAD run (its .inf, or a .out), a
+    // CSV (.csv, .tsv) or a MATLAB .mat, each as the command reads it
+    // (io::CsvReader, io::MatReader, io::PscadReader say how).
     // The channels are kept as a canonical store in `store_dir`; with none
     // given, in a directory of the system's temporary one, removed with the
     // Record. A COMTRADE sampled at several rates is read one rate at a

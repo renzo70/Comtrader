@@ -132,7 +132,7 @@
         // (nothing to open: the page is open)
       } else if (a === '--port') {
         i++;
-      } else if (/\.(cfg|cff|cev|pl4|csv|tsv|mat)$/i.test(a)) {
+      } else if (/\.(cfg|cff|cev|pl4|inf|csv|tsv|mat)$/i.test(a)) {
         return print('error: here a file is opened first: comtrader open ' + a, 'err');
       } else if (have.indexOf(a) >= 0) {
         names.push(a);
@@ -279,7 +279,17 @@
     const toOpen = [];
     for (const name of written) {
       const [base, ext] = parts(name);
-      if (RECORD.indexOf(ext) >= 0) {
+      if (ext === 'inf' && there(base, 'cfg')) {
+        // a COMTRADE's .inf: it goes with its .cfg
+      } else if (ext === 'inf') {
+        if (!ct.list(HOME).some((n) => parts(n)[1] === 'out' && parts(n)[0].replace(/_\d+$/, '') === base))
+          print(name + ' needs its .out files (' + base + '_01.out...): drop them too', 'err');
+        else if (toOpen.indexOf(name) < 0) toOpen.push(name);
+      } else if (ext === 'out') {
+        const inf = there(base.replace(/_\d+$/, ''), 'inf');
+        if (!inf) print(name + ' needs its .inf (' + base.replace(/_\d+$/, '') + '.inf): drop the two together', 'err');
+        else if (written.indexOf(inf) < 0 && !opened.has(inf) && toOpen.indexOf(inf) < 0) toOpen.push(inf);
+      } else if (RECORD.indexOf(ext) >= 0) {
         if (ext === 'cfg' && !there(base, 'dat')) {
           print(name + ' needs its .dat (' + base + '.dat): drop that too', 'err');
           continue;
@@ -290,7 +300,7 @@
         if (!cfg) print(name + ' needs its .cfg (' + base + '.cfg): drop the two together', 'err');
         else if (written.indexOf(cfg) < 0 && !opened.has(cfg)) toOpen.push(cfg);
       } else {
-        print(name + ': not a record (.cfg with its .dat, .cff, .cev, .pl4, .csv, .mat); it is in the folder: ls', 'dim');
+        print(name + ': not a record (.cfg with its .dat, .cff, .cev, .pl4, .inf with its .out, .csv, .mat); it is in the folder: ls', 'dim');
       }
     }
     for (const name of toOpen) {
@@ -401,7 +411,7 @@
     const width = Math.max(...tries.map((t) => t[0].length)) + 4;
     for (const [cmd, what] of tries) printParts(['  ', tryLink(cmd), ' '.repeat(width - cmd.length), h('span', 'dim', what)]);
     print('');
-    printParts(['Drop your own records here (.cfg with its .dat, .cff, .cev, .pl4, .csv, .mat). ', tryLink('comtrader help'), ' lists every command.']);
+    printParts(['Drop your own records here (.cfg with its .dat, .cff, .cev, .pl4, PSCAD .inf with its .out, .csv, .mat). ', tryLink('comtrader help'), ' lists every command.']);
     const inst = h('a', 'inst', 'Install');
     inst.href = 'https://github.com/renzo70/Comtrader#install';
     inst.target = '_blank';

@@ -89,12 +89,22 @@ function nativeJson(args, cwd) {
     put(path.join(tmp, 'fault.csv'));
     cases.push([['analyze', 'fault.csv', '--json'], 'analyze on a CSV']);
     cases.push([['channels', 'fault.csv', '--json'], 'channels of a CSV']);
+    // the same run as PSCAD writes it: an index and an .out
+    let inf = '', out = '';
+    const lines = text.trim().split('\n'), head = lines[0].split(',');
+    head.slice(1).forEach((d, k) => { inf += 'PGB(' + (k + 1) + ') Output Desc="' + d + '" Group="Main" Max=2.0 Min=-2.0 Units=""\n'; });
+    for (const line of lines.slice(1)) out += line.split(',').map((x) => ' ' + Number(x).toExponential(6).replace(/e([+-])(\d)$/, 'E$10$2').replace('e', 'E')).join('') + '\n';
+    fs.writeFileSync(path.join(tmp, 'run.inf'), inf);
+    fs.writeFileSync(path.join(tmp, 'run_01.out'), out);
+    put(path.join(tmp, 'run.inf'));
+    put(path.join(tmp, 'run_01.out'));
+    cases.push([['analyze', 'run.inf', '--json'], 'analyze on a PSCAD run']);
   }
   ct.chdir('/in');
   for (const [args, what] of cases) {
     const here = ct.run(args);
     const dir = /psrc/.test(args[1] || '') ? path.dirname(pl4) : /\.cev$/i.test(args[1] || '') ? path.join(examples, '5-sel-cev')
-              : /\.csv$/i.test(args[1] || '') ? tmp : path.dirname(sel);
+              : /\.(csv|inf)$/i.test(args[1] || '') ? tmp : path.dirname(sel);
     const there = nativeJson(args, dir);
     const diff = here.json ? same(here.json, there, '', []) : ['no JSON: ' + here.out + here.err];
     check(diff.length === 0, what + (diff.length ? ': ' + diff.slice(0, 3).join('; ') : ''));

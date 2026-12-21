@@ -1358,8 +1358,14 @@
     for (const f of files) {
       const m = /^(.*)\.([^.]+)$/.exec(f.name);
       const ext = m ? m[2].toLowerCase() : '';
-      if (['cfg', 'cff', 'pl4', 'cev', 'csv', 'tsv', 'mat'].indexOf(ext) < 0) {
-        if (['dat', 'hdr', 'inf'].indexOf(ext) < 0) said.push(f.name + ' is not a record');
+      // a PSCAD run: its .inf, its .out files with it (a COMTRADE's .inf goes with its .cfg)
+      if (ext === 'out') {
+        if (!byName.has(m[1].replace(/_\d+$/, '').toLowerCase() + '.inf')) said.push(f.name + ' needs its .inf: choose them together');
+        continue;
+      }
+      if (ext === 'inf' && byName.has(m[1].toLowerCase() + '.cfg')) continue;
+      if (['cfg', 'cff', 'pl4', 'cev', 'csv', 'tsv', 'mat', 'inf'].indexOf(ext) < 0) {
+        if (['dat', 'hdr'].indexOf(ext) < 0) said.push(f.name + ' is not a record');
         continue;
       }
       if (ext === 'cfg' && !byName.has(m[1].toLowerCase() + '.dat')) {

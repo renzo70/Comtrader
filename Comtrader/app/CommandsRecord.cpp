@@ -22,6 +22,7 @@
 #include "io/CevReader.hpp"
 #include "io/CsvReader.hpp"
 #include "io/MatReader.hpp"
+#include "io/PscadReader.hpp"
 
 namespace commands {
 
@@ -344,6 +345,15 @@ int open(const Args& args) {
                 meta = io::CsvReader::import(file, alias, record_dir, rate);
                 entry.put("csv", file);
                 opened_path = file;
+            } else if (io::PscadReader::matches(file)) {
+                // a PSCAD run: its .inf and its .out files, read once into a store
+                const std::string inf = io::PscadReader::index(file);
+                alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(inf).stem().string()) : as_alias;
+                const fs::path record_dir = project->signalsDir() / alias;
+                fs::create_directories(record_dir);
+                meta = io::PscadReader::import(file, alias, record_dir);
+                entry.put("pscad", inf);
+                opened_path = inf;
             } else if (io::MatReader::matches(file)) {
                 // a MATLAB file: read once into a store
                 alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;

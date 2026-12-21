@@ -7,8 +7,9 @@ on, and drawn.
 
 **Every record, one model.** COMTRADE (IEEE C37.111, 1991, 1999 and 2013, also the 2013 single `.cff` file), the
 SEL compressed event report (`.CEV`, with the relay's own summary,
-quantities and settings), ATP `.pl4` files (binary and ASCII), tables of
-samples in text (CSV) and MATLAB files (`.mat`) are read into one canonical
+quantities and settings), ATP `.pl4` files (binary and ASCII), a PSCAD
+run's output (`.inf` and `.out`), tables of samples in text (CSV) and MATLAB
+files (`.mat`) are read into one canonical
 store, one file per channel, in physical units.
 Everything else works on that store, whatever the record came from.
 
@@ -41,7 +42,7 @@ does.
 
 **Written from the ground up, on no library.** Comtrader is plain C++20
 and its standard library. Everything is its own code, about 20,000 lines: the COMTRADE
-reader and writer (also the 2013 single `.cff`), the `.CEV`, `.pl4`, CSV and `.mat` readers (the decompression a `.mat` needs too), the JSON it keeps its state in, the
+reader and writer (also the 2013 single `.cff`), the `.CEV`, `.pl4`, PSCAD, CSV and `.mat` readers (the decompression a `.mat` needs too), the JSON it keeps its state in, the
 phasor filters, sequence components, power and impedance, fault location, the alignment of records by the fault itself, the zip of a store, the
 command line, and the whole plot: axes, ticks, legends, digital bars and
 the band of events, and the drawing itself: the PDF, SVG and PNG files
@@ -263,7 +264,7 @@ another one, through `ssh -L`). The page never changes the project: what
 a cursor finds is measured afterwards with a command, which the page
 offers ready to copy. The same page, `web/dist/comtrader.html`, opens from
 the disk without the command: drop a `.cfg` with its `.dat`, a `.cff`, a
-`.pl4`, a `.cev`, a CSV or a `.mat` on it. Wheel: zoom about the pointer. Drag: move.
+`.pl4`, a `.cev`, a PSCAD `.inf` with its `.out` files, a CSV or a `.mat` on it. Wheel: zoom about the pointer. Drag: move.
 Shift-drag: zoom to a stretch of time, or to a box (the time of every panel,
 the height of the one it is drawn in). On a panel's vertical axis, the
 wheel and a drag change its scale, a double click gives it back.
@@ -322,7 +323,7 @@ An analysis keeps its records, their alignment and what was found in a
 project (`.comtrader/`), which the first `open` makes:
 
 ```
-comtrader open relay.cfg --as r       # or relay.cff, relay.cev, run.pl4, scope.csv, sim.mat, a store
+comtrader open relay.cfg --as r       # or relay.cff, relay.cev, run.pl4, Run.inf, scope.csv, sim.mat, a store
 comtrader channels r
 comtrader look r                      # the same first look, and its spec to start a figure from
 comtrader select r -a VA,VB,VC,IA,IB,IC -d TRIP
@@ -358,9 +359,14 @@ time" signal by signal; the vector `t`, `time` or `tout` is the time, or a
 number `fs` the rate, `dt` the step, and `f0` the system frequency.
 `open` says what it passed over (another length, complex numbers, a MATLAB
 object). With no time in the file, `--rate HZ` gives it. A MATLAB 7.3 file
-is HDF5, another format: saved with `-v7` it opens. Neither format says the
-system frequency unless the file does: the commands measure it, as for a
-`.pl4`. `export --comtrade` turns any of them into COMTRADE.
+is HDF5, another format: saved with `-v7` it opens. A PSCAD run opens by its
+`.inf` (or any of its `.out` files): each `PGB` line names a channel by its
+`Desc` and gives its `Units`, and the `.out` files beside it (`Run_01.out`,
+`Run_02.out`...) hold the time and the channels in that order; a `Desc` used
+in two groups takes its group (`Ia_BRK1`), and a `:` becomes `_`. None of
+these formats says the system frequency unless the file does: the commands
+measure it, as for a `.pl4`. `export --comtrade` turns any of them into
+COMTRADE.
 
 `comtrader help` lists every command, `comtrader help analyze` (or
 `comtrader analyze --help`) tells one, and `man comtrader` is the manual
@@ -436,7 +442,7 @@ any drawing:
   writes it. A maker who needs its equipment to write COMTRADE links this
   one and nothing else.
 - **libcomtrader** opens a record, in COMTRADE or another format (`.cev`,
-  `.pl4`, CSV, `.mat`), and measures it: phasors, the fault analysis, the
+  `.pl4`, PSCAD, CSV, `.mat`), and measures it: phasors, the fault analysis, the
   envelopes.
 
 A recorder, writing as it samples:
@@ -481,7 +487,7 @@ Or the waveforms alone, from any of the formats, to play them through a
 converter (a DAC, an amplifier of a test set):
 
 ```cpp
-comtrader::Record r = comtrader::Record::open("sim.mat");   // .cfg, .cff, .cev, .pl4, .csv
+comtrader::Record r = comtrader::Record::open("sim.mat");   // .cfg, .cff, .cev, .pl4, .inf, .csv
 for (const std::string& name : r.analog()) {
     const store::Column c = r.column(name);   // in physical units (c.unit), at c.sample_rate,
     // c.values[i] at c.start + i / c.sample_rate s: scaled to the converter's range and sent

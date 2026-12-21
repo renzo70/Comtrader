@@ -25,7 +25,11 @@ file), the SEL compressed event report
 .RI ( .cev ),
 ATP
 .I .pl4
-files, tables of samples in text
+files, a PSCAD run's output
+.RI ( .inf
+and its
+.IR .out ),
+tables of samples in text
 .RI ( .csv ,
 .IR .tsv )
 and MATLAB files
@@ -137,6 +141,10 @@ SEL
 .IR .cev ,
 ATP
 .IR .pl4 ,
+PSCAD
+.RI ( .inf
+or one of its
+.IR .out ),
 CSV
 .RI ( .csv ,
 .IR .tsv ),
@@ -162,6 +170,19 @@ A file with no time in it needs
 .BI \-\-rate " HZ"\fR.
 A MATLAB 7.3 file is HDF5: save it with
 .BR \-v7 .
+A PSCAD run names its channels in its
+.I .inf
+.RB ( Desc ,
+.BR Units ;
+a
+.B Desc
+in two groups takes its group, a
+.B :
+becomes
+.BR _ )
+and holds them in the
+.I .out
+files beside it.
 .TP
 .B select
 Materialize the chosen channels in the store.

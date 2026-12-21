@@ -23,6 +23,7 @@
 #include "draw/Deflate.hpp"
 #include "io/Import.hpp"
 #include "io/Inflate.hpp"
+#include "io/PscadReader.hpp"
 #include "lib/Record.hpp"
 
 #ifdef _WIN32
@@ -363,6 +364,47 @@ int main(int argc, char** argv) {
             check(all, "a MAT-file cut anywhere: refused with a message, or read as far as it is whole");
         }
 
+        // ---- PSCAD: the index and two .out files, numbers as Fortran writes them
+        {
+            const char* desc[] = {"Va", "Ia", "Ia", "Vabc:1", "TRIP"};
+            const char* group[] = {"Main", "BRK1", "BRK2", "Meter", "Prot"};
+            std::string inf;
+            for (int k = 0; k < 5; ++k)
+                inf += "PGB(" + std::to_string(k + 1) + ") Output Desc=\"" + desc[k] + "\" Group=\"" + group[k] +
+                       "\" Max=2.0 Min=-2.0 Units=\"" + (k == 4 ? "" : k == 1 || k == 2 ? "kA" : "kV") + "\"\n";
+            write(dir / "Run.inf", inf);
+            std::string o1 = "   Time      Va      Ia\n", o2;
+            char b[64];
+            for (int i = 0; i < kN; ++i) {
+                const double t = i / kFs;
+                // 13 characters a number: a negative one touches the one before
+                std::snprintf(b, sizeof b, " %13.6E%13.6E%13.6E%13.6E\n", t, va[i], ia[i] / 1000, -ia[i] / 1000);
+                o1 += b;
+                std::snprintf(b, sizeof b, " %13.6E%13.6E%13.6E\n", t, va[i], double(trip(tAt(i))));
+                o2 += b;
+            }
+            write(dir / "Run_01.out", o1);
+            write(dir / "Run_02.out", o2);
+            comtrader::Record r = comtrader::Record::open((dir / "Run_02.out").string());
+            const std::vector<std::string> names = r.analog();
+            std::vector<double> ka(ia.size());
+            for (std::size_t i = 0; i < ia.size(); ++i) ka[i] = ia[i] / 1000;
+            check(r.sampleRate() == kFs && names == std::vector<std::string>{"Ia_BRK1", "Ia_BRK2", "Va", "Vabc_1"} && r.column("Ia_BRK1").unit == "kA" &&
+                      maxDiff(r.column("Ia_BRK1").values, ka) < 1e-5 && maxDiff(r.column("Va").values, va) < 1e-4,
+                  "PSCAD: channels by Desc (Ia of two groups by group, ':' as '_'), units, numbers that touch");
+            check(std::fabs(firstEdge(r.digitals(), "TRIP") - (0.03 - kT0)) < 1e-9, "PSCAD: TRIP a digital");
+            write(dir / "Run_02.out", o2.substr(0, o2.size() / 2));
+            check(has(thrown([&] { comtrader::Record::open((dir / "Run.inf").string()); }), "samples"),
+                  "PSCAD: an .out shorter than the first, refused");
+            write(dir / "Run_02.out", "");
+            fs::remove(dir / "Run_02.out");
+            check(has(thrown([&] { comtrader::Record::open((dir / "Run.inf").string()); }), "names 5 channels, the .out files hold 3"),
+                  "PSCAD: an .out missing, said");
+            write(dir / "Run_02.out", o2);
+            write(dir / "comtrade.inf", "[Public Record_Information]\nSource=test\n");
+            check(!io::PscadReader::matches((dir / "comtrade.inf").string()), "a COMTRADE .inf is not taken for PSCAD's");
+        }
+
         // ---- the command
         if (argc >= 3) {
             const std::string c = std::string("\"") + argv[2] + "\"";
@@ -387,6 +429,8 @@ int main(int argc, char** argv) {
             check(has(m7, "opened mm: 2 analog, 1 digital, 1000 samples @ 4000 Hz") &&
                       has(m7, "note: v5.mat: passed over short (3 samples, the time has 1000)"),
                   "open a .mat: what it passed over, said");
+            const std::string p = run("cd \"" + dir.string() + "\" && " + c + " info Run.inf && " + c + " channels Run_01.out");
+            check(has(p, "revision:          PSCAD") && has(p, "D TRIP"), "info and channels on a PSCAD run, no project");
             const std::string r = run("cd \"" + dir.string() + "\" && " + c + " open bare.csv --rate 0");
             check(has(r, "--rate takes the sampling rate in Hz"), "open --rate 0 refused");
         }

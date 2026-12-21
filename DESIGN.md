@@ -61,7 +61,8 @@ ComtradeReader ─┐      signals/<rec>/<CH>.f32|.f64 (físico)   ┌─ Comtra
 Pl4Reader      ─┤      signals/<rec>/digital.json            ├─ CsvWriter
 CevReader      ─┼──▶   signals/<rec>/meta.json                ├─ MatWriter
 CsvReader      ─┤      + session.json (selección/alineación)  └─ Pl4Writer [fase futura]
-MatReader      ─┘
+MatReader      ─┤
+PscadReader    ─┘
                                    │
                                    ▼
                      Plot / Report (draw/) ─ consumidores del store
@@ -73,7 +74,7 @@ MatReader      ─┘
     a muestra. Es lo que enlaza un fabricante que genera COMTRADE en su equipo, sin nada más de
     Comtrader.
   - `libcomtrader`: sobre la anterior, el store, los otros formatos que se leen en él (`.pl4`,
-    `.cev`, CSV, `.mat`; Dewetron más adelante), las mediciones y el análisis de fallas
+    `.cev`, PSCAD, CSV, `.mat`; Dewetron más adelante), las mediciones y el análisis de fallas
     (`lib/Record`, `store/`, `measure/`). `Record::open` abre todos ellos: quien solo quiere
     las formas de onda (para reproducirlas con un DAC, por ejemplo) no pasa por la línea de
     comandos ni por un proyecto.
@@ -555,7 +556,7 @@ read-only y aceptan `--save` (§10).
 - `look [REC ... | FILE ...] [-o FILE.png] [--window a,b] [--digitals key|all|none|N] [--freq f0] [--each]`
   (2026-12-11; rehecho 2026-12-15): el primer vistazo, sin spec, para una persona y para un agente
   que mira la imagen.
-  - **Sobre el archivo, sin proyecto:** `look falla.cfg` (también .cff, .pl4, .cev, .csv, .mat) corre en un proyecto
+  - **Sobre el archivo, sin proyecto:** `look falla.cfg` (también .cff, .pl4, .cev, .inf de PSCAD, .csv, .mat) corre en un proyecto
     propio en un directorio temporal que se borra al terminar (`app/FileMode`); no deja nada salvo las
     páginas. Lo mismo `soe`, `events`, `timing`, `channels` sobre un archivo. Dentro de un proyecto,
     `look REC` como antes, y escribe el spec junto a la página (FILE.json) para empezar una propia.
@@ -706,9 +707,9 @@ read-only y aceptan `--save` (§10).
   ANAnn con el nombre de su ERAQnn, los Relay Word bits en orden MSB primero ("*" = sin uso),
   y los ajustes en `settings.txt`. fs = NFREQ × SAM/CYC_A; la hora del CEV es la del trigger
   (la fila ">"). `impedance --loop 1|2|0`: impedancia de secuencia Vk/Ik.
-- `open` de un CSV y de un `.mat` (2026-12-21): como el `.CEV`, se leen una vez a un store
-  (`io/Import`: columnas `.f32`, digital.json, meta.json; `source.format` = `"csv"` o
-  `"matlab"`).
+- `open` de un CSV, de un `.mat` y de una corrida de PSCAD (2026-12-21): como el `.CEV`, se leen una vez a un store
+  (`io/Import`: columnas `.f32`, digital.json, meta.json; `source.format` = `"csv"`,
+  `"matlab"` o `"pscad"`).
   - **CSV** (`io/CsvReader`, `.csv`, `.tsv`): el separador (coma, punto y coma, tabulador,
     espacios) y la coma decimal salen de las últimas líneas: la combinación que deja más
     filas de números y, a igualdad, más columnas. Las líneas de texto sobre la tabla se
@@ -741,8 +742,19 @@ read-only y aceptan `--save` (§10).
     distinto de 0 los corría; ahora parte de `time.start`.
   - **Frecuencia**: ninguno de los dos la dice salvo que el archivo la traiga (f0 en un
     `.mat`); los comandos la miden como en un `.pl4`.
-  - `info` sobre un `.cev`, `.csv` o `.mat` pasa por `app/FileMode` (los lee a un store);
+  - `info` sobre un `.cev`, `.csv`, `.mat` o una corrida de PSCAD pasa por `app/FileMode` (los lee a un store);
     sobre un `.cfg` o `.pl4` sigue leyendo el archivo directo.
+  - **PSCAD** (`io/PscadReader`, 2026-12-21): el `.inf` nombra los canales, una línea
+    `PGB(n) Output Desc="…" Group="…" Max=… Min=… Units="…"` por canal; los `.out` a su lado
+    (`NOMBRE_01.out`, `_02.out`…, en orden numérico) traen cada uno el tiempo y sus columnas, sin
+    encabezado (si hay una línea de texto arriba, se salta). El número de canales de todos los
+    `.out` debe ser el de las líneas PGB y todos con las mismas muestras. Los números se separan
+    por espacios o por el signo del siguiente (Fortran los pega: `2.0E+00-9.6E+01`); `D` como
+    exponente se acepta. Nombre: `Desc`; un `Desc` en dos grupos lleva su grupo (`Ia_BRK1`);
+    `:` pasa a `_` (separa registro y canal). `Group` queda en `source.groups`. Se abre por el
+    `.inf` o por cualquier `.out`; un `.inf` sin líneas PGB (el de un COMTRADE) no es de
+    PSCAD. En la página, un `.inf` junto a su `.cfg` es del COMTRADE. Formato tomado de la
+    ayuda de PSCAD descrita en fuentes públicas; no se probó con archivos del programa.
   - Probado en `tests/formats.cpp` con archivos que escribe la prueba como los escriben sus
     programas (planilla europea, fechas ISO, v4, v5 en los dos órdenes, v7, Simulink, la
     cabecera de un 7.3, un `.mat` cortado en cualquier punto), y fuera del repositorio
@@ -965,7 +977,7 @@ JavaScript, ni bibliotecas de terceros en la página.
 - **Tres entradas, una página.** (1) `comtrader view` en un proyecto: sus registros.
   (2) `comtrader view FILE.cfg ...` fuera de un proyecto: esos archivos, sin crear nada en el
   disco. (3) La página abierta desde el disco (`file://`), sin servidor: se sueltan o se eligen
-  los archivos (`.cfg` con su `.dat`, `.cff`, `.pl4`, `.cev`, `.csv`, `.mat`) y quedan en la memoria de la
+  los archivos (`.cfg` con su `.dat`, `.cff`, `.pl4`, `.cev`, `.inf` de PSCAD con sus `.out`, `.csv`, `.mat`) y quedan en la memoria de la
   página. Nada sale de la máquina en ninguno de los tres.
 - **Read-only.** El visor nunca muta el proyecto: no selecciona canales, no escribe en el
   store ni en `history`. Lo hallado con el cursor se mide después con comandos; la página
@@ -1120,7 +1132,7 @@ módulo (`comtrader_engine.js`, con el `.wasm` dentro; `web/build.js` lo escribe
   (`locate` responde "locate is not in the web build"). `plot` sí está (desde 2026-12-17,
   `draw/` sin bibliotecas): la misma figura que el nativo, byte a byte.
 - **Mismas respuestas que el nativo**: `tests/engine.js` corre el motor en node y compara el
-  JSON de `analyze`, `channels` y `soe` con el del comando nativo (COMTRADE, `.pl4`, `.cev`, CSV),
+  JSON de `analyze`, `channels` y `soe` con el del comando nativo (COMTRADE, `.pl4`, `.cev`, CSV, PSCAD),
   a 1e-9.
 - **Compilar.** El nativo no necesita Emscripten: toma la página ya hecha de `web/dist/` y la
   lleva dentro del binario (como las fuentes). Rehacerla:

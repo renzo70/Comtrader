@@ -180,7 +180,7 @@ std::vector<Listed> listFiles(const Subject& subject) {
         if (const Json* records = session.getValue("records")) {
             for (const auto& [name, entry] : records->objectItems()) {
                 (void)name;
-                for (const char* key : {"cfg", "dat", "pl4", "cev", "cff", "csv", "mat"}) {
+                for (const char* key : {"cfg", "dat", "pl4", "cev", "cff", "csv", "mat", "pscad"}) {
                     // a file opened by a relative name is the project's
                     // directory's: the page works there
                     const fs::path file(entry.getString(key, ""));
