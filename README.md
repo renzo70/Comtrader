@@ -95,8 +95,25 @@ curl -fsSL https://raw.githubusercontent.com/renzo70/Comtrader/master/install.sh
 
 The command goes to `~/.local/bin/comtrader` and its manual to
 `~/.local/share/man`: `man comtrader`. If `~/.local/bin` is not in your
-PATH, the script says what to add. On macOS the same line works, after
-`xcode-select --install` and `brew install cmake`.
+PATH, the script says what to add.
+
+### macOS
+
+First Apple's compiler and CMake:
+
+```
+xcode-select --install
+brew install cmake        # with Homebrew (https://brew.sh); or the installer at cmake.org
+```
+
+Then the same line as on Linux:
+
+```
+curl -fsSL https://raw.githubusercontent.com/renzo70/Comtrader/master/install.sh | sh
+```
+
+The command goes to `~/.local/bin/comtrader`, and `man comtrader` is its
+manual.
 
 ### Windows
 
@@ -148,6 +165,17 @@ cmake --build build
 ```
 
 On Fedora the packages are `gcc-c++ cmake`; on Arch, `gcc cmake`.
+The program is `build/comtrader`.
+
+### macOS
+
+```
+xcode-select --install
+brew install cmake
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
 The program is `build/comtrader`.
 
 ### Windows
