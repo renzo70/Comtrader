@@ -3,8 +3,10 @@
 //
 
 #include "Comtrade.hpp"
+#include "Quoted.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -13,6 +15,7 @@
 #include <stdexcept>
 #include <map>
 #include <limits>
+#include <set>
 #include "logger.hpp"
 
 namespace {
@@ -28,6 +31,17 @@ void trim_in_place(string& value) {
 
 bool blank(const string& field) {
     return field.find_first_not_of(" \t\r\n") == string::npos;
+}
+
+// The number a field of the .dat holds, or NaN where it holds none (an
+// empty field, or text a recorder or a hand left there).
+double number(const string& field) {
+    const char* s = field.c_str();
+    char* end = nullptr;
+    const double v = std::strtod(s, &end);
+    if (end == s) return std::numeric_limits<double>::quiet_NaN();
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') ++end;
+    return *end == '\0' ? v : std::numeric_limits<double>::quiet_NaN();
 }
 
 double parse_comtrade_timestamp(const string& value) {
@@ -130,7 +144,7 @@ void Comtrade::read_cfg() {
     // no revision year is 1991's first line
     if (rev_year.empty()) rev_year = "1991";
     else if (rev_year != "1991" && rev_year != "1999" && rev_year != "2013")
-        cfg_warnings.push_back("revision '" + rev_year + "' is none of C37.111's (1991, 1999, 2013): read as 1999");
+        cfg_warnings.push_back("revision " + quotedText(rev_year) + " is none of C37.111's (1991, 1999, 2013): read as 1999");
 
     ss.clear();
 
@@ -146,7 +160,7 @@ void Comtrade::read_cfg() {
         try {
             return stoi(field);
         } catch (const std::exception&) {
-            throw std::runtime_error(filenameCFG + ": '" + field + "' is not " + what);
+            throw std::runtime_error(filenameCFG + ": " + quotedText(field) + " is not " + what);
         }
     };
     need(static_cast<bool>(getline(fileCFG, line)), "the channel counts");
@@ -179,13 +193,47 @@ void Comtrade::read_cfg() {
         //digital_var.push_back(digital_buff);
     }
 
+    // A channel is named by its ch_id: one with none takes its kind and
+    // number (A3, D12), one that repeats another's gets _2, _3 (a recorder
+    // may give the same name to two lines' VA). Otherwise one of them would
+    // be lost: the record keeps its channels by name.
+    {
+        auto unique = [&](auto& channels, const char kind) {
+            std::set<string> used;
+            for (std::size_t i = 0; i < channels.size(); ++i) {
+                string id = channels[i].get_ch_id();
+                trim_in_place(id);
+                const string was = id;
+                bool renamed = false;
+                if (id.empty()) {
+                    id = string(1, kind) + to_string(i + 1);
+                    renamed = true;
+                }
+                if (used.count(id) != 0) {
+                    int k = 2;
+                    while (used.count(id + "_" + to_string(k)) != 0) ++k;
+                    id += "_" + to_string(k);
+                    renamed = true;
+                }
+                used.insert(id);
+                if (renamed) {
+                    channels[i].set_ch_id(id);
+                    cfg_warnings.push_back(string(kind == 'A' ? "analog" : "status") + " channel " + to_string(i + 1) +
+                                           (was.empty() ? " has no name" : " repeats the name " + was) + ": read as " + id);
+                }
+            }
+        };
+        unique(analog_var, 'A');
+        unique(digital_var, 'D');
+    }
+
     // the line frequency: non-critical, an empty one is unknown (0)
     need(static_cast<bool>(getline(fileCFG,token)), "the line frequency");
     trim_in_place(token);
     If = 0.0;
     if (!token.empty()) {
         try { If = stod(token); } catch (const std::exception&) {
-            cfg_warnings.push_back("line frequency '" + token + "' is not a number: taken as unknown");
+            cfg_warnings.push_back("line frequency " + quotedText(token) + " is not a number: taken as unknown");
         }
     }
 
@@ -203,11 +251,26 @@ void Comtrade::read_cfg() {
             rate_table.push_back({stod(line.substr(0, comma)),
                                   comma == string::npos ? throw std::runtime_error("") : stol(line.substr(comma + 1))});
         } catch (const std::exception&) {
-            throw std::runtime_error(filenameCFG + ": '" + line + "' is not a sampling rate and its last sample");
+            throw std::runtime_error(filenameCFG + ": " + quotedText(line) + " is not a sampling rate and its last sample");
         }
     }
+    // a rate of one sampling rate that is none (0, negative, not a number):
+    // C37.111's way to say that the stamps give the times, as nrates 0 does
+    const auto g = [](double v) { char b[32]; std::snprintf(b, sizeof b, "%g", v); return string(b); };
+    if (nrates == 1 && !(std::isfinite(rate_table.front().first) && rate_table.front().first > 0)) {
+        cfg_warnings.push_back("the sampling rate '" + g(rate_table.front().first) +
+                               "' is not one: the times are taken from the .dat's stamps");
+        nrates = 0;
+        rate_table.front().first = 0.0;
+    }
+    for (const auto& [rate, last] : rate_table)
+        if (nrates > 1 && !(std::isfinite(rate) && rate > 0))
+            throw std::runtime_error(filenameCFG + ": a sampling rate of " + g(rate) + " Hz, among " +
+                                     to_string(nrates) + " (each must be above 0)");
+    if (rate_table.back().second < 0)
+        throw std::runtime_error(filenameCFG + ": the last sample is numbered " + to_string(rate_table.back().second));
     samp = rate_table.front().first;
-    endsamp = static_cast<int>(rate_table.back().second);
+    endsamp = static_cast<int>(std::min<long>(rate_table.back().second, std::numeric_limits<int>::max()));
 
     getline(fileCFG, Time1);
     trim_in_place(Time1);
@@ -224,7 +287,7 @@ void Comtrade::read_cfg() {
     else if (token == "ASCII") ft = 1;
     else if (token == "BINARY32") ft = 2;
     else if (token == "FLOAT32") ft = 3;
-    else throw std::runtime_error("unknown .dat file type in the .cfg: '" + token + "'");
+    else throw std::runtime_error("unknown .dat file type in the .cfg: " + quotedText(token));
     LOG_INFO("DAT FORMAT: " + token);
 
     //cout<<ft<<endl;
@@ -234,7 +297,11 @@ void Comtrade::read_cfg() {
         LOG_INFO("Recognized as " + rev_year + " version");
         if (getline(fileCFG, token)) {
             trim_in_place(token);
-            if (!token.empty()) timemult = stod(token);
+            if (!token.empty()) {
+                const double m = number(token);
+                if (std::isfinite(m) && m > 0) timemult = m;
+                else cfg_warnings.push_back("time multiplier " + quotedText(token) + " is not one: taken as 1");
+            }
         }
     }
     // 2013: time_code,local_code then tmq_code,leapsec
@@ -1210,7 +1277,8 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
                                      const vector<string>& analog_channels,
                                      const vector<string>& digital_channels,
                                      const string& reference, double window_start,
-                                     double window_end) const {
+                                     double window_end,
+                                     const std::function<void(const vector<double>&)>* analog_sink) const {
     vector<int> analog_indexes;
     vector<string> analog_names;
     if (analog_channels.empty()) {
@@ -1272,11 +1340,14 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
     // stream's 6 a value lost float32 precision and a transition its sample
     analog_output.precision(17);
     digital_output.precision(17);
-    analog_output << "sample,time,relative_time";
-    for (const auto& name : analog_names) {
-        analog_output << ',' << name;
+    if (analog_sink == nullptr) {
+        analog_output << "sample,time,relative_time";
+        for (const auto& name : analog_names) {
+            analog_output << ',' << name;
+        }
+        analog_output << '\n';
     }
-    analog_output << '\n';
+    vector<double> chosen(analog_indexes.size());
 
     vector<int> previous(digital_indexes.size(), 0);
     vector<int> initial(digital_indexes.size(), 0);
@@ -1308,10 +1379,11 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
         }
         last_relative_time = relative_time;
 
-        analog_output << sample_number << ',' << now_time << ',' << relative_time;
+        if (analog_sink == nullptr) analog_output << sample_number << ',' << now_time << ',' << relative_time;
         for (size_t k = 0; k < analog_indexes.size(); ++k) {
             const double value = analog_values.at(analog_indexes.at(k));
-            analog_output << ',' << value;
+            if (analog_sink == nullptr) analog_output << ',' << value;
+            else chosen[k] = value;
             if (std::isnan(value)) {
                 analog_missing.at(k)++;
                 continue;
@@ -1322,7 +1394,8 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
             analog_sums.at(k) += value;
             analog_abs_maxs.at(k) = std::max(analog_abs_maxs.at(k), std::abs(value));
         }
-        analog_output << '\n';
+        if (analog_sink == nullptr) analog_output << '\n';
+        else (*analog_sink)(chosen);
         analog_rows++;
 
         for (size_t k = 0; k < digital_indexes.size(); ++k) {
@@ -1349,39 +1422,48 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
             string line;
             string token;
             vector<int> digital_values(D, 0);
-            for (int sample = 0; sample < endsamp && getline(fileDAT, line); ++sample) {
+            // a sample a line; a blank line is none (it would put every
+            // sample after it one step late)
+            for (int sample = 0; sample < endsamp && getline(fileDAT, line);) {
+                if (blank(line)) continue;
                 istringstream ss(line);
                 getline(ss, token, ',');
-                const long long sample_number = blank(token) ? sample + 1 : stoll(token);
+                const double n = number(token);
+                const long long sample_number = std::isfinite(n) ? static_cast<long long>(n) : sample + 1;
                 getline(ss, token, ',');
                 // with a rate the stamp is not needed, and 2013 lets it be empty
                 double now_time = 0.0;
+                const double stamp = number(token);
                 if (by_rate) {
                     now_time = sampleTime(sample, 0.0);
-                } else if (blank(token)) {
+                } else if (!std::isfinite(stamp)) {
                     throw std::runtime_error(filenameDAT + ": sample " + to_string(sample_number)
                                              + " has no time stamp, and the .cfg gives no sampling rate");
                 } else {
-                    now_time = sampleTime(sample, stod(token));
+                    now_time = sampleTime(sample, stamp);
                 }
 
                 vector<double> analog_values(A, 0.0);
                 for (int j = 0; j < A; ++j) {
                     if (!getline(ss, token, ',')) token.clear();
-                    // a missing value: an empty field (1999, 2013), 99999 (1991)
-                    const bool missing = blank(token) || (rev_year == "1991" && stol(token) == 99999);
+                    // a missing value: an empty field (1999, 2013), 99999 (1991),
+                    // or no number at all
+                    const double raw = number(token);
+                    const bool missing = !std::isfinite(raw) || (rev_year == "1991" && raw == 99999.0);
                     analog_values.at(j) = missing ? std::numeric_limits<double>::quiet_NaN()
-                                                  : analog_var.at(j).physical(stod(token));
+                                                  : analog_var.at(j).physical(raw);
                 }
 
                 // a status has no missing value: an empty field keeps the last state
                 for (int j = 0; j < D; ++j) {
-                    if (getline(ss, token, ',') && !blank(token)) {
-                        digital_values.at(j) = stoi(token) != 0 ? 1 : 0;
+                    if (getline(ss, token, ',')) {
+                        const double v = number(token);
+                        if (std::isfinite(v)) digital_values.at(j) = v != 0 ? 1 : 0;
                     }
                 }
 
                 process_sample(sample_number, now_time, analog_values, digital_values);
+                ++sample;
             }
         }
     } else {

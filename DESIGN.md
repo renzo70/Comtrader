@@ -462,6 +462,18 @@ read-only y aceptan `--save` (§10).
 - `phasor` — magnitud y ángulo del fundamental (DFT de 1 ciclo); `--at t`, `--harmonic h`
   (ventana de ciclos enteros de la fundamental). La frecuencia es `--freq`, la que el registro
   declara (`line_frequency`) o, sin ninguna de las dos, la que se mide (abajo).
+- **Un ciclo que no es un número entero de muestras** (2026-12-21): 960 Hz en un sistema de 50 Hz da
+  19,2 muestras por ciclo, y la DFT de 19 se equivocaba en 0,75 % y 4° (1234,5 Hz: 1,1 % y 11°). El
+  fasor de un tramo es la senoide a f0 que mejor lo ajusta (`measure::fitPhasor`, mínimos
+  cuadrados): exacto para una senoide, y sobre ciclos enteros es la DFT. Los filtros coseno y
+  Fourier de la serie (`impedance`, `locate`) tienen su propia ganancia a f0 cuando el ciclo no es
+  entero, y el retardo de cuarto de ciclo no es de 90° si N no es múltiplo de 4 (600 Hz a 60 Hz: 10
+  muestras, 3 de retardo, 108°): el fasor se despeja de las dos lecturas con esas ganancias. El
+  inicio (`x(n) − x(n − ciclo)`) toma el ciclo entre dos muestras, interpolado.
+- `--at t` fuera del registro es un error (antes daba 0 A); un ciclo con muestras faltantes, también.
+  `stats` no cuenta las faltantes (`missing`). La frecuencia declarada se comprueba en los canales
+  que se miden: si sus ondas muestran con claridad la otra (un .cfg que quedó en 60 Hz en un sistema
+  de 50), error que pide `--freq` (antes: ninguna falla, sin decir por qué).
 - **La frecuencia es de un lugar, no del registro** (2026-12-19): los dos lados de un enlace de
   continua pueden estar a 50 y a 60 Hz en la misma corrida. Si el registro no la declara, cada comando
   la mide en las señales que usa (`measure::systemFrequency`: un seno ajustado a tres ciclos, desde el
@@ -572,7 +584,14 @@ read-only y aceptan `--save` (§10).
     quita de cada canal antes de medir (un registro real traía 65 A: el polo abierto parecía conducir).
     Se informa si pasa de 0,5 % del pico.
   - **Inicio:** `measure::faultOnset` (el inicio de `look`, ahora en la biblioteca), la fase que lo
-    muestra primero; de las corrientes, y de las tensiones si ninguna corriente lo muestra.
+    muestra primero; de las corrientes, y de las tensiones si ninguna corriente lo muestra. Si en
+    ese "inicio" ninguna corriente sube ni ninguna tensión baja, no lo es: el registro empieza en la
+    falla (menos de un ciclo antes) y su primer cambio es el despeje; `found: false`,
+    `starts_in_fault`, en vez de una falla inventada en el despeje (era ABG).
+  - **Muestras faltantes** (NaN): se rellenan con el ciclo anterior (con el siguiente al comienzo)
+    antes de medir; una sola echaba a perder todos los fasores y RMS de su ciclo. `filled`: las más
+    de un canal. **Juegos:** un canal plano (una fase sin carga, en una falla de otra) entra en su
+    juego si otro canal del juego cambia; antes el juego se perdía y la falla quedaba sin corrientes.
     `measure::onset` acepta además un pre-falla de 1,25 ciclos (una simulación que arranca poco antes
     de la falla) cuando la señal no está en cero al empezar.
   - **Tipo:** por las componentes de secuencia de la fase a, como la selección de fase de un relé:
@@ -581,26 +600,35 @@ read-only y aceptan `--save` (§10).
     sus tensiones muestran V0). Con tierra, x0 contra x2 dice qué fase queda aparte (0°, 120°, 240°:
     no depende de la carga) y x2 contra Δx1, a media vuelta entre los dos casos, si esa es la fallada
     (AG) o lo son las otras dos (BCG). Sin tierra, x2/Δx1 más cerca de 60°, 180° o 300°: a-b, b-c,
-    c-a. El ángulo de x2/Δx1 se toma de corrientes y tensiones juntas: una carga que responde a la
+    c-a. **Evolución:** después del ciclo medido, cada cuarto de ciclo hasta que termina la primera
+    corriente; si el tipo gana fases y se mantiene medio ciclo, `fault.evolves` (tipo y ciclo).
+    El ángulo de x2/Δx1 se toma de corrientes y tensiones juntas: una carga que responde a la
     falla (motores) gira el de las corrientes decenas de grados (24° en vez de 60° en los dos
     registros a-b del ejemplo 2) y deja el de las tensiones (61°). Si las fases giran a-c-b, lo ve
     (la secuencia mayor antes de la falla) y lo dice.
   - **Despeje:** el cero de corriente del último polo fallado (`measure::flows`, los tramos de
     `intervals`, ahora en la biblioteca); un polo está abierto si después no queda corriente frente a
     la de antes. Si la corriente sigue (la falla se despejó en otro lado y vuelve la carga): donde el
-    RMS cae a otro nivel (`"by": "level"`). Sin corrientes no se dice.
+    RMS cae a otro nivel (`"by": "level"`). Sin corrientes no se dice. Si los polos vuelven a
+    conducir: `back` de cada polo y `dead_time_ms` (el texto pregunta "a reclose?").
   - **Fasores:** RMS de un ciclo, en tres instantes: antes (el ciclo que termina un cuarto de ciclo
     antes del inicio), en la falla (el último ciclo entero, hasta el tercero, en que la falla sigue
-    completa y antes de que abra el primer polo; `partial` si la falla dura menos de un ciclo) y
+    completa y antes de que abra el primer polo; `partial` si la falla dura menos de un ciclo, y
+    entonces el lazo dice que no es su impedancia) y
     después (el segundo ciclo tras el despeje). Fases y secuencias 1, 2, 0; ángulos desde V1 del
-    mismo ciclo.
+    mismo ciclo. En la falla, el promedio de ese ciclo y los que terminan un cuarto, medio y tres
+    cuartos de ciclo antes (`averaged`, si caben en la falla): la continua que decae hace girar el
+    fasor de un ciclo alrededor de su valor (3 a 4 % de error a tres ciclos con τ = 30 ms) y el
+    promedio la cancela (0,6 %); los armónicos siguen fuera, como en cada ciclo. El lazo a-b del
+    ejemplo 2, que se mueve, pasó de 5,915 Ω (un punto) a 6,411 (su media en ese tramo).
   - **Máximas:** pico (con su instante) y mayor RMS de un ciclo de cada corriente y de la residual,
     dentro de la falla; menor RMS de cada tensión y su fracción de la de antes.
   - **Lazo:** V/I del lazo de la falla (ag, bc, …; V1/I1 en la trifásica) en el instante de la falla, en
     ohmios primarios (o `--secondary`, con las relaciones del registro); un lazo a tierra lleva k0
     con `--k0` o `--z1`, `--z0` de la línea, y si no se dan lo dice. `--json`: además el camino del
     lazo en el plano R–X, cada cuarto de ciclo (`loop.path`: t, R, X). La figura la hace `impedance`
-    con `plot`. No localiza: eso es `locate`.
+    con `plot`. No localiza: eso es `locate`. Un lazo en el tercer cuadrante lo dice (`backwards`):
+    una falla detrás del relé, o las corrientes con la otra polaridad.
   - **Línea doble:** `--parallel` y `--k0m` (arriba). En la tabla de fasores, la residual de la
     paralela en los tres instantes; en el lazo, k0m y con qué canal.
   - **Otros juegos de corrientes** (`also in`, `also`): cada otro juego trifásico del registro se
@@ -622,6 +650,14 @@ read-only y aceptan `--save` (§10).
   - **Pruebas:** `tests/fault_analysis.cpp` (fallas hechas desde sus componentes de secuencia: los
     diez tipos, a-c-b, carga que responde, extremo sin I0, extremo con solo I0, despeje en otro lado,
     fallas cortas, offsets, solo tensiones) y `tests/analyze_file.sh` (los registros de los ejemplos).
+    Revisión del 2026-12-21, con registros hechos por un agente desde una línea radial resuelta por
+    componentes simétricas (fuera del repositorio): los diez tipos, falla cerca y lejos, con 20 y
+    200 Ω, sin carga y con carga pesada, a 600, 960, 1000, 1200, 1234,5, 2000, 4000, 4800 y
+    10000 Hz, a 50 y 60 Hz, fuera de la nominal (49 y 51 Hz), con ruido, armónicos, saturación
+    recortada, polaridad invertida, falla al principio y al final del registro, sin despeje, de
+    medio ciclo, evolutiva, con recierre y con huecos. Tipo, inicio y despeje correctos en todos;
+    el lazo dentro de 1 % (lo era de 4 %); `locate` por Takagi dentro de 0,7 %, por reactancia
+    exacto sin resistencia de falla (con 20 Ω y carga, −2,7 a −4,4 %: lo propio del método).
 - `intervals REC.CH --above X [--as NAME]` (2026-12-09): dónde fluye una corriente; cada tramo
   empieza y termina en el cruce por cero (o donde pasa la mitad del nivel, si llega antes:
   el cebado de un arco). Con `--as` queda como digital del registro en

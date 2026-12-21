@@ -43,13 +43,7 @@ std::pair<std::size_t, std::size_t> rangeFor(const Args& args, const Project& pr
     rangeIndices(col, has, ws, we, i0, i1);
 
     const std::string at = args.value("--at", "");
-    if (!at.empty() && col.sample_rate > 0 && f0 > 0) {
-        const long cycle = std::lround(col.sample_rate / f0);
-        const long center = std::lround((std::stod(at) - col.start) * col.sample_rate);
-        i1 = static_cast<std::size_t>(std::max<long>(center, cycle));
-        i0 = i1 - static_cast<std::size_t>(cycle);
-        if (i1 > col.values.size()) i1 = col.values.size();
-    }
+    if (!at.empty()) cycleAt(col, at, f0, i0, i1);
     return {i0, i1};
 }
 

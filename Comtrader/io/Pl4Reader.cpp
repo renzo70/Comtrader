@@ -364,7 +364,16 @@ bool Pl4Reader::matches(const std::string& input) {
 
 Pl4Data Pl4Reader::read(const std::string& path) {
     const std::string blob = readAll(path);
-    return looksBinary(blob) ? readBinary(blob, path) : readAscii(blob, path);
+    if (looksBinary(blob)) return readBinary(blob, path);
+    // a binary pl4 says its own size: one that has fewer bytes was cut short
+    // (a copy that stopped, a run that did not end)
+    if (blob.size() >= kBinHeader) {
+        const uint32_t nvar2 = u32le(blob, 48), size1 = u32le(blob, 56);
+        if (nvar2 > 0 && nvar2 % 2 == 0 && size1 > blob.size() + 1 && size1 < (1u << 31))
+            throw std::runtime_error("a binary pl4 cut short: it says " + std::to_string(size1 - 1) + " bytes, the file has " +
+                                     std::to_string(blob.size()) + ": " + path);
+    }
+    return readAscii(blob, path);
 }
 
 Json Pl4Reader::readMeta(const std::string& path, const std::string& record_name) {

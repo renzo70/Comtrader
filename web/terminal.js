@@ -23,16 +23,21 @@
     return e;
   }
   const down = () => { scroller.scrollTop = scroller.scrollHeight; };
-  function print(text, cls) {
-    log.appendChild(h('div', 'l' + (cls ? ' ' + cls : ''), text));
+  // the terminal keeps its last lines, as a terminal keeps its scrollback
+  const KEEP = 5000;
+  function add(d) {
+    log.appendChild(d);
+    while (log.childNodes.length > KEEP) log.removeChild(log.firstChild);
     down();
+  }
+  function print(text, cls) {
+    add(h('div', 'l' + (cls ? ' ' + cls : ''), text));
   }
   // a line made of parts: strings, or elements
   function printParts(parts, cls) {
     const d = h('div', 'l' + (cls ? ' ' + cls : ''));
     for (const p of parts) d.appendChild(typeof p === 'string' ? document.createTextNode(p) : p);
-    log.appendChild(d);
-    down();
+    add(d);
     return d;
   }
   // a command that runs when clicked, as if typed
@@ -40,6 +45,12 @@
     const a = h('a', 'try', cmd);
     a.href = '#';
     a.addEventListener('click', (e) => { e.preventDefault(); if (!busy) run(cmd); });
+    return a;
+  }
+  function reloadLink() {
+    const a = h('a', '', 'Reload the page');
+    a.href = '#';
+    a.addEventListener('click', (e) => { e.preventDefault(); location.reload(); });
     return a;
   }
   const paint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -84,7 +95,8 @@
     }
     return all;
   }
-  const stampOf = (m) => Array.from(m, ([p, f]) => p + ':' + f.size + ':' + f.mtime).sort().join('\n');
+  // the project's own files: what the viewer follows (a figure written is not)
+  const stampOf = (m) => Array.from(m).filter(([p]) => !theirs(p)).map(([p, f]) => p + ':' + f.size + ':' + f.mtime).sort().join('\n');
   // what a command wrote for the person: not the project's own files
   const theirs = (path) => path.indexOf(HOME + '/.comtrader/') !== 0 && path !== HOME + '/findings.jsonl';
   const human = (n) => (n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' kB' : (n / 1048576).toFixed(1) + ' MB');
@@ -146,10 +158,13 @@
     }
   }
 
+  const SHOW = 400;         // the lines of an output printed
   const history = [];
   let at = 0, busy = false;
 
+  let stopped = false;
   async function run(text, quiet) {
+    if (stopped) return;
     busy = true;
     line.hidden = true;
     if (!quiet) printParts([h('span', 'pr', PROMPT), text], 'cmd');
@@ -164,6 +179,12 @@
       print('error: ' + (e && e.message ? e.message : e), 'err');
     }
     busy = false;
+    if (ct && ct.dead) {
+      // the module itself stopped (out of memory, say): nothing more runs in it
+      stopped = true;
+      printParts(['The engine stopped and cannot go on. ', reloadLink(), ' to start again (what was opened here goes).'], 'err');
+      return;
+    }
     line.hidden = false;
     input.value = '';
     input.focus();
@@ -172,7 +193,7 @@
 
   async function runWords(words) {
     if (words.length === 0) return;
-    const [first, ...args] = words;
+    let [first, ...args] = words;
     if (first === 'clear') { log.textContent = ''; return; }
     if (first === 'ls') return ls(args);
     if (first !== 'comtrader') {
@@ -180,9 +201,17 @@
       return print(first + ': here only comtrader runs (and ls, clear). comtrader help lists its commands', 'err');
     }
     if (args[0] === 'view') return view(args.slice(1));
+    // analyze --web: here what --save leaves, and the viewer beside shows it
+    const web = args[0] === 'analyze' && args.indexOf('--web') >= 0;
+    if (web) args = args.map((a) => (a === '--web' ? '--save' : a));
     const before = files(HOME);
     const r = ct.run(args);
-    if (r.out) for (const l of r.out.replace(/\n$/, '').split('\n')) print(l);
+    if (r.out) {
+      // the first lines of a long output; a file holds all of it
+      const lines = r.out.replace(/\n$/, '').split('\n');
+      for (const l of lines.slice(0, SHOW)) print(l);
+      if (lines.length > SHOW) print('... ' + (lines.length - SHOW) + ' more lines: -o FILE writes them all, to download', 'dim');
+    }
     if (r.err) for (const l of r.err.replace(/\n$/, '').split('\n')) print(l, /^(error|usage)/i.test(l) ? 'err' : 'dim');
     const after = files(HOME);
     // what it wrote, to take
@@ -191,36 +220,96 @@
     // what it did to the project, to the viewer
     if (stampOf(before) !== stampOf(after)) {
       shown = shown.filter((n) => records().indexOf(n) >= 0);
+      if (web && r.code === 0) {
+        const rec = args.slice(1).find((a) => records().indexOf(a) >= 0);
+        if (rec) shown = [rec];
+      }
       await V.follow(shown);
     }
   }
 
   // ------------------------------------------------------------- records dropped on the page
   const plainAlias = (name) => name.replace(/[.:, ]/g, '_');
-  async function dropped(list) {
-    if (busy || list.length === 0) return;
-    const names = [];
+  const RECORD = ['cfg', 'cff', 'cev', 'pl4'];
+  const parts = (name) => { const m = /^(.*)\.([^.]+)$/.exec(name); return m ? [m[1], m[2].toLowerCase()] : [name, '']; };
+  // A file of that name in the folder, in any case of its extension.
+  const there = (base, ext) => ct.list(HOME).find((n) => { const [b, e] = parts(n); return b === base && e === ext; });
+  const quote = (name) => (/[\s'"\\]/.test(name) ? "'" + name.replace(/'/g, "'\\''") + "'" : name);
+
+  // Dropped while a command runs: taken when it ends.
+  let dropping = Promise.resolve();
+  function dropped(list) {
+    if (stopped || list.length === 0) return;
+    const files = Array.from(list);
+    if (busy) print('(' + files.map((f) => f.name).join(', ') + ': taken when this command ends)', 'dim');
+    dropping = dropping.then(async () => {
+      while (busy) await new Promise((r) => setTimeout(r, 50));
+      await take(files);
+    }).catch((e) => print('error: ' + (e && e.message ? e.message : e), 'err'));
+  }
+
+  async function take(list) {
+    // The files of one record keep one name: a .cfg and its .dat go
+    // together. A name the folder holds already is not written over (a
+    // record opened may be read from it again): the new one takes name_2.
+    const groups = new Map();
     for (const f of list) {
-      ct.writeFile(HOME + '/' + f.name, new Uint8Array(await f.arrayBuffer()));
-      names.push(f.name);
+      const [base] = parts(f.name);
+      if (!groups.has(base)) groups.set(base, []);
+      groups.get(base).push(f);
     }
-    print('(' + names.join(', ') + ': here, read in this page)', 'dim');
-    const lower = new Set(names.map((n) => n.toLowerCase()));
-    const have = new Set(records());
-    for (const name of names) {
-      const m = /^(.*)\.([^.]+)$/.exec(name), ext = m ? m[2].toLowerCase() : '';
-      if (['cfg', 'cff', 'cev', 'pl4'].indexOf(ext) < 0) continue;
-      if (ext === 'cfg' && !lower.has(m[1].toLowerCase() + '.dat') && !ct.exists(HOME + '/' + m[1] + '.dat') && !ct.exists(HOME + '/' + m[1] + '.DAT')) {
-        print(name + ' needs its .dat: drop the two together', 'err');
-        continue;
+    const written = [], renamed = [];
+    for (const [base, group] of groups) {
+      const taken = (b) => group.some((f) => there(b, parts(f.name)[1]));
+      // a .dat dropped for a .cfg here that waits for it completes it
+      const completes = group.every((f) => parts(f.name)[1] === 'dat') && there(base, 'cfg') && !there(base, 'dat');
+      let b = base;
+      if (!completes) for (let k = 2; taken(b); k++) b = base + '_' + k;
+      for (const f of group) {
+        const name = b + f.name.slice(base.length);
+        ct.writeFile(HOME + '/' + name, new Uint8Array(await f.arrayBuffer()));
+        written.push(name);
+        if (b !== base && renamed.indexOf(base + ' is taken: ' + b) < 0) renamed.push(base + ' is taken: ' + b);
       }
-      let alias = plainAlias(m[1]);
-      for (let k = 2; have.has(alias); k++) alias = plainAlias(m[1]) + '_' + k;
+    }
+    print('(' + written.join(', ') + ': here, read in this page' + (renamed.length ? '; ' + renamed.join('; ') : '') + ')', 'dim');
+
+    const have = new Set(records());
+    const opened = new Set(sources());
+    const toOpen = [];
+    for (const name of written) {
+      const [base, ext] = parts(name);
+      if (RECORD.indexOf(ext) >= 0) {
+        if (ext === 'cfg' && !there(base, 'dat')) {
+          print(name + ' needs its .dat (' + base + '.dat): drop that too', 'err');
+          continue;
+        }
+        toOpen.push(name);
+      } else if (ext === 'dat') {
+        const cfg = there(base, 'cfg');
+        if (!cfg) print(name + ' needs its .cfg (' + base + '.cfg): drop the two together', 'err');
+        else if (written.indexOf(cfg) < 0 && !opened.has(cfg)) toOpen.push(cfg);
+      } else {
+        print(name + ': not a record (.cfg with its .dat, .cff, .cev, .pl4); it is in the folder: ls', 'dim');
+      }
+    }
+    for (const name of toOpen) {
+      let alias = plainAlias(parts(name)[0]);
+      for (let k = 2; have.has(alias); k++) alias = plainAlias(parts(name)[0]) + '_' + k;
       have.add(alias);
-      const q = /[\s'"\\]/.test(name) ? "'" + name.replace(/'/g, "'\\''") + "'" : name;
-      await run('comtrader open ' + q + ' --as ' + alias);
+      await run('comtrader open ' + quote(name) + ' --as ' + alias);
+      if (stopped) return;
       if (records().indexOf(alias) >= 0) await run('comtrader view ' + alias);
     }
+  }
+  // the files the project's records were opened from, by name in the folder
+  function sources() {
+    const r = ct.run(['status', '--json']), out = [];
+    for (const rec of Object.values((r.json && r.json.records) || {})) {
+      const src = String(rec.source || rec.cfg || rec.path || '');
+      out.push(src.slice(src.lastIndexOf('/') + 1));
+    }
+    return out;
   }
 
   // ------------------------------------------------------------- completion

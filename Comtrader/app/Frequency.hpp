@@ -48,12 +48,29 @@ inline Frequency frequencyFor(const std::string& given, const app::Project& proj
         if (!(f.hz > 0.0)) throw std::runtime_error("--freq takes the system's frequency, 50 or 60");
         return f;
     }
-    if ((f.hz = meta.getDouble("line_frequency", 0.0)) > 0.0) return f;
-
     auto measured = [&](const std::string& ch) {
         const store::Column col = store::readColumn(project.signalsDir() / record, meta, ch);
         return measure::systemFrequency(col.values, col.sample_rate);
     };
+    if ((f.hz = meta.getDouble("line_frequency", 0.0)) > 0.0) {
+        // what the record declares, unless its own waves say the other
+        // (a .cfg left at 60 Hz in a 50 Hz system): measured there, every
+        // phasor is off and no fault is found, with nothing to say why
+        for (const std::string& ch : channels) {
+            double hz = 0.0;
+            try { hz = measured(ch); } catch (const std::exception&) { continue; }
+            if (!(hz > 0.0)) continue;
+            if (std::abs(hz - f.hz) > 0.05 * f.hz) {
+                char b[160];
+                std::snprintf(b, sizeof b, "the record says %g Hz, but %s is at %g Hz: give --freq %g "
+                              "(or --freq %g, to measure at what it says)", f.hz, ch.c_str(), hz, hz, f.hz);
+                throw std::runtime_error(b);
+            }
+            break;
+        }
+        return f;
+    }
+
     auto among = [&](const std::vector<std::string>& names, const char* more) {
         for (const std::string& ch : names) {
             const double hz = measured(ch);

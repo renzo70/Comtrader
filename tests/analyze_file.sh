@@ -56,7 +56,8 @@ grep -q 'A and kV do not add' err.txt || fail "A + kV message" "$(cat err.txt)"
 # a line on the same towers: its residual in the ground loop, k0m times it.
 # With this line's own residual standing for the other's, k0 0.3 and k0m 0.4
 # are k0 0.7: the same loop, in analyze and in impedance.
-zof() { echo "$1" | grep -o '"z":{[^}]*}'; }
+# (to 12 figures: the two add the same currents in another order)
+zof() { echo "$1" | grep -o '"z":{[^}]*}' | grep -o '[0-9.-]*[0-9]' | awk '{ printf "%.12g ", $1 }'; }
 a=$("$ct" analyze sel --k0 0.3,0 --parallel IAW,IBW,ICW --k0m 0.4,0 --json)
 b=$("$ct" analyze sel --k0 0.7,0 --json)
 echo "$a" | grep -q '"k0m":{"deg":0,"mag":0.4},"name":"ag","parallel":"IAW+IBW+ICW"' || fail "k0m in the loop" "$a"

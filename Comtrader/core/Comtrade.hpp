@@ -10,6 +10,7 @@
 #include<string>
 #include<vector>
 #include<utility>
+#include<functional>
 #include<fstream>
 #include<ostream>
 #include"cfg_analog.hpp"
@@ -149,11 +150,15 @@ public:
     int writeAnalogSamplesCsv(ostream& output, const vector<string>& channel_ids,
                               const string& reference, double window_start,
                               double window_end) const;
+    // With analog_sink, the analog samples go to it (a sample's values, in
+    // the order of the channels asked for) and not to analog_output as text:
+    // the store's way, with no text between the .dat and its columns.
     ExportResult exportSignals(ostream& analog_output, ostream& digital_output,
                                const vector<string>& analog_channels,
                                const vector<string>& digital_channels,
                                const string& reference, double window_start,
-                               double window_end) const;
+                               double window_end,
+                               const std::function<void(const vector<double>&)>* analog_sink = nullptr) const;
     //void register_observer(Signal* observer);
     //void remove_observer(Signal* observer);
     int get_index(char AD, string ch_id);

@@ -26,6 +26,7 @@ public:
     cfg_digital(string line, string rev_year);
     int get_Dn() const;
     string get_ch_id() const;
+    void set_ch_id(const string& id) { ch_id = id; }
     string get_ph() const;
     string get_ccbm() const;
     int get_y() const { return y; }  // normal (de-energized) state

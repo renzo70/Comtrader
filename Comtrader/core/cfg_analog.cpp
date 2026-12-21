@@ -3,6 +3,7 @@
 //
 
 #include "cfg_analog.hpp"
+#include "Quoted.hpp"
 #include <sstream>
 #include <stdexcept>
 #include <cctype>
@@ -26,13 +27,13 @@ bool blankField(const string& f) { return f.find_first_not_of(" \t") == string::
 // non-critical one may be empty, and then has its default.
 double number(const vector<string>& f, size_t i, double fallback, bool critical, const string& line) {
     if (i >= f.size() || blankField(f[i])) {
-        if (critical) throw std::runtime_error("a .cfg channel line lacks a field it needs: '" + line + "'");
+        if (critical) throw std::runtime_error("a .cfg channel line lacks a field it needs: " + quotedText(line));
         return fallback;
     }
     try {
         return stod(f[i]);
     } catch (const std::exception&) {
-        throw std::runtime_error("a .cfg channel line has '" + f[i] + "' where a number goes: '" + line + "'");
+        throw std::runtime_error("a .cfg channel line has " + quotedText(f[i]) + " where a number goes: " + quotedText(line));
     }
 }
 

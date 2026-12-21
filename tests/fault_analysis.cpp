@@ -24,7 +24,8 @@ static void check(bool ok, const std::string& what) {
 }
 
 static const double kPi = 3.14159265358979323846;
-static const double fs = 4800.0, f0 = 60.0;
+static double fs = 4800.0;   // changed by the last cases: a cycle of 16.67 samples
+static const double f0 = 60.0;
 static const double t_on = 0.1003, t_open = t_on + 4.0 / f0, t_len = 0.30;
 static const Complex kA = std::polar(1.0, 2.0 * kPi / 3.0);
 
@@ -299,6 +300,77 @@ int main() {
         const Pattern none = fromSeq(0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
         const measure::FaultAnalysis r = run(make(none, false));
         check(!r.found && !r.error.empty(), "no fault: " + r.error);
+    }
+    {
+        // the loop in the fault, against the circuit's: the decaying dc of
+        // the current (30 ms) sets the phasor of one cycle turning around its
+        // value, 3 or 4 % off three cycles in; four cycles averaged, within 1 %
+        const measure::FaultAnalysis r = run(make(ag, true));
+        const Complex z = 0.4 * 66.4 / (std::polar(300.0, -20.0 * kPi / 180.0) + 3.0 * g);
+        check(r.during.averaged && std::abs(r.z - z) < 0.01 * std::abs(z),
+              "AG: the loop within 1 % of V/I of the circuit, its dc averaged out");
+    }
+    {
+        // the record starts less than a cycle before the fault: its first
+        // change may be the clearing, which is not a fault's start. Told
+        // so, or the onset where it is; never a fault at the clearing
+        const Case full = make(ag, true);
+        int said = 0, found = 0;
+        bool wrong = false;
+        std::string what;
+        for (double before = 0.05; before < 1.0; before += 0.05) {
+            Case c;
+            const std::size_t from = static_cast<std::size_t>(std::lround((t_on - before / f0) * fs));
+            for (std::size_t p = 0; p < 3; ++p) {
+                c.v[p].assign(full.v[p].begin() + static_cast<long>(from), full.v[p].end());
+                c.i[p].assign(full.i[p].begin() + static_cast<long>(from), full.i[p].end());
+            }
+            const measure::FaultAnalysis r = run(c);
+            const double t0 = t_on - static_cast<double>(from) / fs;
+            if (!r.found && r.starts_in) ++said;
+            else if (r.found && r.type == "AG" && std::fabs(r.onset - t0) < 0.001) ++found;
+            else if (!wrong) { wrong = true; what = std::to_string(before) + " of a cycle: " + r.type + " at " + std::to_string(r.onset); }
+        }
+        check(!wrong && said > 0, "the record starts in the fault: told so (" + std::to_string(said) + " times) or the onset found (" +
+                                      std::to_string(found) + "), never a fault at the clearing" + (wrong ? " (" + what + ")" : ""));
+    }
+    {
+        // samples missing in the fault (NaN): filled from the cycle before
+        Case c = make(ag, true);
+        const std::size_t at = static_cast<std::size_t>(std::lround((t_on + 2.0 / f0) * fs));
+        for (std::size_t p = 0; p < 3; ++p)
+            for (std::size_t k = at; k < at + 20; ++k) c.v[p][k] = c.i[p][k] = std::nan("");
+        const measure::FaultAnalysis r = run(c);
+        check(r.found && r.type == "AG" && r.cleared && r.filled == 20 && std::isfinite(std::abs(r.z)),
+              "20 samples missing in the fault: AG, cleared, a loop");
+    }
+    {
+        // a to ground, and from three cycles in a-b to ground
+        const Case first = make(ag, true), then = make(turned(bcg, 2), true);
+        Case c = first;
+        const std::size_t at = static_cast<std::size_t>(std::lround((t_on + 3.0 / f0) * fs));
+        for (std::size_t p = 0; p < 3; ++p)
+            for (std::size_t k = at; k < c.v[p].size(); ++k) {
+                c.v[p][k] = then.v[p][k];
+                c.i[p][k] = then.i[p][k];
+            }
+        const measure::FaultAnalysis r = run(c);
+        check(r.type == "AG" && r.evolves_to == "ABG" && r.evolves_t > t_on + 3.0 / f0 && r.evolves_t < t_on + 4.5 / f0,
+              "AG, then ABG: told (" + r.evolves_to + ")");
+        check(run(make(ag, true)).evolves_to.empty(), "AG alone: no evolution");
+    }
+    {
+        // a cycle of 16.67 samples (1000 Hz in a 60 Hz system): the phasor
+        // fits the cycle as it is (a DFT of 17 samples was 1 % and 6 degrees off)
+        fs = 1000.0;
+        const measure::FaultAnalysis r = run(make(ag, true));
+        check(r.type == "AG" && std::fabs(std::abs(r.before.v[1]) - 66.4) < 0.01 &&
+                  std::fabs(std::abs(r.during.v[0]) - 0.4 * 66.4) < 0.01,
+              "1000 Hz at 60 Hz: 66.4 kV before, 0.4 of it in the fault (" + std::to_string(std::abs(r.before.v[1])) +
+                  ", " + std::to_string(std::abs(r.during.v[0])) + ")");
+        const Complex z = 0.4 * 66.4 / (std::polar(300.0, -20.0 * kPi / 180.0) + 3.0 * g);
+        check(std::abs(r.z - z) < 0.01 * std::abs(z), "1000 Hz at 60 Hz: the loop within 1 %");
+        fs = 4800.0;
     }
     std::printf(fails == 0 ? "all passed\n" : "%d FAILED\n", fails);
     return fails == 0 ? 0 : 1;

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -451,6 +452,34 @@ inline double toPrimary(const Json& meta, const std::string& channel, const std:
 }
 
 // Convert a project-time window to sample indices of `col`.
+// --at t: the samples of the cycle that ends at t (of the first cycle, for a
+// t inside it). A t the record does not reach is an error, not a cycle of
+// nothing.
+inline void cycleAt(const store::Column& col, const std::string& at, double f0, std::size_t& i0, std::size_t& i1) {
+    char* end = nullptr;
+    const double t = std::strtod(at.c_str(), &end);
+    if (end == at.c_str() || *end != '\0' || !std::isfinite(t)) throw std::runtime_error("--at takes seconds: " + at);
+    const std::size_t n = col.values.size();
+    const double fs = col.sample_rate;
+    const long cycle = std::lround(fs / f0);
+    if (n == 0 || !(fs > 0) || cycle < 1) throw std::runtime_error("--at: the channel holds no samples to measure");
+    if (static_cast<std::size_t>(cycle) > n) throw std::runtime_error("--at: the record is shorter than a cycle");
+    const double last = col.start + static_cast<double>(n - 1) / fs;
+    if (t < col.start - 1.0 / fs || t > last + 1.0 / fs) {
+        char b[120];
+        std::snprintf(b, sizeof b, "--at %g s is outside the record: it runs from %g to %g s", t, col.start, last);
+        throw std::runtime_error(b);
+    }
+    const long center = std::lround((t - col.start) * fs);
+    i1 = std::min(n, static_cast<std::size_t>(std::max<long>(center, cycle)));
+    i0 = i1 - static_cast<std::size_t>(cycle);
+    std::size_t missing = 0;
+    for (std::size_t k = i0; k < i1; ++k) missing += std::isnan(col.values[k]) ? 1 : 0;
+    if (missing > 0)
+        throw std::runtime_error("the cycle to " + at + " s holds " + std::to_string(missing) +
+                                 " samples the .dat does not have: measure at another --at");
+}
+
 inline void rangeIndices(const store::Column& col, bool has, double ws, double we,
                          std::size_t& i0, std::size_t& i1) {
     const std::size_t n = col.values.size();
@@ -465,6 +494,59 @@ inline void rangeIndices(const store::Column& col, bool has, double ws, double w
     i1 = b < 0 ? 0 : static_cast<std::size_t>(b);
     if (i1 > n) i1 = n;
     if (i0 > i1) i0 = i1;
+}
+
+// ---- text for a person: lines of at most 80 columns
+// What a command writes for a person to read keeps to the width of a
+// terminal; --json has the same on one line, for a program.
+inline constexpr std::size_t kColumns = 80;
+
+// The columns a line takes: its characters, not the bytes of their UTF-8.
+inline std::size_t columns(const std::string& s) {
+    std::size_t n = 0;
+    for (const char c : s)
+        if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) ++n;
+    return n;
+}
+
+// A piece of a line, and what goes before it when it follows another on
+// the same line (", ", "; ", " "). A piece is never broken.
+struct Piece {
+    std::string sep, text;
+};
+
+// Pieces on lines of at most kColumns: the first line begins with `first`,
+// the others with `cont`. A piece that would pass the width begins a new
+// line, and what its separator holds besides blanks (a comma) stays at the
+// end of the line before. A piece wider than a line goes on one of its own.
+inline std::vector<std::string> packed(const std::string& first, const std::string& cont, const std::vector<Piece>& pieces) {
+    std::vector<std::string> lines{first};
+    bool fresh = true;   // nothing on the line yet but its beginning
+    for (const Piece& p : pieces) {
+        std::string& line = lines.back();
+        if (fresh) {
+            line += p.text;
+            fresh = false;
+        } else if (columns(line) + columns(p.sep) + columns(p.text) <= kColumns) {
+            line += p.sep + p.text;
+        } else {
+            std::string mark = p.sep;
+            while (!mark.empty() && mark.back() == ' ') mark.pop_back();
+            line += mark;
+            lines.push_back(cont + p.text);
+        }
+    }
+    for (std::string& l : lines)
+        while (!l.empty() && l.back() == ' ') l.pop_back();
+    return lines;
+}
+
+// A sentence on lines of at most kColumns, broken between its words.
+inline std::vector<std::string> wrapped(const std::string& first, const std::string& cont, const std::string& text) {
+    std::vector<Piece> words;
+    std::istringstream in(text);
+    for (std::string w; in >> w;) words.push_back({" ", w});
+    return packed(first, cont, words);
 }
 
 }  // namespace cmdutil

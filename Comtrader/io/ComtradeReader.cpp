@@ -219,7 +219,9 @@ struct DatImage {
                 + 2 * ((c.getDigitalChannelCount() + 15) / 16)),
           unit(1e-6 * c.getTimeMultiplier()) {
         if (ft == 1) {
-            ascii = linesOf(dat);
+            // a sample a line: a blank line is none
+            for (std::string& l : linesOf(dat))
+                if (l.find_first_not_of(" \t\r\n") != std::string::npos) ascii.push_back(std::move(l));
         } else {
             std::ifstream in(dat, std::ios::binary);
             if (!in.is_open()) throw std::runtime_error("cannot read " + dat);
@@ -299,6 +301,12 @@ int ComtradeReader::rateCount(const RecordPaths& paths) {
     if (comtrade.getNumRates() > 0 || paths.dat.empty()) return std::max(1, comtrade.getNumRates());
     const DatImage dat(comtrade, paths.dat);
     return static_cast<int>(rateTable(comtrade, &dat, paths.cfg).size());
+}
+
+std::vector<std::string> ComtradeReader::cfgWarnings(const std::string& cfg) {
+    Comtrade comtrade(cfg);
+    comtrade.read_cfg();
+    return comtrade.getWarnings();
 }
 
 bool ComtradeReader::hasOneRate(const std::string& cfg) {

@@ -22,6 +22,9 @@ struct FaultPhasors {
     bool has = false;
     double t = 0.0;             // seconds from the first sample: where the cycle ends
     bool partial = false;       // the cycle does not fit in its stretch (a fault shorter than a cycle)
+    bool averaged = false;      // the mean of the cycles that end at t and a quarter, a half and three
+                                // quarters of a cycle before it: a decaying dc, which turns the
+                                // phasor of one cycle around its value, cancels
     std::array<Complex, 3> v{}, i{};        // a, b, c
     std::array<Complex, 3> vseq{}, iseq{};  // zero, positive, negative, of phase a
     Complex ref{1.0, 0.0};      // the direction the angles are told from: that of V1 (of I1 without voltages)
@@ -44,8 +47,10 @@ struct FaultPole {
 struct FaultAnalysis {
     bool found = false;
     std::string error;          // found = false: why
+    bool starts_in = false;     // found = false: the record starts in the fault (no cycle before it)
     bool has_v = false, has_i = false;
     std::size_t cycle = 0;      // samples in a cycle
+    std::size_t filled = 0;     // the most samples a channel was missing (NaN), filled from the cycle next to them
     bool acb = false;           // the phases turn a-c-b
 
     // every time: seconds from the first sample
@@ -58,6 +63,8 @@ struct FaultAnalysis {
     std::array<bool, 3> phases{};
     bool ground = false;
     std::string type_from;      // "currents" | "voltages"
+    std::string evolves_to;     // a fault that takes more phases later ("ABG" after "AG"); "" if not
+    double evolves_t = 0.0;     // the end of the first cycle that shows it
     // what the type is told from: |x2/dx1|, |x0/dx1| and the angle of x2/dx1
     // (x2, x0: the negative and the zero sequence of phase a in the fault; dx1:
     // the change of the positive from before)

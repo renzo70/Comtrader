@@ -113,6 +113,39 @@ function check(ok, what) {
     check(await until('comtraderViewer.S.records.size === 1 && comtraderViewer.S.records.has("sel")'), 'rm: the viewer follows');
     const ls = await type('ls');
     check(ls.slice(1).map((l) => l.split(/\s+/)[0]).join() === 'findings.jsonl,report.json,report.pdf,sel421_ab_1705.cfg,sel421_ab_1705.dat,sel421_ag_fault.cfg,sel421_ag_fault.dat', 'ls: the files here: ' + ls.slice(1).join(' | '));
+
+    // a long output: its first lines, and how to have all of it
+    const many = await type('comtrader samples --ch sel.IAW');
+    check(many.length === 402 && /^\.\.\. 601 more lines: -o FILE writes them all/.test(many[401]), 'a long output: the first 400 lines, and -o for the rest');
+
+    // dropped again, of a name the folder holds: written apart, not over it
+    const setFiles = async (list) => {
+      const el = await b.send('script.evaluate', { expression: 'document.getElementById("f-open")', target: { context: b.ctx }, awaitPromise: false });
+      const k = await count();
+      await b.send('input.setFiles', { context: b.ctx, element: { sharedId: el.result.sharedId }, files: list });
+      await until('document.querySelectorAll("#t-log .l").length > ' + k + ' && !document.getElementById("t-line").hidden', 30000);
+      await wait(300);
+      await until('!document.getElementById("t-line").hidden', 30000);
+      return (await lines(k)).join('\n');
+    };
+    let got = await setFiles([ab + '.cfg', ab + '.dat']);
+    check(/sel421_ab_1705_2\.cfg, sel421_ab_1705_2\.dat: here, read in this page; sel421_ab_1705 is taken: sel421_ab_1705_2\)/.test(got) && /opened sel421_ab_1705_2:/.test(got) && (await records()) === 'sel421_ab_1705_2',
+          'a name the folder holds: the new files are name_2, opened: ' + got.split('\n')[0]);
+    // a .cfg alone waits for its .dat; the .dat dropped after it opens the two
+    fs.copyFileSync(path.join(examples, '1-comtrade/sel421_ag_fault.cfg'), path.join(tmp, 'solo.cfg'));
+    fs.copyFileSync(path.join(examples, '1-comtrade/sel421_ag_fault.dat'), path.join(tmp, 'solo.dat'));
+    fs.writeFileSync(path.join(tmp, 'notes.txt'), 'notes\n');
+    got = await setFiles([path.join(tmp, 'solo.cfg')]);
+    check(/solo\.cfg needs its \.dat \(solo\.dat\): drop that too/.test(got), 'a .cfg alone: it needs its .dat');
+    got = await setFiles([path.join(tmp, 'solo.dat')]);
+    check(/opened solo:/.test(got) && (await records()) === 'solo', 'and its .dat after it: the two opened');
+    got = await setFiles([path.join(tmp, 'notes.txt')]);
+    check(/notes\.txt: not a record/.test(got), 'another file: not a record, and kept in the folder');
+
+    // analyze --web: what --save leaves, shown beside
+    got = (await type('comtrader analyze sel --web')).join('\n');
+    check(!/error/.test(got) && (await until('comtraderViewer.S.records.size === 1 && comtraderViewer.S.records.has("sel")')), 'analyze --web: the record beside, no error');
+
     await b.keys(Array.from('clear').concat(['\uE007']));
     check((await until('document.querySelectorAll("#t-log .l").length === 0')), 'clear');
   } catch (e) {

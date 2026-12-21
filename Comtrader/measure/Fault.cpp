@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 #include "measure/Measure.hpp"
@@ -17,13 +18,33 @@ using Waves = std::array<const std::vector<double>*, 3>;
 
 // RMS phasor of the N samples before n1, on the frame of sample 0
 Complex cyclePhasor(const std::vector<double>& x, double fs, double f0, std::size_t n1, std::size_t N) {
-    double re = 0.0, im = 0.0;
-    for (std::size_t n = n1 - N; n < n1; ++n) {
-        const double th = 2.0 * kPi * f0 * static_cast<double>(n) / fs;
-        re += x[n] * std::cos(th);
-        im -= x[n] * std::sin(th);
+    // the cycle need not be N samples whole (19.2 at 960 Hz in a 50 Hz system)
+    return measure::fitPhasor(x, fs, f0, n1 - N, n1, 0.0) / std::sqrt(2.0);
+}
+
+// The level under a sinusoid at f0 over [i0, i1): x = c + A cos + B sin,
+// least squares. Over whole cycles, the mean; over 17 samples of a cycle of
+// 16.67 the mean holds a part of the wave, and taken off it bends it.
+double levelOf(const std::vector<double>& x, double fs, double f0, std::size_t i0, std::size_t i1) {
+    const double w = 2.0 * kPi * f0 / fs;
+    double m[3][3] = {}, b[3] = {};
+    for (std::size_t k = i0; k < i1; ++k) {
+        const double e[3] = {1.0, std::cos(w * static_cast<double>(k)), std::sin(w * static_cast<double>(k))};
+        for (int r = 0; r < 3; ++r) {
+            b[r] += e[r] * x[k];
+            for (int c = 0; c < 3; ++c) m[r][c] += e[r] * e[c];
+        }
     }
-    return Complex(re, im) * (std::sqrt(2.0) / static_cast<double>(N));
+    auto det3 = [](const double a[3][3]) {
+        return a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+               a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    };
+    const double d = det3(m);
+    if (!(std::abs(d) > 1e-12 * std::pow(m[0][0], 3))) return i1 > i0 ? b[0] / m[0][0] : 0.0;
+    double mc[3][3];
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) mc[r][c] = c == 0 ? b[r] : m[r][c];
+    return det3(mc) / d;
 }
 
 // zero, positive, negative of phase a; `acb`: the phases turn a-c-b
@@ -162,6 +183,34 @@ FaultAnalysis analyzeFault(const std::vector<double>& va, const std::vector<doub
         r.error = "the record is shorter than three cycles";
         return r;
     }
+    // ---- samples missing (NaN: a recorder's gap, an empty field): one would
+    // spoil every phasor and RMS whose cycle holds it. Filled with the cycle
+    // before them (after them, at the record's start), which keeps the wave
+    std::array<std::vector<double>, 7> filled_own;
+    {
+        std::size_t slot = 0;
+        auto fill = [&](const std::vector<double>*& x) {
+            const std::vector<double>& in = *x;
+            std::size_t missing = 0;
+            for (std::size_t k = 0; k < n; ++k) missing += std::isnan(in[k]) ? 1 : 0;
+            if (missing == 0) return;
+            std::vector<double>& y = filled_own[slot++];
+            y.assign(in.begin(), in.begin() + static_cast<long>(n));
+            for (std::size_t k = N; k < n; ++k)
+                if (std::isnan(y[k])) y[k] = y[k - N];
+            for (std::size_t k = n - N; k-- > 0;)
+                if (std::isnan(y[k])) y[k] = y[k + N];
+            for (double& e : y)
+                if (std::isnan(e)) e = 0.0;   // a channel missing all but less than a cycle
+            r.filled = std::max(r.filled, missing);
+            x = &y;
+        };
+        for (Waves* w : {&v, &c})
+            if ((w == &v && r.has_v) || (w == &c && r.has_i))
+                for (const std::vector<double>*& x : *w) fill(x);
+        if (par != nullptr) fill(par);
+    }
+
     const double end_t = static_cast<double>(n - 1) / fs;
     auto indexOf = [&](double t) {
         return std::min(n, static_cast<std::size_t>(std::max(0.0, std::floor(t * fs + 1e-9))) + 1);
@@ -209,9 +258,7 @@ FaultAnalysis analyzeFault(const std::vector<double>& va, const std::vector<doub
             if ((set == 0 && !r.has_v) || (set == 1 && !r.has_i)) continue;
             Waves& w = set == 0 ? v : c;
             for (std::size_t p = 0; p < 3; ++p) {
-                double mean = 0.0;
-                for (std::size_t k = on - N / 4 - N; k < on - N / 4; ++k) mean += (*w[p])[k];
-                mean /= static_cast<double>(N);
+                const double mean = levelOf(*w[p], fs, f0, on - N / 4 - N, on - N / 4);
                 (set == 0 ? r.v_offset : r.i_offset)[p] = mean;
                 if (mean == 0.0) continue;
                 std::vector<double>& own = (set == 0 ? v_own : c_own)[p];
@@ -303,7 +350,27 @@ FaultAnalysis analyzeFault(const std::vector<double>& va, const std::vector<doub
         }
         for (const auto& [n1, change] : tries)
             if (change >= 0.6 * largest) best = n1;
-        if (best != 0) {
+        if (best != 0 && best >= on + N + 3 * N / 4) {
+            // the dc of a fault current, decaying, sets the phasor of a cycle
+            // turning around its value (3 or 4 % off, three cycles in, with a
+            // time constant of 30 ms): four cycles a quarter apart, averaged,
+            // cancel it, and the harmonics stay out as in each
+            r.during = phasorsAt(best);
+            r.during.averaged = true;
+            for (std::size_t q = 1; q < 4; ++q) {
+                const FaultPhasors e = phasorsAt(best - q * N / 4);
+                for (std::size_t p = 0; p < 3; ++p) {
+                    r.during.v[p] += e.v[p];
+                    r.during.i[p] += e.i[p];
+                }
+                r.during.par += e.par;
+            }
+            for (std::size_t p = 0; p < 3; ++p) {
+                r.during.v[p] /= 4.0;
+                r.during.i[p] /= 4.0;
+            }
+            r.during.par /= 4.0;
+        } else if (best != 0) {
             r.during = phasorsAt(best);
         } else {
             // shorter than a cycle: the cycle that holds what there is of it
@@ -345,13 +412,41 @@ FaultAnalysis analyzeFault(const std::vector<double>& va, const std::vector<doub
     withSequences(r.before);
     withSequences(r.during);
 
-    // ---- the type
-    {
+    // ---- a change that ends a disturbance is not a fault's start: no
+    // current rises and no voltage falls (a record that starts in the fault,
+    // with less than a cycle before it: its first change is the clearing)
+    if (r.before.has) {
+        bool rises = false, falls = false;
+        for (std::size_t p = 0; p < 3; ++p) {
+            if (r.has_i && std::abs(r.during.i[p]) > 1.05 * std::abs(r.before.i[p])) rises = true;
+            if (r.has_v && std::abs(r.during.v[p]) < 0.95 * std::abs(r.before.v[p])) falls = true;
+        }
+        if (!rises && !falls) {
+            char b[40];
+            std::snprintf(b, sizeof b, "%.4f", r.onset);
+            r.found = false;
+            r.starts_in = true;
+            r.error = std::string("the record starts in it: the first change, at ") + b + " s, ends it (" +
+                      (r.has_i ? "the currents fall" : "the voltages rise") +
+                      "), and there is no cycle before the fault to measure it against";
+            return r;
+        }
+    }
+
+    // ---- the type, of the phasors of one cycle in the fault
+    struct Told {
+        bool ok = false;
+        Kind k;
+        std::string from;
+        std::array<bool, 3> phases{};
+        std::string type;
+    };
+    auto typeOf = [&](const FaultPhasors& in) {
         auto seqOf = [&](bool from_i) {
             Seq q;
             q.has = from_i ? r.has_i : r.has_v;
             if (!q.has) return q;
-            const std::array<Complex, 3>& d = from_i ? r.during.iseq : r.during.vseq;
+            const std::array<Complex, 3>& d = from_i ? in.iseq : in.vseq;
             std::array<Complex, 3> b{};
             if (r.before.has) b = from_i ? r.before.iseq : r.before.vseq;
             q.d1 = d[1] - b[1];
@@ -362,30 +457,65 @@ FaultAnalysis analyzeFault(const std::vector<double>& va, const std::vector<doub
         };
         // from the set that showed the onset (currents that do not show the
         // fault say nothing of its type), then from the other
+        Told t;
         const Seq si = seqOf(true), sv = seqOf(false);
         const bool i_first = r.onset_from == "currents";
-        Kind k = i_first ? kindOf(si, sv) : kindOf(sv, Seq());
-        if (k.ok) {
-            r.type_from = i_first ? "currents" : "voltages";
+        t.k = i_first ? kindOf(si, sv) : kindOf(sv, Seq());
+        if (t.k.ok) {
+            t.from = i_first ? "currents" : "voltages";
         } else {
-            k = i_first ? kindOf(sv, si) : kindOf(si, sv);
-            if (k.ok) r.type_from = i_first ? "voltages" : "currents";
+            t.k = i_first ? kindOf(sv, si) : kindOf(si, sv);
+            if (t.k.ok) t.from = i_first ? "voltages" : "currents";
         }
-        if (k.ok) {
-            // places in the order the phases turn, to the phases themselves
-            r.phases[0] = k.pos[0];
-            r.phases[r.acb ? 2 : 1] = k.pos[1];
-            r.phases[r.acb ? 1 : 2] = k.pos[2];
-            r.ground = k.ground;
-            r.neg_over_pos = k.r2;
-            r.zero_over_pos = k.r0;
-            r.angle_deg = k.angle;
-            r.has_other_angle = k.has_other;
-            r.other_angle_deg = k.other;
-            const int taken = (r.phases[0] ? 1 : 0) + (r.phases[1] ? 1 : 0) + (r.phases[2] ? 1 : 0);
-            if (taken == 3) r.type = "ABC";
-            else if (taken == 2) r.type = std::string(!r.phases[2] ? "AB" : !r.phases[0] ? "BC" : "CA") + (r.ground ? "G" : "");
-            else r.type = std::string(r.phases[0] ? "A" : r.phases[1] ? "B" : "C") + "G";
+        if (!t.k.ok) return t;
+        t.ok = true;
+        // places in the order the phases turn, to the phases themselves
+        t.phases[0] = t.k.pos[0];
+        t.phases[r.acb ? 2 : 1] = t.k.pos[1];
+        t.phases[r.acb ? 1 : 2] = t.k.pos[2];
+        const int taken = (t.phases[0] ? 1 : 0) + (t.phases[1] ? 1 : 0) + (t.phases[2] ? 1 : 0);
+        if (taken == 3) t.type = "ABC";
+        else if (taken == 2) t.type = std::string(!t.phases[2] ? "AB" : !t.phases[0] ? "BC" : "CA") + (t.k.ground ? "G" : "");
+        else t.type = std::string(t.phases[0] ? "A" : t.phases[1] ? "B" : "C") + "G";
+        return t;
+    };
+    {
+        const Told t = typeOf(r.during);
+        if (t.ok) {
+            r.type_from = t.from;
+            r.phases = t.phases;
+            r.ground = t.k.ground;
+            r.neg_over_pos = t.k.r2;
+            r.zero_over_pos = t.k.r0;
+            r.angle_deg = t.k.angle;
+            r.has_other_angle = t.k.has_other;
+            r.other_angle_deg = t.k.other;
+            r.type = t.type;
+        }
+    }
+
+    // ---- a fault that takes more phases (a-g, then a-b-g): told cycle by
+    // cycle after the one measured, until the first current ends; the new
+    // type must hold for half a cycle to count
+    if (!r.type.empty() && !r.during.partial) {
+        const std::size_t top = std::min(n, e0 > N / 8 ? e0 - N / 8 : e0);
+        const std::size_t step = std::max<std::size_t>(1, N / 4);
+        std::string seen;
+        std::size_t seen_at = 0, held = 0;
+        for (std::size_t n1 = nd + step; n1 <= top; n1 += step) {
+            FaultPhasors ph = phasorsAt(n1);
+            withSequences(ph);
+            const Told t = typeOf(ph);
+            bool more = t.ok && t.type != r.type;
+            for (std::size_t p = 0; p < 3 && more; ++p) more = !r.phases[p] || t.phases[p];
+            if (more && t.k.ground == false && r.ground) more = false;
+            if (!more) { seen.clear(); held = 0; continue; }
+            if (t.type != seen) { seen = t.type; seen_at = n1; held = 0; }
+            if (++held >= 2) {
+                r.evolves_to = seen;
+                r.evolves_t = static_cast<double>(seen_at) / fs;
+                break;
+            }
         }
     }
 

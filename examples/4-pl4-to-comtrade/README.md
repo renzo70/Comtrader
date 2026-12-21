@@ -126,7 +126,7 @@ The fault is phase a to ground, from 24.9 ms. The BUS1 phase-a pole stops
 conducting at 64.3 ms, as `intervals` gives in [`../3-pl4`](../3-pl4):
 39.4 ms, 2.4 cycles, after the onset. That current peaks at 7.24 kA and the
 phase-a voltage falls to 0.63 of its value before the fault. The loop
-impedance, 21.1 Ω at 78.0°, is phase a's V/I with no k0: the `.pl4` gives
+impedance, 20.2 Ω at 78.5°, is phase a's V/I with no k0: the `.pl4` gives
 no line data, and Comtrader does not know the circuit. The channels carry
 `P`, so the ohms are primary.
 

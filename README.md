@@ -280,13 +280,18 @@ finds by their names (`--v`, `--i` say which, if there are several sets):
 
 ```
 $ comtrader analyze examples/2-two-records/sel421_ab_1705.cfg
-sel421_ab_1705   50 Hz, sampled at 2000 Hz   voltages VAY VBY VCY   currents IAW IBW ICW
-  fault     AB (phases a-b), told from the currents: I2/dI1 = 0.68 at 24 deg (V2/dV1 at 61 deg), I0/dI1 = 0.00
+sel421_ab_1705   50 Hz, sampled at 2000 Hz   voltages VAY VBY VCY
+            currents IAW IBW ICW
+  fault     AB (phases a-b), told from the currents
+            I2/dI1 = 0.66 at 29 deg (V2/dV1 at 64 deg), I0/dI1 = 0.00
   onset     0.0800 s, first in IAW
-  cleared   0.3880 s: 308.0 ms, 15.4 cycles; the currents stop at IAW 0.3880, IBW 0.3850, ICW 0.3900
-  trip      TRIP at 0.2995 s: 219.5 ms after the onset, 88.5 ms before the clearing
+  cleared   0.3880 s: 308.0 ms, 15.4 cycles
+            the currents stop at IAW 0.3880, IBW 0.3850, ICW 0.3900
+  trip      TRIP at 0.2995 s: 219.5 ms after the onset,
+            88.5 ms before the clearing
   ...
-  loop ab   Z = 5.915 ohm at 71.1 deg (R = 1.919, X = 5.595), primary, the cycle to 0.1400 s
+  loop ab   Z = 6.411 ohm at 70.3 deg (R = 2.164, X = 6.035), primary,
+            the cycle to 0.1400 s
 ```
 
 Under them, the phasors and the sequence components before, in and after

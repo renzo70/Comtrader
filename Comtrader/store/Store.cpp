@@ -1,12 +1,17 @@
 #include "store/Store.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstdio>
+#include <cstdint>
+#include <functional>
 #include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <iterator>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -29,20 +34,19 @@ std::string sanitizeFilename(const std::string& name) {
     if (out.empty()) {
         out = "_";
     }
+    // a name past what a file system takes (255 bytes): its start, and a
+    // hash of all of it to tell two such names apart
+    if (out.size() > 96) {
+        std::uint32_t hash = 2166136261u;
+        for (char c : name) hash = (hash ^ static_cast<unsigned char>(c)) * 16777619u;
+        char tail[10];
+        std::snprintf(tail, sizeof tail, "-%08x", static_cast<unsigned>(hash));
+        out = out.substr(0, 87) + tail;
+    }
     return out;
 }
 
 namespace {
-
-std::vector<std::string> splitCsv(const std::string& line) {
-    std::vector<std::string> out;
-    std::istringstream stream(line);
-    std::string token;
-    while (std::getline(stream, token, ',')) {
-        out.push_back(token);
-    }
-    return out;
-}
 
 // Build the keyed digital.json model from exportSignals' digital output.
 Json reshapeDigital(const std::string& digital_json) {
@@ -148,30 +152,16 @@ MaterializeResult materialize(const fs::path& record_dir, const Json& meta,
     Comtrade comtrade(cfg, dat);
     comtrade.read_cfg();
 
-    // Extract physical analog (CSV) + digital (JSON) + stats in one pass.
-    // precision(17) avoids the default 6-digit truncation in the CSV path.
-    std::ostringstream analog_csv;
-    analog_csv << std::setprecision(17);
-    std::ostringstream digital_json;
-    const ExportResult result = comtrade.exportSignals(
-        analog_csv, digital_json, analog_ids, digital_ids, "start", 0.0, 0.0);
-
-    // Write digital.json in the keyed {NAME:{initial,transitions}} format.
-    if (!digital_ids.empty()) {
-        const Json digital = reshapeDigital(digital_json.str());
-        std::ofstream out(record_dir / "digital.json", std::ios::trunc);
-        out << digital.dump();
+    // The channels asked for, in that order, as exportSignals takes them:
+    // all, or each name found (its first channel of that name).
+    const std::vector<std::string> ids = comtrade.getAnalogChannelIds();
+    std::vector<std::string> names;
+    if (analog_ids.empty()) {
+        names = ids;
+    } else {
+        for (const std::string& id : analog_ids)
+            if (std::find(ids.begin(), ids.end(), id) != ids.end()) names.push_back(id);
     }
-
-    // Transpose the analog CSV into per-channel binary columns.
-    std::istringstream csv(analog_csv.str());
-    std::string line;
-    if (!std::getline(csv, line)) {
-        throw std::runtime_error("no analog data produced (empty or unreadable .dat)");
-    }
-    const std::vector<std::string> header = splitCsv(line);  // sample,time,relative_time,<names...>
-    const std::size_t first = 3;
-    std::vector<std::string> names(header.begin() + std::min(first, header.size()), header.end());
 
     // Collision-safe file names within this materialization.
     std::set<std::string> used;
@@ -192,25 +182,41 @@ MaterializeResult materialize(const fs::path& record_dir, const Json& meta,
     outputs.reserve(names.size());
     for (const std::string& file : files) {
         outputs.emplace_back(record_dir / file, std::ios::binary | std::ios::trunc);
+        if (!outputs.back().is_open()) {
+            throw std::runtime_error("cannot write column: " + file);
+        }
     }
-    while (std::getline(csv, line)) {
-        if (line.empty()) {
-            continue;
-        }
-        const std::vector<std::string> values = splitCsv(line);
-        for (std::size_t k = 0; k < names.size(); ++k) {
-            const std::size_t col = first + k;
-            if (col >= values.size()) {
-                continue;
-            }
+
+    // Each sample's values straight into the channels' columns (physical,
+    // with NaN where the .dat has none), the digitals as JSON, the stats, in
+    // one pass. (Through text, a record of 100 MB took gigabytes and its
+    // minutes in the page.)
+    std::ostringstream unused;
+    std::ostringstream digital_json;
+    digital_json << std::setprecision(17);
+    const std::function<void(const std::vector<double>&)> sink = [&](const std::vector<double>& values) {
+        for (std::size_t k = 0; k < values.size() && k < outputs.size(); ++k) {
             if (f64) {
-                const double v = std::stod(values[col]);
-                outputs[k].write(reinterpret_cast<const char*>(&v), sizeof(double));
+                outputs[k].write(reinterpret_cast<const char*>(&values[k]), sizeof(double));
             } else {
-                const float v = std::stof(values[col]);
-                outputs[k].write(reinterpret_cast<const char*>(&v), sizeof(float));
+                // past float's range, the infinity strtof gave (a cast there is undefined)
+                const double v = values[k];
+                const float f = std::abs(v) > std::numeric_limits<float>::max() && std::isfinite(v)
+                                    ? (v > 0 ? std::numeric_limits<float>::infinity()
+                                             : -std::numeric_limits<float>::infinity())
+                                    : static_cast<float>(v);
+                outputs[k].write(reinterpret_cast<const char*>(&f), sizeof(float));
             }
         }
+    };
+    const ExportResult result = comtrade.exportSignals(
+        unused, digital_json, analog_ids, digital_ids, "start", 0.0, 0.0, &sink);
+
+    // Write digital.json in the keyed {NAME:{initial,transitions}} format.
+    if (!digital_ids.empty()) {
+        const Json digital = reshapeDigital(digital_json.str());
+        std::ofstream out(record_dir / "digital.json", std::ios::trunc);
+        out << digital.dump();
     }
 
     // Stats by channel name from the export pass.

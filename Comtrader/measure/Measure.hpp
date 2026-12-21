@@ -1,6 +1,7 @@
 #ifndef COMTRADER_MEASURE_MEASURE_HPP
 #define COMTRADER_MEASURE_MEASURE_HPP
 
+#include <complex>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -18,7 +19,16 @@ using ctjson::Json;
 Json stats(const std::vector<double>& values, double sample_rate, double start,
            const std::vector<std::string>& metrics, std::size_t i0, std::size_t i1);
 
-// Fundamental phasor (DFT at f0) over samples [i0, i1). Magnitude is RMS.
+// The sinusoid at f0 that fits the samples [i0, i1) best (least squares):
+// its phasor, peak, the angle as of sample `ref`. A pure sinusoid at f0 gives
+// itself whether or not the stretch holds a whole number of cycles (a record
+// at 960 Hz of a 50 Hz system: 19.2 samples a cycle); over whole cycles it
+// is the DFT.
+std::complex<double> fitPhasor(const std::vector<double>& x, double sample_rate, double f0,
+                               std::size_t i0, std::size_t i1, double ref);
+
+// Fundamental phasor (fitPhasor) over samples [i0, i1), its angle as of i0.
+// Magnitude is RMS.
 struct PhasorResult {
     double rms = 0.0;
     double angle_deg = 0.0;

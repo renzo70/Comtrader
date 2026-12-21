@@ -849,7 +849,16 @@ int impedance(const Args& args) {
             std::size_t best = 0;
             for (std::size_t j = 1; j < n; ++j)
                 if (std::abs(times[j] - t) < std::abs(times[best] - t)) best = j;
+            if (n == 0 || std::abs(times[best] - t) > 1.0 / f0) {
+                char b[160];
+                std::snprintf(b, sizeof b, "--at %g s: the loop has no phasor there (it has from %g to %g s)", t,
+                              n ? times.front() : 0.0, n ? times.back() : 0.0);
+                throw std::runtime_error(b);
+            }
             const Complex zz = z[best];
+            if (std::isnan(zz.real()))
+                throw std::runtime_error("--at " + at + " s: no impedance there: the loop's current is under 2 % of "
+                                         "its largest (a pole open), or samples are missing in the cycle");
             if (mho) {
                 Json r = cli::ok();
                 r.put("record", record); r.put("loop", loop); r.put("t", times[best]);
@@ -971,13 +980,7 @@ int phasor(const Args& args) {
             const double f0 = freq.hz;
             std::size_t i0 = 0, i1 = col.values.size();
             resolveRange(args, *project, col, i0, i1);
-            if (!at.empty() && col.sample_rate > 0 && f0 > 0) {
-                const long cycle = std::lround(col.sample_rate / f0);
-                long center = std::lround((std::stod(at) - col.start) * col.sample_rate);
-                i1 = static_cast<std::size_t>(std::max<long>(center, cycle));
-                i0 = i1 - static_cast<std::size_t>(cycle);
-                if (i1 > col.values.size()) i1 = col.values.size();
-            }
+            if (!at.empty()) cycleAt(col, at, f0, i0, i1);
 
             const measure::PhasorResult ph =
                 h == 1 ? measure::phasor(col.values, col.sample_rate, f0, i0, i1)

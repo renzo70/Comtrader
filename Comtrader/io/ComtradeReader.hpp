@@ -2,6 +2,7 @@
 #define COMTRADER_IO_COMTRADEREADER_HPP
 
 #include <string>
+#include <vector>
 
 #include "core/Json.hpp"
 
@@ -41,6 +42,9 @@ public:
     // Whether the .cfg gives exactly one rate (nrates 1): a record read as
     // it is. Any other is read a part at a time, with splitRate.
     static bool hasOneRate(const std::string& cfg);
+    // What the .cfg has off the standard, read anyway (a rate that is none,
+    // a name repeated): what `open` says of it.
+    static std::vector<std::string> cfgWarnings(const std::string& cfg);
 
     // A record of several rates, or of none (nrates 0), one part of it: the
     // samples of rate `part` (from 1) written as a record of one rate, at

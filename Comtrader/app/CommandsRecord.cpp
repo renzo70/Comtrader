@@ -263,7 +263,8 @@ void printInfo(const Json& s, std::ostream& out) {
             << (leap.empty() || leap == "0" ? "" : ", leap second " + leap) << '\n';
     }
     if (s.contains("inf")) out << "inf:               " << s.getString("inf") << '\n';
-    for (const std::string& w : s.getStringArray("warnings")) out << "warning:           " << w << '\n';
+    for (const std::string& w : s.getStringArray("warnings"))
+        for (const std::string& l : cmdutil::wrapped("warning:           ", std::string(19, ' '), w)) out << l << '\n';
     if (s.contains("event"))
         out << "event:             " << s.getString("event") << "  (location " << s.getString("location") << ")\n";
 }
@@ -377,6 +378,14 @@ int open(const Args& args) {
                     const RecordPaths part = ComtradeReader::splitRate(whole, k, (dir / "rate").string());
                     Json m = ComtradeReader::readMeta(part.cfg, a);
                     Json src = *m.getValue("source");
+                    if (k == 1) {   // what the whole .cfg has off the standard (its rate that is none), said once
+                        std::vector<std::string> w = src.getStringArray("warnings");
+                        for (const std::string& x : ComtradeReader::cfgWarnings(cfg_path))
+                            if (std::find(w.begin(), w.end(), x) == w.end()) w.push_back(x);
+                        Json arr = Json::array();
+                        for (const std::string& x : w) arr.push(x);
+                        if (!w.empty()) src.put("warnings", arr);
+                    }
                     if (entry.contains("cff")) src.put("cff", entry.getString("cff", ""));
                     if (const Json* h = meta.getValue("source"); h && h->contains("hdr")) src.put("hdr", h->getString("hdr", ""));
                     Json rate = Json::object();

@@ -29,7 +29,7 @@ grep -q '"ref":"r.52AA1"' page.json || fail "the digitals named" "$(cat page.jso
 [ ! -s .comtrader/findings.jsonl ] || fail "report saves nothing" "$(cat .comtrader/findings.jsonl)"
 "$ct" open "$pl4" --as s >/dev/null
 "$ct" report s --v V_L3RVTA,V_L3RVTB,V_L3RVTC --i I_L3RCTA_GND,I_L3RCTB_GND,I_L3RCTC_GND --freq 60 -o s.png >/dev/null
-grep -q '"k":"loop ag","value":"13.15 Ω at 68.0° (R 4.924, X 12.2), as recorded"' s.json || fail "no ratios, no side" "$(grep -o '"k":"loop[^}]*' s.json)"
+grep -q '"k":"loop ag","value":"12.45 Ω at 69.6° (R 4.33, X 11.67), as recorded"' s.json || fail "no ratios, no side" "$(grep -o '"k":"loop[^}]*' s.json)"
 # its primaries are in V: the page gives kV
 "$ct" report s --v V_BUS1A,V_BUS1B,V_BUS1C --i I_BUS1A_L1F1A,I_BUS1B_L1F1B,I_BUS1C_L1F1C --freq 60 -o b.png >/dev/null
 grep -q '"ylabel":"U/kV"' b.json && grep -q '"k":"lowest","value":"V_BUS1A 84.32 kV RMS, 0.63 of before"' b.json ||

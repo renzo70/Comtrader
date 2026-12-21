@@ -54,8 +54,8 @@ int main(int argc, char** argv) {
               "analyzeFault: a to ground, from 0.0925 s");
         check(f.cleared && std::fabs(cia.start + f.clearing - 0.1865) < 5e-4 && f.poles[1].interrupted,
               "analyzeFault: cleared at 0.1865 s, the three poles open");
-        check(f.has_z && f.loop == "ag" && std::fabs(std::abs(f.z) * 1e3 - 36.51) < 0.01,
-              "analyzeFault: the loop a-g, 36.51 ohm (kV over A)");
+        check(f.has_z && f.loop == "ag" && std::fabs(std::abs(f.z) * 1e3 - 36.41) < 0.01,
+              "analyzeFault: the loop a-g, 36.41 ohm (kV over A)");
 
         // a sum of channels: the two CTs of a bay with two breakers
         const store::Column cx = r.column("IAX"), cwx = r.column("IAW+IAX");

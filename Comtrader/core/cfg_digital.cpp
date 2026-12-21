@@ -3,6 +3,7 @@
 //
 
 #include "cfg_digital.hpp"
+#include "Quoted.hpp"
 #include <sstream>
 #include <stdexcept>
 #include <cstdlib>
@@ -19,11 +20,11 @@ cfg_digital::cfg_digital(string line, string rev_year) {
         if (!line.empty() && line.back() == ',') f.emplace_back();
     }
     auto blank = [](const string& x) { return x.find_first_not_of(" \t") == string::npos; };
-    if (f.empty() || blank(f[0])) throw std::runtime_error("a .cfg status line lacks its number: '" + line + "'");
+    if (f.empty() || blank(f[0])) throw std::runtime_error("a .cfg status line lacks its number: " + quotedText(line));
     try {
         Dn = stoi(f[0]);
     } catch (const std::exception&) {
-        throw std::runtime_error("a .cfg status line has '" + f[0] + "' where its number goes: '" + line + "'");
+        throw std::runtime_error("a .cfg status line has " + quotedText(f[0]) + " where its number goes: " + quotedText(line));
     }
     ch_id = f.size() > 1 ? f[1] : string();
     const bool r1991 = rev_year == "1991" || f.size() <= 3;

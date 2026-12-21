@@ -36,6 +36,7 @@ public:
     // a raw sample (int16, int32 or float32 from the .dat) in physical units, in double
     double physical(double raw) const { return raw * a + b; }
     string get_ch_id() const;
+    void set_ch_id(const string& id) { ch_id = id; }
     // Accessors for the COMTRADE per-channel passthrough (meta.json).
     int get_An() const { return An; }
     string get_ph() const { return ph; }

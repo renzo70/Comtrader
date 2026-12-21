@@ -21,13 +21,17 @@ Json stats(const std::vector<double>& values, double sample_rate, double start,
         wanted = {"min", "max", "mean", "rms", "abs_max"};
     }
 
-    const std::size_t n = i1 - i0;
+    // a sample missing (NaN) is not counted: one would make the mean and
+    // the RMS of all the rest NaN
+    std::size_t n = 0, missing = 0;
     double mn = std::numeric_limits<double>::max();
     double mx = std::numeric_limits<double>::lowest();
     double sum = 0.0, sumsq = 0.0, amax = 0.0;
     std::size_t argmax = i0, argmin = i0;
     for (std::size_t i = i0; i < i1; ++i) {
         const double v = values[i];
+        if (std::isnan(v)) { ++missing; continue; }
+        ++n;
         if (v < mn) { mn = v; argmin = i; }
         if (v > mx) { mx = v; argmax = i; }
         sum += v;
@@ -49,31 +53,49 @@ Json stats(const std::vector<double>& values, double sample_rate, double start,
         else if (m == "argmax_t") out.put("argmax_t", start + argmax * step);
         else if (m == "argmin_t") out.put("argmin_t", start + argmin * step);
     }
+    if (missing > 0) out.put("missing", static_cast<double>(missing));
     return out;
+}
+
+std::complex<double> fitPhasor(const std::vector<double>& x, double sample_rate, double f0,
+                               std::size_t i0, std::size_t i1, double ref) {
+    i1 = std::min(i1, x.size());
+    i0 = std::min(i0, i1);
+    if (i1 == i0 || !(sample_rate > 0) || !(f0 > 0)) return {};
+    // x[k] = A cos(w (k - ref)) + B sin(w (k - ref)); the phasor is A - jB
+    const double w = 2.0 * kPi * f0 / sample_rate;
+    double cc = 0.0, ss = 0.0, cs = 0.0, xc = 0.0, xs = 0.0;
+    for (std::size_t k = i0; k < i1; ++k) {
+        const double th = w * (static_cast<double>(k) - ref);
+        const double c = std::cos(th), s = std::sin(th);
+        cc += c * c;
+        ss += s * s;
+        cs += c * s;
+        xc += x[k] * c;
+        xs += x[k] * s;
+    }
+    const double det = cc * ss - cs * cs;
+    if (!(det > 1e-9 * (cc + ss) * (cc + ss))) {
+        // too few samples to tell the two apart: the DFT's reading
+        const double n = static_cast<double>(i1 - i0);
+        return {2.0 * xc / n, -2.0 * xs / n};
+    }
+    const double A = (xc * ss - xs * cs) / det, B = (xs * cc - xc * cs) / det;
+    return {A, -B};
 }
 
 PhasorResult phasor(const std::vector<double>& values, double sample_rate, double f0,
                     std::size_t i0, std::size_t i1) {
     i1 = std::min(i1, values.size());
     i0 = std::min(i0, i1);
-    const std::size_t n = i1 - i0;
-
     PhasorResult result;
     result.frequency = f0;
-    if (n == 0 || sample_rate <= 0 || f0 <= 0) {
+    if (i1 == i0 || sample_rate <= 0 || f0 <= 0) {
         return result;
     }
-
-    // DFT bin at f0: X = sum x_k * exp(-j 2*pi*f0*k/fs).
-    double re = 0.0, im = 0.0;
-    for (std::size_t k = 0; k < n; ++k) {
-        const double theta = 2.0 * kPi * f0 * static_cast<double>(k) / sample_rate;
-        re += values[i0 + k] * std::cos(theta);
-        im += values[i0 + k] * std::sin(theta);  // X imag = -im below
-    }
-    const double amplitude = (2.0 / static_cast<double>(n)) * std::sqrt(re * re + im * im);
-    result.rms = amplitude / std::sqrt(2.0);
-    result.angle_deg = std::atan2(-im, re) * 180.0 / kPi;
+    const std::complex<double> p = fitPhasor(values, sample_rate, f0, i0, i1, static_cast<double>(i0));
+    result.rms = std::abs(p) / std::sqrt(2.0);
+    result.angle_deg = std::arg(p) * 180.0 / kPi;
     return result;
 }
 
@@ -116,23 +138,45 @@ PhasorResult harmonic(const std::vector<double>& values, double sample_rate, dou
 
 namespace {
 
-// Cosine-filter "in-phase" output at absolute index m: (2/N) Σ cos(2πk/N) x[m-k].
-// For x = cos(2πm/N + φ) this returns cos(2πm/N + φ) (peak-referenced).
-double cosFilter(const std::vector<double>& x, std::size_t m, std::size_t N) {
-    double acc = 0.0;
+// The cosine and sine filters of one window of N samples at w = 2 pi f0 / fs
+// rad a sample: y(m) = (2/N) sum cos(w k) x[m-k], and with sin. For a
+// sinusoid x[n] = Re(Z e^{j w (n - m)}) (Z its phasor as of sample m) a
+// filter gives Re(Z H), H its gain at f0: 1 for the cosine and -j for the
+// sine when the cycle is N samples whole; otherwise not, and the phasor is
+// had from two such readings by solving for Z.
+struct Filters {
+    std::vector<double> c, s;
+    std::complex<double> hc, hs;
+};
+
+Filters filtersFor(double w, std::size_t N) {
+    Filters f;
+    f.c.resize(N);
+    f.s.resize(N);
     for (std::size_t k = 0; k < N; ++k) {
-        acc += std::cos(2.0 * kPi * static_cast<double>(k) / static_cast<double>(N)) * x[m - k];
+        const double th = w * static_cast<double>(k);
+        f.c[k] = 2.0 / static_cast<double>(N) * std::cos(th);
+        f.s[k] = 2.0 / static_cast<double>(N) * std::sin(th);
+        f.hc += f.c[k] * std::polar(1.0, -th);
+        f.hs += f.s[k] * std::polar(1.0, -th);
     }
-    return (2.0 / static_cast<double>(N)) * acc;
+    return f;
 }
 
-// Sine-filter "quadrature" output (Fourier path): (2/N) Σ sin(2πk/N) x[m-k].
-double sinFilter(const std::vector<double>& x, std::size_t m, std::size_t N) {
+double apply(const std::vector<double>& h, const std::vector<double>& x, std::size_t m) {
     double acc = 0.0;
-    for (std::size_t k = 0; k < N; ++k) {
-        acc += std::sin(2.0 * kPi * static_cast<double>(k) / static_cast<double>(N)) * x[m - k];
-    }
-    return (2.0 / static_cast<double>(N)) * acc;
+    for (std::size_t k = 0; k < h.size(); ++k) acc += h[k] * x[m - k];
+    return acc;
+}
+
+// Z = a + jb from y0 = Re(Z g0) and y1 = Re(Z g1)
+std::complex<double> solve(double y0, std::complex<double> g0, double y1, std::complex<double> g1) {
+    // Re(Z g) = a g.re - b g.im
+    const double det = -g0.real() * g1.imag() + g0.imag() * g1.real();
+    if (!(std::abs(det) > 1e-12)) return {y0, y1};
+    const double a = (-y0 * g1.imag() + g0.imag() * y1) / det;
+    const double b = (g0.real() * y1 - g1.real() * y0) / det;
+    return {a, b};
 }
 
 }  // namespace
@@ -172,20 +216,23 @@ PhasorSeries phasorSeries(const std::vector<double>& values, double sample_rate,
 
     const std::size_t m_first = i0 + history;
     const double step = 1.0 / sample_rate;
+    const double w = 2.0 * kPi * f0 / sample_rate;
+    const Filters F = filtersFor(w, N);
+    // the quarter-cycle delay, Nq samples: a quarter of a cycle only when the
+    // cycle is a whole number of samples divisible by four
+    const std::complex<double> late = std::polar(1.0, -w * static_cast<double>(Nq));
     for (std::size_t m = m_first; m < i1; m += stride) {
-        double Xre, Xq;
+        std::complex<double> Z;
         if (filter == PhasorFilter::None) {
-            Xre = values[m];
-            Xq = values[m - Nq];
+            Z = solve(values[m], 1.0, values[m - Nq], late);
         } else if (filter == PhasorFilter::Cosine) {
-            Xre = cosFilter(values, m, N);
-            Xq = cosFilter(values, m - Nq, N);  // cosine output delayed a quarter cycle
+            // the cosine output now and a quarter cycle earlier
+            Z = solve(apply(F.c, values, m), F.hc, apply(F.c, values, m - Nq), F.hc * late);
         } else {
-            Xre = cosFilter(values, m, N);
-            Xq = sinFilter(values, m, N);
+            Z = solve(apply(F.c, values, m), F.hc, apply(F.s, values, m), F.hs);
         }
-        const double mag = std::sqrt(Xre * Xre + Xq * Xq);
-        const double psi = std::atan2(Xq, Xre);                 // instantaneous phase at m
+        const double mag = std::abs(Z);
+        const double psi = std::arg(Z);                          // instantaneous phase at m
         // the f0 frame turns with project time, not with this record's samples:
         // two aligned records then give phasors that can be compared or added
         const double theta = 2.0 * kPi * f0 * (start + static_cast<double>(m) / sample_rate);
@@ -204,10 +251,17 @@ Onset onset(const std::vector<double>& x, double sample_rate, double f0) {
         r.error = "too short for a cycle delta";
         return r;
     }
+    // x(n) - x(n - one cycle), the cycle as long as it is: 19.2 samples at
+    // 960 Hz in a 50 Hz system, between two samples (a whole N there leaves
+    // a steady wave a delta of a fifth of itself)
+    const double P = sample_rate / f0;
+    const std::size_t q = static_cast<std::size_t>(std::floor(P));
+    const double frac = P - static_cast<double>(q);
     std::vector<double> d(x.size(), 0.0);
     double dmax = 0.0;
-    for (std::size_t n = N; n < x.size(); ++n) {
-        d[n] = std::abs(x[n] - x[n - N]);
+    for (std::size_t n = std::max(N, q + 1); n < x.size(); ++n) {
+        const double back = x[n - q] - frac * (x[n - q] - x[n - q - 1]);
+        d[n] = std::abs(x[n] - back);
         dmax = std::max(dmax, d[n]);
     }
     // pre-fault noise: the first cycle of the delta

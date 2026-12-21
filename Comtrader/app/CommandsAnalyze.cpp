@@ -68,18 +68,22 @@ struct Set {
 };
 
 std::vector<Set> setsOf(const Json& meta, const std::string& want) {
-    struct Ch { std::string name, bay, label; double peak, index; };
+    struct Ch { std::string name, bay, label; double peak, index; bool flat = false; };
     std::vector<Ch> chans;
     if (const Json* an = meta.getValue("analog"))
         for (const auto& [name, a] : an->objectItems()) {
             const Json* st = a.getValue("stats");
             double peak = 0.0;
+            bool flat = false;
             if (st != nullptr && st->contains("max") && st->contains("min")) {
                 const double mx = st->getDouble("max", 0.0), mn = st->getDouble("min", 0.0);
                 peak = st->getDouble("abs_max", 0.0);
                 const double mean = st->getDouble("mean", 0.0);
-                if (!(mx - mn > 1e-9 * std::max(1.0, peak))) continue;   // flat: an unused input
-                if (std::abs(mean) > 0.5 * peak) continue;                // a direct quantity
+                // flat: an unused input, or a phase that carries nothing (a
+                // line with no load, faulted in another phase): in a set
+                // only beside one that changes
+                flat = !(mx - mn > 1e-9 * std::max(1.0, peak));
+                if (!flat && std::abs(mean) > 0.5 * peak) continue;       // a direct quantity
             } else {
                 // a store another program wrote (a CTP run): its peak (in its
                 // stats, or beside the channel) and no more; only a channel
@@ -93,6 +97,7 @@ std::vector<Set> setsOf(const Json& meta, const std::string& want) {
             c.name = name;
             describe(meta, name, c.bay, c.label);
             c.peak = peak;
+            c.flat = flat;
             c.index = a.getValue("comtrade") ? a.getValue("comtrade")->getDouble("an", 0.0) : a.getDouble("index", 0.0);
             chans.push_back(c);
         }
@@ -106,16 +111,18 @@ std::vector<Set> setsOf(const Json& meta, const std::string& want) {
             Set s;
             s.bay = bay;
             int got = 0;
+            bool live = false;
             for (const Ch& c : chans) {
                 if (c.bay != bay) continue;
                 const int p = phaseOf(c.label, scheme);
                 if (p < 0 || !s.ch[static_cast<std::size_t>(p)].empty()) continue;
                 s.ch[static_cast<std::size_t>(p)] = c.name;
                 s.peak = std::max(s.peak, c.peak);
+                live = live || !c.flat;
                 if (got++ == 0) s.index = c.index;
             }
             if (got == 3) {
-                sets.push_back(s);
+                if (live) sets.push_back(s);
                 break;
             }
         }
@@ -213,6 +220,18 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
     without(vsets, vch);
     const bool has_v = !vch[0].empty(), has_i = !ich[0].empty();
     if (!has_v && !has_i) {
+        // why: no samples, channels that never change, or names that say nothing
+        if (meta.getDouble("samples", -1.0) == 0.0)
+            throw std::runtime_error(app::recordArg(rec) + " holds no samples: its .dat gave none");
+        std::size_t named = 0;
+        if (const Json* an = meta.getValue("analog"))
+            for (const auto& [name, a] : an->objectItems()) {
+                const std::string q = quantityOf(name, a.getString("unit", ""));
+                if (q == "v" || q == "i") ++named;
+            }
+        if (named >= 3)
+            throw std::runtime_error("the voltages and currents of " + app::recordArg(rec) +
+                                     " do not change in the record (flat, or missing samples): nothing to analyze");
         throw std::runtime_error("no three voltages or currents found by their names: say which with --v VA,VB,VC "
                                  "--i IA,IB,IC (comtrader channels " + app::recordArg(rec) + " lists them)");
     }
@@ -308,6 +327,14 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
 
     const measure::FaultAnalysis r = measure::analyzeFault(x[0], x[1], x[2], x[3], x[4], x[5], fs, f0, opt);
 
+    // ---- the text: a label in the first 12 columns, lines of at most 80
+    // (cmdutil::packed): a line goes on under the label, a long item of a
+    // list two columns further in
+    const std::string IN(12, ' '), IN2(14, ' ');
+    const auto label = [](const std::string& l) { return "  " + l + std::string(l.size() < 10 ? 10 - l.size() : 1, ' '); };
+    const auto put = [&](const std::vector<std::string>& ls) { for (const std::string& l : ls) out.lines.push_back(l); };
+    const auto say = [&](const std::string& l, const std::string& text) { put(wrapped(label(l), IN, text)); };
+
     // ---- the record, the channels
     const std::string vunit = has_v ? col[0].unit : "", iunit = has_i ? col[3].unit : "";
     Json& j = out.j;
@@ -319,18 +346,20 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
     if (has_i) jch.put("i", toArray({ich[0], ich[1], ich[2]}));
     if (!par_name.empty()) jch.put("parallel", par_name);
     Json jother = Json::object();
-    std::string others;
+    std::vector<std::string> othersList;
     std::size_t nothers = 0;
     for (const auto* sets : {&vsets, &isets}) {
         Json arr = Json::array();
         for (std::size_t k = 0; k < sets->size(); ++k) {
             const Set& s = (*sets)[k];
             arr.push(toArray({s.ch[0], s.ch[1], s.ch[2]}));
-            if (++nothers <= 4) others += (others.empty() ? "" : "; ") + s.ch[0] + "," + s.ch[1] + "," + s.ch[2];
+            if (++nothers <= 4) {
+                othersList.push_back(s.ch[0] + "," + s.ch[1] + "," + s.ch[2]);
+            }
         }
         if (!arr.arrayItems().empty()) jother.put(sets == &vsets ? "v" : "i", arr);
     }
-    if (nothers > 4) others += "; and " + std::to_string(nothers - 4) + " more";
+    if (nothers > 4) othersList.push_back("and " + std::to_string(nothers - 4) + " more");
     if (!jother.objectItems().empty()) jch.put("other", jother);
     j.put("channels", jch);
     if (has_win) {
@@ -340,19 +369,30 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
         j.put("window", w);
     }
     {
-        std::string head = rec + "   " + freq.said() + ", sampled at " + fmt("%g", fs) + " Hz";
-        if (has_v) head += "   voltages " + vch[0] + " " + vch[1] + " " + vch[2];
-        if (has_i) head += "   currents " + ich[0] + " " + ich[1] + " " + ich[2];
-        if (!par_name.empty()) head += "   parallel line's residual " + par_name;
-        out.lines.push_back(head);
-        if (has_win) out.lines.push_back("  window    " + fmt("%.4f", t0) + " to " + fmt("%.4f", start + static_cast<double>(i1 - 1) / fs) + " s");
-        if (!others.empty()) out.lines.push_back("  others    " + others + "   (--v, --i take another set)");
+        std::vector<Piece> head{{"", rec + "   " + freq.said() + ", sampled at " + fmt("%g", fs) + " Hz"}};
+        if (has_v) head.push_back({"   ", "voltages " + vch[0] + " " + vch[1] + " " + vch[2]});
+        if (has_i) head.push_back({"   ", "currents " + ich[0] + " " + ich[1] + " " + ich[2]});
+        if (!par_name.empty()) head.push_back({"   ", "parallel line's residual " + par_name});
+        put(packed("", IN, head));
+        if (has_win) out.lines.push_back(label("window") + fmt("%.4f", t0) + " to " + fmt("%.4f", start + static_cast<double>(i1 - 1) / fs) + " s");
+        if (!othersList.empty()) {
+            std::vector<Piece> ps;
+            for (const std::string& o : othersList) ps.push_back({"; ", o});
+            ps.push_back({"   ", "(--v, --i take another set)"});
+            put(packed(label("others"), IN, ps));
+        }
     }
 
     j.put("found", r.found);
+    if (r.filled > 0) {
+        j.put("filled", static_cast<double>(r.filled));
+        say("missing", (r.filled == 1 ? std::string("a sample") : std::to_string(r.filled) + " samples") +
+                           " of a channel, the most: filled with the cycle before them");
+    }
     if (!r.found) {
         j.put("reason", r.error);
-        out.lines.push_back("  no fault  " + r.error);
+        if (r.starts_in) j.put("starts_in_fault", true);
+        say(r.starts_in ? "fault" : "no fault", r.error);
         return out;
     }
     const double cyc_ms = 1000.0 / f0;
@@ -365,7 +405,8 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
         Json f = Json::object();
         if (r.type.empty()) {
             f.put("type", Json());
-            out.lines.push_back("  fault     its phases cannot be told (no change of the positive sequence to compare with)");
+            out.lines.push_back(label("fault") + "its phases cannot be told:");
+            out.lines.push_back(IN + "no change of the positive sequence to compare with");
         } else {
             f.put("type", r.type);
             Json ph = Json::array();
@@ -387,10 +428,20 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
             const std::string what = r.type == "ABC" ? "the three phases"
                                      : r.type.size() == 2 && r.ground ? "phase " + words + " to ground"
                                      : "phases " + words + (r.ground ? " to ground" : "");
-            out.lines.push_back("  fault     " + r.type + " (" + what + "), told from the " + r.type_from + ": " + q + "2/d" + q +
-                                "1 = " + fmt("%.2f", r.neg_over_pos) + " at " + fmt("%.0f", r.angle_deg) + " deg" +
-                                (r.has_other_angle ? std::string(" (") + o + "2/d" + o + "1 at " + fmt("%.0f", r.other_angle_deg) + " deg)" : "") +
-                                ", " + q + "0/d" + q + "1 = " + fmt("%.2f", r.zero_over_pos) + (r.acb ? "; the phases turn a-c-b" : ""));
+            out.lines.push_back(label("fault") + r.type + " (" + what + "), told from the " + r.type_from);
+            std::vector<Piece> ps{{"", std::string(1, q) + "2/d" + q + "1 = " + fmt("%.2f", r.neg_over_pos) + " at " + fmt("%.0f", r.angle_deg) + " deg" +
+                                       (r.has_other_angle ? std::string(" (") + o + "2/d" + o + "1 at " + fmt("%.0f", r.other_angle_deg) + " deg)" : "")},
+                                  {", ", std::string(1, q) + "0/d" + q + "1 = " + fmt("%.2f", r.zero_over_pos)}};
+            if (r.acb) ps.push_back({"; ", "the phases turn a-c-b"});
+            put(packed(IN, IN, ps));
+            if (!r.evolves_to.empty()) {
+                Json e = Json::object();
+                e.put("type", r.evolves_to);
+                e.put("t", T(r.evolves_t));
+                f.put("evolves", e);
+                put(wrapped(IN, IN, "then " + r.evolves_to + ": the cycle to " + fmt("%.4f", T(r.evolves_t)) +
+                                        " s shows it (the loop and the phasors below are of the first)"));
+            }
         }
         j.put("fault", f);
     }
@@ -403,12 +454,12 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
         o.put("channel", onset_ch);
         o.put("by", r.onset_by);
         j.put("onset", o);
-        out.lines.push_back("  onset     " + fmt("%.4f", T(r.onset)) + " s, first in " + onset_ch);
+        out.lines.push_back(label("onset") + fmt("%.4f", T(r.onset)) + " s, first in " + onset_ch);
     }
     {
         Json c = Json::object();
         c.put("cleared", r.cleared);
-        std::string poles;
+        std::vector<Piece> poles;
         Json jp = Json::object();
         if (has_i)
             for (std::size_t p = 0; p < 3; ++p) {
@@ -418,7 +469,7 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
                 e.put("t", T(pole.end));
                 if (pole.returns) e.put("back", T(pole.back));
                 jp.put(ich[p], e);
-                poles += (poles.empty() ? "" : ", ") + ich[p] + " " + fmt("%.4f", T(pole.end));
+                poles.push_back({", ", ich[p] + " " + fmt("%.4f", T(pole.end))});
             }
         if (r.cleared) {
             const double ms = (r.clearing - r.onset) * 1000.0;
@@ -426,12 +477,35 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
             c.put("by", r.clearing_by);
             c.put("duration_ms", ms);
             c.put("duration_cycles", ms / cyc_ms);
-            out.lines.push_back("  cleared   " + fmt("%.4f", T(r.clearing)) + " s: " + fmt("%.1f", ms) + " ms, " + fmt("%.1f", ms / cyc_ms) +
-                                " cycles" + (r.clearing_by == "zero" ? "; the currents stop at " + poles
-                                                                     : "; the current falls to another level (cleared elsewhere)"));
+            out.lines.push_back(label("cleared") + fmt("%.4f", T(r.clearing)) + " s: " + fmt("%.1f", ms) + " ms, " + fmt("%.1f", ms / cyc_ms) + " cycles");
+            if (r.clearing_by == "zero") {
+                std::vector<Piece> ps{{"", "the currents stop at"}};
+                for (std::size_t k = 0; k < poles.size(); ++k) ps.push_back({k == 0 ? " " : ", ", poles[k].text});
+                put(packed(IN, IN, ps));
+                // and come back: a reclose, its dead time from the clearing
+                std::vector<Piece> back{{"", "and flow again at"}};
+                double first = 0.0;
+                for (std::size_t p = 0; p < 3; ++p) {
+                    const measure::FaultPole& pole = r.poles[p];
+                    if (!pole.interrupted || !pole.returns) continue;
+                    back.push_back({back.size() == 1 ? " " : ", ", ich[p] + " " + fmt("%.4f", T(pole.back))});
+                    first = back.size() == 2 ? pole.back : std::min(first, pole.back);
+                }
+                if (back.size() > 1) {
+                    c.put("dead_time_ms", (first - r.clearing) * 1000.0);
+                    back.push_back({" ", "(a reclose? " + fmt("%.1f", (first - r.clearing) * 1000.0) + " ms after the clearing)"});
+                    put(packed(IN, IN, back));
+                }
+            } else {
+                out.lines.push_back(IN + "the current falls to another level (cleared elsewhere)");
+            }
+        } else if (!has_i) {
+            out.lines.push_back(label("cleared") + "not told without currents");
         } else {
-            out.lines.push_back(has_i ? "  cleared   not in this record" + (poles.empty() ? std::string() : " (stopped: " + poles + ")")
-                                      : "  cleared   not told without currents");
+            std::vector<Piece> ps{{"", "not in this record"}};
+            for (std::size_t k = 0; k < poles.size(); ++k)
+                ps.push_back({k == 0 ? " " : ", ", (k == 0 ? "(stopped: " : "") + poles[k].text + (k + 1 == poles.size() ? ")" : "")});
+            put(packed(label("cleared"), IN, ps));
         }
         if (!jp.objectItems().empty()) c.put("poles", jp);
         j.put("clearing", c);
@@ -481,24 +555,25 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
             tj.put("channel", name);
             tj.put("t", t);
             tj.put("after_onset_ms", (t - T(r.onset)) * 1000.0);
-            std::string line = "  trip      " + name + " at " + fmt("%.4f", t) + " s: " + fmt("%.1f", (t - T(r.onset)) * 1000.0) +
-                               " ms after the onset";
+            std::vector<Piece> ps{{"", name + " at " + fmt("%.4f", t) + " s"},
+                                  {": ", fmt("%.1f", (t - T(r.onset)) * 1000.0) + " ms after the onset"}};
             if (r.cleared) {
                 tj.put("to_clearing_ms", (T(r.clearing) - t) * 1000.0);
-                line += ", " + fmt("%.1f", (T(r.clearing) - t) * 1000.0) + " ms before the clearing";
+                const double ms = (T(r.clearing) - t) * 1000.0;
+                ps.push_back({", ", fmt("%.1f", std::abs(ms)) + (ms >= 0 ? " ms before the clearing" : " ms after the clearing")});
             }
             j.put("trip", tj);
-            out.lines.push_back(line);
+            put(packed(label("trip"), IN, ps));
         } else if (!wanted.empty()) {
-            out.lines.push_back("  trip      none of " + args.value("--trip", "") + " rises around the fault");
+            say("trip", "none of " + args.value("--trip", "") + " rises around the fault");
         } else if (!dig.objectItems().empty()) {
-            out.lines.push_back("  trip      no digital named as a trip rises around the fault (--trip NAME says which)");
+            put(packed(label("trip"), IN, {{"", "no digital named as a trip rises around the fault"}, {" ", "(--trip NAME says which)"}}));
         }
         if (!events.empty()) {
             std::sort(events.begin(), events.end());
             Json arr = Json::array();
             // told by instant: the names that rise, the names that fall
-            std::vector<std::string> groups;
+            std::vector<std::vector<Piece>> groups;
             std::size_t named = 0;
             double gt = 0.0;
             int gv = -1;
@@ -511,27 +586,27 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
                 arr.push(e);
                 if (named >= 12) continue;
                 if (groups.empty() || t != gt || v != gv) {
-                    groups.push_back(fmt("%.4f", t) + " s (" + fmt("%+.1f", (t - T(r.onset)) * 1000.0) + " ms) " + (v ? "rise" : "fall") + ":");
+                    groups.push_back({{"", fmt("%.4f", t) + " s (" + fmt("%+.1f", (t - T(r.onset)) * 1000.0) + " ms) " + (v ? "rise" : "fall") + ":"}});
                     gt = t;
                     gv = v;
                 }
-                groups.back() += " " + name;
+                groups.back().push_back({" ", name});
                 ++named;
             }
             j.put("digitals", arr);
-            for (std::size_t g = 0; g < groups.size(); ++g)
-                out.lines.push_back((g == 0 ? "  digitals  " : "            ") + groups[g]);
+            for (std::size_t g = 0; g < groups.size(); ++g) put(packed(g == 0 ? label("digitals") : IN, IN2, groups[g]));
             if (events.size() > named)
-                out.lines.push_back("            and " + std::to_string(events.size() - named) + " more: comtrader soe " + app::recordArg(rec));
+                put(packed(IN, IN, {{"", "and " + std::to_string(events.size() - named) + " more:"}, {" ", "comtrader soe " + app::recordArg(rec)}}));
         }
     }
 
     // ---- the offsets taken off, where they count
     {
         Json o = Json::object();
-        std::string line;
+        std::vector<std::vector<Piece>> sets;
         for (int set = 0; set < 2; ++set) {
             if ((set == 0 && !has_v) || (set == 1 && !has_i)) continue;
+            sets.emplace_back();
             for (std::size_t p = 0; p < 3; ++p) {
                 const double off0 = (set == 0 ? r.v_offset : r.i_offset)[p];
                 const std::vector<double>& w = x[static_cast<std::size_t>(set) * 3 + p];
@@ -540,12 +615,14 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
                 if (!(std::abs(off0) > 0.005 * top)) continue;
                 const std::string& name = (set == 0 ? vch : ich)[p];
                 o.put(name, off0);
-                line += (line.empty() ? "" : ", ") + name + " " + sig4(off0) + " " + (set == 0 ? vunit : iunit);
+                sets.back().push_back({", ", name + " " + sig4(off0) + " " + (set == 0 ? vunit : iunit)});
             }
         }
-        if (!line.empty()) {
+        if (!o.objectItems().empty()) {
             j.put("offset", o);
-            out.lines.push_back("  offset    " + line + ": the mean of the cycle before the fault, taken off");
+            out.lines.push_back(label("offset") + "the mean of the cycle before the fault, taken off:");
+            for (const std::vector<Piece>& ps : sets)
+                if (!ps.empty()) put(packed(IN, IN, ps));
         }
     }
 
@@ -559,13 +636,16 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
         for (const auto* names : {&vch, &ich})
             for (const std::string& nm : *names) wname = std::max(wname, nm.size());
         wname = std::max(wname, par_name.size());
-        std::string head(wname + 9, ' ');
+        // the name, the unit, and of each instant the RMS (10) and the angle (7),
+        // two columns apart
+        std::string head(wname + 8, ' ');
         for (const Inst& in : insts) {
             if (!in.p->has) continue;
             Json e = Json::object();
             e.put("t", T(in.p->t));
             e.put("from", T(in.p->t) - 1.0 / f0);
             if (in.p->partial) e.put("partial", true);
+            if (in.p->averaged) e.put("averaged", true);
             for (int set = 0; set < 2; ++set) {
                 if ((set == 0 && !has_v) || (set == 1 && !has_i)) continue;
                 const auto& x3 = set == 0 ? in.p->v : in.p->i;
@@ -583,20 +663,22 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
             ph.put(in.key, e);
             char b[64];
             std::snprintf(b, sizeof b, "%s to %.4f s", in.title, T(in.p->t));
-            char cell[64];
-            std::snprintf(cell, sizeof cell, "%19s       ", b);
+            char cell[96];
+            std::snprintf(cell, sizeof cell, "%18s  ", b);
             head += cell;
         }
         j.put("phasors", ph);
-        out.lines.push_back(std::string("  phasors   RMS of a cycle, angles from ") + (has_v ? "V1" : "I1") + " of the same cycle" +
-                            (r.during.partial ? "; the fault is shorter than the cycle measured" : ""));
+        say("phasors", std::string("RMS of a cycle, angles from ") + (has_v ? "V1" : "I1") + " of the same cycle" +
+                           (r.during.partial ? "; the fault is shorter than the cycle measured" : "") +
+                           (r.during.averaged ? "; in the fault, four cycles a quarter apart, averaged (a decaying dc "
+                                                "cancels)" : ""));
         while (!head.empty() && head.back() == ' ') head.pop_back();
         out.lines.push_back(head);
         // set 0 the voltages, 1 the currents, 2 the parallel line's residual
         auto row = [&](const std::string& label, const std::string& unit, int set, int which, bool seq) {
             char b[64];
             std::string line = "    " + label + std::string(wname - label.size() + 1, ' ');
-            std::snprintf(b, sizeof b, "%-3s ", unit.c_str());
+            std::snprintf(b, sizeof b, "%-2s ", unit.c_str());
             line += b;
             for (const Inst& in : insts) {
                 if (!in.p->has) continue;
@@ -606,7 +688,7 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
                 const double deg = std::abs(z) > 0.0 ? std::arg(z * std::conj(in.p->ref)) * 180.0 / kPi : 0.0;
                 // (as "%11s %7.1f", with no "-0.0")
                 const auto right = [](const std::string& t, std::size_t w) { return std::string(t.size() < w ? w - t.size() : 0, ' ') + t; };
-                line += right(sig4(std::abs(z)), 11) + " " + right(fmt("%.1f", deg), 7) + "       ";
+                line += right(sig4(std::abs(z)), 10) + " " + right(fmt("%.1f", deg), 7) + "  ";
             }
             while (!line.empty() && line.back() == ' ') line.pop_back();
             out.lines.push_back(line);
@@ -627,15 +709,15 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
     // ---- the largest currents, the lowest voltages
     if (has_i) {
         Json m = Json::object();
-        std::string line;
         for (std::size_t p = 0; p < 3; ++p) {
             Json e = Json::object();
             e.put("peak", r.poles[p].peak);
             e.put("peak_t", T(r.poles[p].peak_t));
             e.put("rms", r.poles[p].rms_max);
             m.put(ich[p], e);
-            line += (line.empty() ? "" : "; ") + ich[p] + " " + sig4(r.poles[p].peak) + " " + iunit + " peak at " +
-                    fmt("%.4f", T(r.poles[p].peak_t)) + " s, " + sig4(r.poles[p].rms_max) + " RMS";
+            put(packed(p == 0 ? label("largest") : IN, IN2, {{"", ich[p] + " " + sig4(r.poles[p].peak) + " " + iunit + " peak at " +
+                                                                   fmt("%.4f", T(r.poles[p].peak_t)) + " s"},
+                                                              {", ", sig4(r.poles[p].rms_max) + " RMS"}}));
         }
         Json e = Json::object();
         e.put("peak", r.residual_peak);
@@ -643,13 +725,12 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
         m.put("residual", e);
         m.put("unit", iunit);
         j.put("largest", m);
-        out.lines.push_back("  largest   " + line);
-        out.lines.push_back("            residual (the three added) " + sig4(r.residual_peak) + " " + iunit + " peak, " +
+        out.lines.push_back(IN + "residual (the three added) " + sig4(r.residual_peak) + " " + iunit + " peak, " +
                             sig4(r.residual_rms_max) + " RMS");
     }
     if (r.has_dip) {
         Json m = Json::object();
-        std::string line;
+        out.lines.push_back(label("lowest") + "RMS of a cycle in the fault");
         for (std::size_t p = 0; p < 3; ++p) {
             Json e = Json::object();
             e.put("rms_min", r.v_rms_min[p]);
@@ -659,11 +740,10 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
                 of = " (" + fmt("%.2f", r.v_rms_min[p] / std::abs(r.before.v[p])) + " of before)";
             }
             m.put(vch[p], e);
-            line += (line.empty() ? "" : "; ") + vch[p] + " " + sig4(r.v_rms_min[p]) + " " + vunit + of;
+            out.lines.push_back(IN + vch[p] + " " + sig4(r.v_rms_min[p]) + " " + vunit + of);
         }
         m.put("unit", vunit);
         j.put("lowest", m);
-        out.lines.push_back("  lowest    " + line + "   (RMS of a cycle in the fault)");
     }
 
     // ---- the fault's loop: V/I in ohms, as recorded or in secondary ohms
@@ -715,20 +795,31 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
             zj.put("deg", std::arg(z) * 180.0 / kPi);
             l.put("z", zj);
             l.put("t", T(r.during.t));
-            std::string line = "  loop " + r.loop + (r.loop.size() == 1 ? "    " : "   ") + "Z = " + sig4(std::abs(z)) + " ohm at " +
-                               fmt("%.1f", std::arg(z) * 180.0 / kPi) + " deg (R = " + sig4(z.real()) + ", X = " +
-                               sig4(z.imag()) + ")" + (where.empty() ? "" : ", " + where) + ", the cycle to " +
-                               fmt("%.4f", T(r.during.t)) + " s";
-            if (r.loop == "1") line += "; V1/I1";
+            if (r.during.partial) l.put("partial", true);
+            else if (z.real() < 0.0 && std::abs(std::arg(z) * 180.0 / kPi) > 100.0) l.put("backwards", true);
+            std::vector<Piece> ps{{"", "Z = " + sig4(std::abs(z)) + " ohm at " + fmt("%.1f", std::arg(z) * 180.0 / kPi) + " deg"},
+                                  {" ", "(R = " + sig4(z.real()) + ", X = " + sig4(z.imag()) + ")"}};
+            if (!where.empty()) ps.push_back({", ", where});
+            ps.push_back({", ", "the cycle to " + fmt("%.4f", T(r.during.t)) + " s"});
+            const bool no_k0 = r.loop != "1" && r.loop.back() == 'g' && !r.with_k0;
+            if (r.loop == "1") ps.push_back({"; ", "V1/I1"});
             else if (r.loop.back() == 'g')
-                line += r.with_k0 ? "; k0 = " + fmt("%.3f", std::abs(opt.k0)) + " at " + fmt("%.1f", std::arg(opt.k0) * 180.0 / kPi) + " deg"
-                                  : "; with no k0: the phase's V/I (--k0 MAG,DEG, or the line's --z1 and --z0, for the loop a relay measures)";
+                ps.push_back({"; ", r.with_k0 ? "k0 = " + fmt("%.3f", std::abs(opt.k0)) + " at " + fmt("%.1f", std::arg(opt.k0) * 180.0 / kPi) + " deg"
+                                              : "with no k0: the phase's V/I"});
             if (r.with_k0m)
-                line += "; k0m = " + fmt("%.3f", std::abs(opt.k0m)) + " at " + fmt("%.1f", std::arg(opt.k0m) * 180.0 / kPi) +
-                        " deg with " + par_name;
-            out.lines.push_back(line);
+                ps.push_back({"; ", "k0m = " + fmt("%.3f", std::abs(opt.k0m)) + " at " + fmt("%.1f", std::arg(opt.k0m) * 180.0 / kPi) +
+                                        " deg with " + par_name});
+            put(packed(label("loop " + r.loop), IN, ps));
+            // a cycle that holds the fault only in part: no impedance of it
+            if (r.during.partial)
+                put(wrapped(IN, IN, "the fault is shorter than the cycle measured: this is not its impedance"));
+            // behind the relay, as its currents are taken
+            else if (z.real() < 0.0 && std::abs(std::arg(z) * 180.0 / kPi) > 100.0)
+                put(wrapped(IN, IN, "the loop looks backwards: a fault behind the relay, or the currents taken with "
+                                    "the other polarity"));
+            if (no_k0) put(wrapped(IN, IN, "for a relay's loop: --k0 MAG,DEG, or the line's --z1 and --z0"));
             if (!par_name.empty() && !r.with_k0m)
-                out.lines.push_back("            the parallel line is not in this loop: only a phase to ground carries its zero sequence");
+                put(packed(IN, IN, {{"", "the parallel line is not in this loop:"}, {" ", "only a phase to ground carries its zero sequence"}}));
         }
         Json path = Json::array();
         for (std::size_t k = 0; k < r.z_path.size(); ++k) {
@@ -750,7 +841,8 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
         for (const measure::FaultPole& pole : r.poles) own = std::max(own, pole.rms_max);
         const bool opened_here = r.cleared && r.clearing_by == "zero";
         Json also = Json::array();
-        std::vector<std::string> lines, opened_there;
+        std::vector<std::vector<Piece>> lines;
+        std::vector<std::string> opened_there;
         for (const Set& set : isets) {
             std::array<std::vector<double>, 3> y;
             bool ok = true;
@@ -784,13 +876,13 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
             }
             also.push(e);
             if (lines.size() < 4)
-                lines.push_back(names + ": " + (o.type.empty() ? "a fault" : o.type) + ", " + sig4(rms) + " " + unit + " RMS, " + how);
+                lines.push_back({{"", names + ":"}, {" ", o.type.empty() ? "a fault" : o.type}, {", ", sig4(rms) + " " + unit + " RMS"}, {", ", how}});
         }
         if (!also.arrayItems().empty()) {
             j.put("also", also);
-            for (std::size_t k = 0; k < lines.size(); ++k) out.lines.push_back((k == 0 ? "  also in   " : "            ") + lines[k]);
+            for (std::size_t k = 0; k < lines.size(); ++k) put(packed(k == 0 ? label("also in") : IN, IN2, lines[k]));
             if (also.arrayItems().size() > lines.size())
-                out.lines.push_back("            and " + std::to_string(also.arrayItems().size() - lines.size()) + " more sets");
+                out.lines.push_back(IN + "and " + std::to_string(also.arrayItems().size() - lines.size()) + " more sets");
         }
         if (!opened_here && !opened_there.empty()) {
             const std::string note = "the currents analyzed are not interrupted here and those of " + opened_there.front() +
@@ -799,7 +891,7 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
             Json notes = Json::array();
             notes.push(note);
             j.put("notes", notes);
-            out.lines.push_back("  note      " + note);
+            say("note", note);
         }
     }
     return out;
