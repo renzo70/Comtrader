@@ -202,6 +202,34 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
     check(await until('comtraderViewer.S.records.has("other")', 10000), 'a record opened in the terminal shows in the page');
     check((await S('Array.from(S.records.get("sel").shownA).indexOf("IAX") >= 0')), 'and what was chosen stays chosen');
     check(!fs.existsSync(path.join(dir, '.comtrader/signals/other/IAW.f32')), 'the page read it without writing in the project');
+
+    // ---- tabs made here: one starts with what is shown, is named on itself,
+    // keeps what is chosen on it (here, one record only), and closes
+    const tabsNow = () => b.json('Array.from(document.querySelectorAll("#tabs [role=tab]")).map(x => x.textContent + (x.getAttribute("aria-selected") === "true" ? "*" : "")).join(" | ")');
+    const recsShown = () => S('Array.from(new Set(S.panels.map(p => p.rec.name))).join()');
+    check((await tabsNow()) === 'All*' && (await recsShown()) === 'other,sel', 'a record that names no pages: one tab, All, and a + to make more: ' + await tabsNow() + ' / ' + await recsShown());
+    const before = await S('Array.from(S.records.get("sel").shownA).sort().join()');
+    const files = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(d, e.name)) : [path.join(d, e.name) + ' ' + fs.statSync(path.join(d, e.name)).mtimeMs]));
+    const project = files(dir).sort().join('\n');
+    await b.click(...(await center('document.querySelector("#tabs .tabnew")')));
+    check(await until('document.activeElement && document.activeElement.classList.contains("tabname")'), 'the + makes a tab and asks its name on it');
+    await b.keys(Array.from('other only').concat(['\uE007']));
+    check((await tabsNow()) === 'All | other only*', 'Enter names it: ' + await tabsNow());
+    check((await S('Array.from(S.records.get("sel").shownA).sort().join()')) === before, 'it starts with what was shown');
+    await b.json('(S => { const r = S.records.get("sel"); r.shownA.clear(); r.shownD.clear(); r.shownP.clear(); return 1; })(comtraderViewer.S)');
+    await b.json('(comtraderViewer.tabTo(""), 1)');
+    check((await recsShown()) === 'other,sel' && (await S('Array.from(S.records.get("sel").shownA).sort().join()')) === before, 'All shows again what it showed: ' + await recsShown());
+    await b.click(...(await center('Array.from(document.querySelectorAll("#tabs [role=tab]")).find(x => x.textContent === "other only")')));
+    check((await recsShown()) === 'other' && (await tabsNow()) === 'All | other only*', 'and the tab keeps its one record');
+    await b.pointer([{ type: 'pointerMove', x: 0, y: 0 }]);
+    const [nx, ny] = await center('Array.from(document.querySelectorAll("#tabs [role=tab]")).find(x => x.textContent === "other only")');
+    await b.pointer([{ type: 'pointerMove', x: Math.round(nx), y: Math.round(ny) }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }]);
+    check(await until('document.activeElement && document.activeElement.classList.contains("tabname")'), 'a double click on it asks its name again');
+    await b.keys(['\uE00C']);
+    check((await tabsNow()) === 'All | other only*', 'Escape leaves it as it was');
+    await b.click(...(await center('document.querySelector("#tabs .tabx")')));
+    check((await tabsNow()) === 'All*' && (await recsShown()) === 'other,sel', 'its × closes it, and All is shown: ' + await tabsNow() + ' / ' + await recsShown());
+    check(files(dir).sort().join('\n') === project, 'nothing of it is written in the project');
     execFileSync(ct, ['rm', 'sel'], { cwd: dir });
     check(await until('!comtraderViewer.S.records.has("sel")', 10000), 'a record removed in the terminal leaves the page');
     await b.eval('comtraderViewer.theme("dark")');
@@ -221,9 +249,9 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       procs.push(run.srv);
       await b.go(run.url + '&tab=Control');
       await b.ready(30000);
-      const tabs = () => b.json('Array.from(document.querySelectorAll("#tabs button")).map(x => x.textContent + (x.getAttribute("aria-selected") === "true" ? "*" : "")).join(" ")');
+      const tabs = () => b.json('Array.from(document.querySelectorAll("#tabs [role=tab]")).map(x => x.textContent + (x.getAttribute("aria-selected") === "true" ? "*" : "")).join(" ")');
       const shown = () => S('S.panels.map(p => p.kind === "analog" ? p.name + "=" + p.traces.map(t => t.ch).join() : p.rows.join()).join(" | ")');
-      const tab = (n) => b.json('(Array.from(document.querySelectorAll("#tabs button")).find(x => x.textContent === "' + n + '").click(), 1)');
+      const tab = (n) => b.json('(Array.from(document.querySelectorAll("#tabs [role=tab]")).find(x => x.textContent === "' + n + '").click(), 1)');
       check((await tabs()) === 'All Fault Control*' && (await shown()) === 'ctl.p=ctl.p', 'the pages of a case are tabs, and a link opens one (tab=Control): ' + await tabs());
       await b.json('(comtraderViewer.setView(0.08, 0.16), 1)');
       await tab('Fault');

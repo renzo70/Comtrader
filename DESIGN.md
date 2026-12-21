@@ -841,6 +841,14 @@ JavaScript, ni bibliotecas de terceros en la página.
 - **El alto es de los paneles** (2026-12-19): se reparten el de la ventana según su peso; solo hay
   desplazamiento si alguno bajaría de 60 px. La tabla está apagada al abrir (*Table*) y va en una
   columna a la derecha.
+- **La leyenda va al costado** (2026-12-21). La de cada panel analógico va en una columna a la
+  derecha de los paneles, tan ancha como el nombre más largo (hasta 170 px): una línea por traza,
+  con un trazo de su color. Antes iba dentro del panel, arriba, sobre las ondas. El alto queda
+  para las ondas; lo que no cabe en un panel bajo se dice ("+2 more"). Los digitales conservan su
+  nombre a la izquierda, junto a su fila: ponerlos en la columna de la izquierda los separaba de
+  sus barras. Las patas de un convertidor (PWM) siguen con sus nombres como estaban.
+- **Los digitales alternan dos tonos** (2026-12-21): una fila gris pizarra oscuro, la siguiente claro
+  (`--digital`, `--digital-2`, uno por tema), para seguir cada barra hasta su nombre.
 - **Un registro que no dice su frecuencia** (un `.pl4`): la página muestra la medida
   (50 / 60 Hz) y deja cambiarla; la elegida va a `analyze` y `phasor` como `--freq`.
 - **Interacción.** Rueda: acerca sobre el puntero. Arrastrar: mueve la ventana; con mayúscula,
@@ -872,6 +880,13 @@ JavaScript, ni bibliotecas de terceros en la página.
   mueve la ventana ni los cursores, y cada tab recuerda lo que se eligió en él. La figura de
   `--spec` es un tab más (`Figure`). Un registro sin `pages` (un COMTRADE, un `.pl4`) no tiene tabs:
   la página es la de siempre. Es metadata, no layout: CTP no dice colores, escalas ni alturas.
+- **Tabs hechos en la página** (2026-12-21). Con cualquier registro abierto, la barra de tabs
+  está: `All`, las páginas del caso y `Figure` si las hay, los tabs hechos aquí y un `+`. El `+`
+  hace un tab con lo que se muestra en ese momento y pide su nombre sobre el mismo tab (Enter lo
+  deja, Escape no); luego se eligen sus canales en el panel lateral, de un registro o de varios:
+  un tab por registro es uno de esos casos. Doble clic o F2 lo renombra; su × o Supr lo cierra.
+  Guarda lo elegido como un tab de un caso. Viven en la página: no se escriben en el proyecto ni
+  van en un enlace.
 - **Enlaces.** `?t0=&t1=` la ventana (o `fault=1`), `a=&b=` los cursores, `tab=Grid`, `show=REC.CH,...`,
   `hide=...`, `autoy=1`, `freq=60`: un enlace muestra lo mismo a quien lo abre.
 - **El servidor** (`Comtrader/app/CommandsView.cpp`) es mínimo y no calcula nada: HTTP escrito

@@ -10,6 +10,7 @@
   --hover:          #f0f0ee;
   --accent:         #257de0;
   --digital:        #5d6d7e;
+  --digital-2:      #9eacba;
   --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
   --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
 }
@@ -25,6 +26,7 @@
     --hover:          #242424;
     --accent:         #338ced;
     --digital:        #8a9bab;
+    --digital-2:      #5f6e7d;
     --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
     --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
   }
@@ -40,6 +42,7 @@
   --hover:          #242424;
   --accent:         #338ced;
   --digital:        #8a9bab;
+  --digital-2:      #5f6e7d;
   --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
   --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
 }
@@ -128,6 +131,11 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #tabs button:hover, #tabs button[aria-selected="true"] { color: var(--text-primary); }
 #tabs button[aria-selected="true"] { border-bottom-color: var(--accent); }
 #tabs button:focus-visible { outline-offset: -2px; }
+#tabs .tabx { padding: 5px 8px 4px 0; margin-left: -6px; color: var(--text-secondary); visibility: hidden; }
+#tabs [role="tab"]:hover + .tabx, #tabs [aria-selected="true"] + .tabx, #tabs .tabx:hover, #tabs .tabx:focus-visible { visibility: visible; }
+#tabs .tabx:hover { color: var(--text-primary); }
+#tabs .tabnew { padding: 5px 10px 4px; font-size: 15px; line-height: 1; }
+#tabs .tabname { flex: none; align-self: center; margin: 0 4px; padding: 2px 6px; border: 1px solid var(--accent); border-radius: 4px; background: var(--page); }
 #plotwrap { flex: 1; position: relative; overflow-y: auto; overflow-x: hidden; min-height: 0; background: var(--surface-1); }
 #plot { display: block; width: 100%; cursor: crosshair; touch-action: none; }
 #plot.grab { cursor: grabbing; }

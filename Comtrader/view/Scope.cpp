@@ -17,8 +17,11 @@ using ctjson::Json;
 constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
 
 // TOP: the cursors' flags. BAND: above each record's panels, its marks (and
-// its name, among several).
+// its name, among several). LEFT: an axis's name and numbers, and a
+// digital's name beside its row. The traces' names go right of the panels,
+// in a column as wide as the longest (up to LEGW).
 constexpr double LEFT = 84, RIGHT = 16, TOP = 22, BAND = 26, BOTTOM = 30, GAP = 12, ROW = 18;
+constexpr double LEGW = 170, LROW = 16, LPAD = 12;
 constexpr double FONT = 11;
 constexpr double LONG = 1000;   // s: from here the axis is a clock
 
@@ -129,7 +132,7 @@ enum class Al { Left, Center, Right };
 }  // namespace
 
 struct Scope::Impl {
-    RGB surface, text, text2, grid, line, digital, accent;
+    RGB surface, text, text2, grid, line, digital, digital2, accent;   // digital2: every other row's
     std::vector<Record> records;
     std::vector<Panel> panels;
     bool names = false;     // several records: each named above its panels
@@ -142,6 +145,10 @@ struct Scope::Impl {
     double tref = 0;
     std::string trigBy;
     double x0 = LEFT, x1 = 0, yAxis = 0;
+    // the traces' names go in a column right of the panels, as wide as the
+    // longest: beside the waves, not over them; lx is where it begins
+    double legW = 0, lx = 0;
+    unsigned long legGen = ~0ul;   // the scene legW was measured for
     const draw::Fonts* fonts = nullptr;
     double mid = 0.35;      // where the middle of a line of text is, over its size
 
@@ -200,6 +207,7 @@ void Scope::scene(const std::string& text) {
         s.grid = color(c->getString("grid"));
         s.line = color(c->getString("line"));
         s.digital = color(c->getString("digital"));
+        s.digital2 = c->getValue("digital2") ? color(c->getString("digital2")) : s.digital;
         s.accent = color(c->getString("accent"));
     }
     s.names = j.getBool("names");
@@ -298,7 +306,8 @@ void Scope::Impl::layout() {
     }
     H = std::max(Hc, y - GAP + BOTTOM);
     x0 = LEFT;
-    x1 = W - RIGHT;
+    x1 = W - RIGHT - (legW > 0 ? legW + LPAD : 0);
+    lx = x1 + LPAD;
     yAxis = y - GAP;
 }
 
@@ -597,35 +606,33 @@ void Scope::Impl::drawAnalog(draw::Context& c, Panel& p, const Columns& cols) {
         say(c, s, x1 - w - 12, p.y + p.h - 13, Al::Left, 10);
     }
 
-    // the legend: a stroke of the trace's colour, its name in the text's
-    double lx = x0 + 10;
-    const double ly = p.y + 12;
-    if (!p.name.empty()) {
-        const double w = width(c, p.name);
-        if (lx + w < x1 - 6) {
-            rgb(c, surface, 0.8);
-            c.rectangle(lx - 3, ly - 8, w + 6, 16);
-            c.fill();
-            rgb(c, text2);
-            say(c, p.name, lx, ly, Al::Left);
-            lx += w + 18;
-        }
+    // the legend, in the column on the right: the axis's name, then a line a
+    // trace, a stroke of its colour and its name; as many as the panel holds
+    double ly = p.y + 9;
+    const double lend = p.y + p.h - 4;
+    if (!p.name.empty() && legW > 0 && ly < lend) {
+        rgb(c, text2);
+        say(c, fit(c, p.name, legW), lx, ly, Al::Left);
+        ly += LROW;
     }
-    for (const Trace& tr : p.traces) {
-        const std::string& s = tr.name;
-        const double w = width(c, s);
-        if (lx + 22 + w > x1 - 6) break;
-        rgb(c, surface, 0.8);
-        c.rectangle(lx - 3, ly - 8, w + 26, 16);
-        c.fill();
+    std::vector<const Trace*> named;     // (a trace with no name has none to give)
+    for (const Trace& tr : p.traces) if (!tr.name.empty()) named.push_back(&tr);
+    if (legW <= 0) named.clear();
+    for (std::size_t k = 0; k < named.size(); ++k) {
+        const Trace& tr = *named[k];
+        if (ly > lend || (ly + LROW > lend && k + 1 < named.size())) {
+            rgb(c, text2);
+            say(c, "+" + std::to_string(named.size() - k) + " more", lx + 19, ly > lend ? ly - LROW : ly, Al::Left);
+            break;
+        }
         rgb(c, tr.color);
         c.set_line_width(2);
         c.move_to(lx, ly);
         c.line_to(lx + 14, ly);
         c.stroke();
         rgb(c, text);
-        say(c, s, lx + 19, ly, Al::Left);
-        lx += w + 34;
+        say(c, fit(c, tr.name, legW - 19), lx + 19, ly, Al::Left);
+        ly += LROW;
     }
 }
 
@@ -642,8 +649,9 @@ void Scope::Impl::drawDigital(draw::Context& c, Panel& p) {
         c.line_to(x1, std::round(y) + 4.5);
         c.stroke();
         if (!row.has) continue;
-        // a bar while the digital is 1
-        rgb(c, digital);
+        // a bar while the digital is 1; every other row in a second colour,
+        // so a bar is followed to its name
+        rgb(c, k % 2 ? digital2 : digital);
         auto bar = [&](double a, double b) {
             double xa = std::max(x0, xOf(std::max(a, t0)));
             const double xb = std::min(x1, xOf(std::min(b, t1)));
@@ -901,6 +909,18 @@ bool Scope::frame(const std::string& text, const Columns& cols, const draw::Font
         }
         const draw::Font& f = *fonts.sans;
         s.mid = (f.ascent() + f.descent()) / 2.0 / f.unitsPerEm();
+        if (s.legGen != s.sceneGen) {   // the names' column: as wide as the longest name it holds
+            s.legGen = s.sceneGen;
+            draw::Context m(draw::Format::Png, 1, 1, fonts);
+            m.set_font(draw::FontId::Sans);
+            double w = 0;
+            for (const Panel& p : s.panels) {
+                if (p.pwm) continue;
+                for (const Trace& t : p.traces) if (!t.name.empty()) w = std::max(w, 19 + s.width(m, t.name));
+                if (!p.digital && !p.name.empty()) w = std::max(w, s.width(m, p.name));
+            }
+            s.legW = std::min(std::ceil(w), LEGW);
+        }
         s.layout();
         w_ = static_cast<int>(std::lround(s.W * s.dpr));
         h_ = static_cast<int>(std::lround(s.H * s.dpr));

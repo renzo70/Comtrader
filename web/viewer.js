@@ -72,8 +72,10 @@
     hover: null,       // time under the pointer
     A: null, B: null,  // the cursors
     autoY: false,
-    tab: '',           // the page shown: '' all, '=' the figure given (--spec), else a page's name
+    tab: '',           // the page shown: '' all, '=' the figure given (--spec), '+N' a tab made here, else a page's name
     tabShown: new Map(), // tab + record -> what was chosen on it
+    mine: [],          // the tabs made here: [{id: '+N', name}], in their order; the page's only, never the project's
+    nextTab: 1,
     held: new Map(),   // the scales set by hand: a panel's key -> [lo, hi]
     colors: null,
     geom: null,        // the last layout
@@ -421,22 +423,88 @@
     updateReadout();
     return true;
   }
+  // ---- the tabs made here: what one chooses to look at together, from one
+  // record or from several (a tab of each record is one such). A new tab starts
+  // with what is shown; it keeps what is chosen on it, like a page of a case.
+  // They live in the page: the project is never written.
+  const isMine = (tab) => S.mine.some((m) => m.id === tab);
+  function tabNew() {
+    const id = '+' + S.nextTab++;
+    S.mine.push({ id, name: 'Tab ' + (S.mine.length + 1) });
+    for (const rec of S.records.values())
+      S.tabShown.set(id + '\n' + rec.name, { a: new Set(rec.shownA), d: new Set(rec.shownD), p: new Set(rec.shownP) });
+    tabTo(id);
+    tabRename(id);
+  }
+  function tabClose(id) {
+    const at = S.mine.findIndex((m) => m.id === id);
+    if (at < 0) return;
+    if (S.tab === id) tabTo(at > 0 ? S.mine[at - 1].id : '');
+    S.mine.splice(at, 1);
+    for (const k of Array.from(S.tabShown.keys())) if (k.startsWith(id + '\n')) S.tabShown.delete(k);
+    S.tabsKey = null;
+    renderTabs();
+    const on = $('tabs').querySelector('[aria-selected="true"]');
+    if (on) on.focus();
+  }
+  // Its name, typed on the tab itself: Enter keeps it, Escape leaves it.
+  function tabRename(id) {
+    const m = S.mine.find((x) => x.id === id), tab = $('tabs').querySelector('[data-tab="' + id + '"]');
+    if (!m || !tab) return;
+    const box = h('input', { type: 'text', value: m.name, class: 'tabname', 'aria-label': 'Name of the tab', size: String(Math.max(6, m.name.length)) });
+    let done = false;
+    const end = (keep) => {
+      if (done) return;
+      done = true;
+      const v = box.value.trim();
+      if (keep && v) m.name = v;
+      S.tabsKey = null;
+      renderTabs();
+      const on = $('tabs').querySelector('[data-tab="' + id + '"]');
+      if (on) on.focus();
+    };
+    box.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') end(true);
+      else if (e.key === 'Escape') end(false);
+    });
+    box.addEventListener('input', () => { box.size = Math.max(6, box.value.length); });
+    box.addEventListener('blur', () => end(true));
+    tab.replaceWith(box);
+    box.focus();
+    box.select();
+  }
   function renderTabs() {
     const pages = pagesOf(), bar = $('tabs');
-    const tabs = pages.size ? [['', 'All', 'All that the run records']].concat(Array.from(pages.keys()).map((n) => [n, n, pages.get(n).join(', ')]), S.spec ? [['=', 'Figure', 'The figure given (--spec)']] : []) : [];
+    const some = pages.size > 0 || S.mine.length > 0 || S.records.size > 0;
+    const tabs = some ? [['', 'All', pages.size ? 'All that the run records' : 'What the page shows of each record']]
+      .concat(Array.from(pages.keys()).map((n) => [n, n, pages.get(n).join(', ')]), S.spec ? [['=', 'Figure', 'The figure given (--spec)']] : [],
+        S.mine.map((m) => [m.id, m.name, 'A tab made here: double click to rename it'])) : [];
     const key = JSON.stringify([tabs, S.tab]);
     if (key === S.tabsKey) return;
     S.tabsKey = key;
     const held = bar.contains(document.activeElement);
     bar.hidden = tabs.length === 0;
     bar.textContent = '';
-    for (const [tab, text, title] of tabs)
-      bar.appendChild(h('button', { type: 'button', role: 'tab', text, title, 'aria-selected': String(tab === S.tab), 'aria-controls': 'plot', tabindex: tab === S.tab ? '0' : '-1', onclick: () => tabTo(tab) }));
+    for (const [tab, text, title] of tabs) {
+      const mine = isMine(tab), on = tab === S.tab;
+      bar.appendChild(h('button', { type: 'button', role: 'tab', text, title, 'data-tab': tab, 'aria-selected': String(on), 'aria-controls': 'plot', tabindex: on ? '0' : '-1', onclick: () => tabTo(tab), ondblclick: mine ? () => tabRename(tab) : null }));
+      if (mine) bar.appendChild(h('button', { type: 'button', class: 'tabx', text: '×', title: 'Close the tab', 'aria-label': 'Close ' + text, tabindex: '-1', onclick: () => tabClose(tab) }));
+    }
+    if (tabs.length) bar.appendChild(h('button', { type: 'button', class: 'tabnew', text: '+', title: 'A new tab, with what is shown: then choose its channels (Channels)', 'aria-label': 'New tab', onclick: tabNew }));
     const on = bar.querySelector('[aria-selected="true"]');
     if (on) { on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); if (held) on.focus(); }
   }
   function tabKey(e) {
-    const all = Array.from($('tabs').children), at = all.findIndex((b) => b.getAttribute('aria-selected') === 'true');
+    if (e.target.getAttribute('role') !== 'tab') return;
+    const id = e.target.getAttribute('data-tab');
+    if (isMine(id) && (e.key === 'Delete' || e.key === 'F2')) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Delete') tabClose(id); else tabRename(id);
+      return;
+    }
+    const all = Array.from($('tabs').querySelectorAll('[role="tab"]')), at = all.findIndex((b) => b.getAttribute('aria-selected') === 'true');
     const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: all.length - 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
@@ -572,7 +640,7 @@
     const v = (n) => cs.getPropertyValue(n).trim();
     S.colors = {
       surface: v('--surface-1'), text: v('--text-primary'), text2: v('--text-secondary'),
-      grid: v('--grid'), line: v('--line'), digital: v('--digital'), accent: v('--accent'),
+      grid: v('--grid'), line: v('--line'), digital: v('--digital'), digital2: v('--digital-2'), accent: v('--accent'),
       series: [1, 2, 3, 4, 5, 6, 7, 8].map((k) => v('--series-' + k)),
     };
   }
@@ -631,7 +699,7 @@
       return head + '"up":' + changes(up) + (dn ? ',"dn":' + changes(dn) : '') + '}';
     }).join() + ']}' : '}'));
     return JSON.stringify({
-      colors: { surface: C.surface, text: C.text, text2: C.text2, grid: C.grid, line: C.line, digital: C.digital, accent: C.accent },
+      colors: { surface: C.surface, text: C.text, text2: C.text2, grid: C.grid, line: C.line, digital: C.digital, digital2: C.digital2, accent: C.accent },
       names: S.records.size > 1, records: recs,
     }).slice(0, -1) + ',"panels":[' + panels.join() + ']}';
   }
@@ -1325,7 +1393,7 @@
   }
 
   function refreshAll() {
-    if (S.tab && S.tab !== '=' && S.records.size > 0 && !pagesOf().has(S.tab)) {   // the page is gone
+    if (S.tab && S.tab !== '=' && !isMine(S.tab) && S.records.size > 0 && !pagesOf().has(S.tab)) {   // the page is gone
       S.tab = '';
       S.layout = null;
       for (const rec of S.records.values()) tabShow(rec);
