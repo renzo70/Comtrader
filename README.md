@@ -67,6 +67,7 @@ output with one script (`run.sh`), and keeps that output beside it.
 | [**3. An ATP `.pl4` file**](examples/3-pl4): the IEEE PSRC 074 system with a ground fault, read from ATP's binary `.pl4` file and measured: the three phases at every bus in sequence components, the current each end feeds, when each breaker pole clears, and what reaches the relay at BUS3. | ![](examples/3-pl4/out/system.png) |
 | [**4. From `.pl4` to COMTRADE**](examples/4-pl4-to-comtrade): the same run converted to a COMTRADE record and checked: all 36 channels identical to the `.pl4`, sample by sample. | |
 | [**5. A SEL `.CEV` file**](examples/5-sel-cev): a relay's compressed event report, read with its summary, its own quantities and its settings: an SEL-421 on a test set, checking its negative-sequence directional element. The Z2 the relay computed and the Z2 Comtrader computes from the same samples agree to the third digit (2.42 Ω at −91°); the event is then written as COMTRADE and read back identical. | ![](examples/5-sel-cev/out/sel421_er.png) |
+| [**6. The viewer**](examples/6-view): `comtrader view`, the records in the browser with what `analyze` concluded beside them: two cursors and a table with the values at each, the same numbers as the terminal; a record opened in the terminal appears in the open page, and tabs keep the channels looked at together. The page only reads: the project is not written. | ![](examples/6-view/out/open.png) |
 
 ## Install
 
