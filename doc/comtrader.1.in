@@ -22,11 +22,10 @@ or a simulation produced them, and measures, compares and draws them.
 It reads COMTRADE (IEEE C37.111, 1991, 1999 and 2013, also the 2013 single
 .I .cff
 file), the SEL compressed event report
-.RI ( .cev ),
-ATP
+.RI ( .cev )
+and ATP
 .I .pl4
-files and the per-channel store of the CTP transients program, into one
-store, one file per channel, in physical units.
+files into one store, one file per channel, in physical units.
 .PP
 Each command is one short process, as with
 .BR git (1):
@@ -62,12 +61,6 @@ In a list the record carries over:
 .B r.IAW+IAX
 is the sum of two channels, wherever a channel is read (the current of a
 bay whose two CTs are recorded apart).
-A CTP run's channels come in groups:
-.B P.v
-stands for the three phases of
-.BR P.a.v ,
-.BR P.b.v ,
-.BR P.c.v .
 .PP
 What is measured on a cycle needs the system's frequency.
 Where the record does not declare it, it is measured on the signals of that

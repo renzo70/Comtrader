@@ -7,13 +7,9 @@ on, and drawn.
 
 **Every record, one model.** COMTRADE (IEEE C37.111, 1991, 1999 and 2013, also the 2013 single `.cff` file), the
 SEL compressed event report (`.CEV`, with the relay's own summary,
-quantities and settings), ATP `.pl4` files (binary and ASCII), and the
-per-channel store written by the CTP transients program are read into one
-canonical store, one file per
-channel, in physical units. Everything else works on that store, whatever
-the record came from. A CTP run's channels keep the names its case gives them
-(`P.a.v`, `L1.b.i`, `K.a.closed`) and come in groups: `P.v` stands for the
-three phases wherever a list of channels is taken.
+quantities and settings) and ATP `.pl4` files (binary and ASCII) are read
+into one canonical store, one file per channel, in physical units.
+Everything else works on that store, whatever the record came from.
 
 **A study, not a viewer.** A project holds as many records as the event
 needs: from both ends of a line, or a field record beside its simulation.
@@ -76,31 +72,67 @@ output with one script (`run.sh`), and keeps that output beside it.
 
 Comtrader is built on your own computer from its source, in about a
 minute: it needs a C++20 compiler and CMake, nothing else. A script checks
-for them, builds, and installs the command for you alone.
+for them, builds, and installs the command for you alone (no administrator
+rights). Then `comtrader help` lists the commands and `comtrader help
+analyze` tells one.
 
-Linux and macOS (g++ 11 or clang 14, or newer; on macOS
-`xcode-select --install` and `brew install cmake`):
+### Linux
+
+First the compiler and CMake (g++ 11 or clang 14, or newer; CMake 3.17 or
+newer):
+
+```
+sudo apt install g++ cmake curl        # Debian, Ubuntu
+sudo dnf install gcc-c++ cmake         # Fedora
+sudo pacman -S --needed gcc cmake      # Arch
+```
+
+Then:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/renzo70/Comtrader/master/install.sh | sh
 ```
 
-Windows, in PowerShell (g++ from MinGW-w64; when g++ or CMake is missing
-the script offers to install it with `winget`, and asks first):
+The command goes to `~/.local/bin/comtrader` and its manual to
+`~/.local/share/man`: `man comtrader`. If `~/.local/bin` is not in your
+PATH, the script says what to add. On macOS the same line works, after
+`xcode-select --install` and `brew install cmake`.
+
+### Windows
+
+In PowerShell:
 
 ```
 irm https://raw.githubusercontent.com/renzo70/Comtrader/master/install.ps1 | iex
 ```
 
-The command goes to `~/.local/bin` (on Windows
-`%LOCALAPPDATA%\Programs\comtrader\bin`, put in your PATH). From a copy of
-this repository, `sh install.sh` or `.\install.ps1` builds that copy;
-`--test` (`-Test`) runs the tests first. Or build it by hand, as below.
+It needs g++ (MinGW-w64) and CMake. When one is missing the script offers
+to install it with `winget` (WinLibs' g++ and Kitware's CMake), and asks
+first. If you use [MSYS2](https://www.msys2.org), the script takes its g++
+instead: install it in the UCRT64 terminal with
+`pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja`
+and put `C:\msys64\ucrt64\bin` in your PATH.
+The command goes to `%LOCALAPPDATA%\Programs\comtrader\bin\comtrader.exe`,
+which the script adds to your PATH: open a new terminal to use it.
+
+### From a copy of the repository
+
+```
+git clone https://github.com/renzo70/Comtrader
+cd Comtrader
+sh install.sh                                          # Linux, macOS
+powershell -ExecutionPolicy Bypass -File install.ps1   # Windows
+```
+
+This builds that copy. `--test` (`-Test` on Windows) runs the tests before
+installing, and `COMTRADER_PREFIX=DIR` (`$env:COMTRADER_PREFIX` on
+Windows) installs in `DIR/bin`. Or build it by hand, as below.
 
 ## Build
 
-Comtrader builds and runs on Linux and on Windows, and gives the same
-results on both: the same measurements, and the same COMTRADE files byte
+Comtrader builds and runs on Linux, macOS and Windows, and the same tests
+pass on the three on each push. On Linux and Windows it gives the same
+results: the same measurements, and the same COMTRADE files byte
 for byte. It needs a C++20 compiler and CMake. Nothing else. The fonts
 are built into the program, so a figure looks the same on every system.
 `cmake --install build --prefix DIR` puts the command in `DIR/bin`.
@@ -115,7 +147,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-On Fedora the packages are `gcc-c++ cmake`.
+On Fedora the packages are `gcc-c++ cmake`; on Arch, `gcc cmake`.
 The program is `build/comtrader`.
 
 ### Windows
@@ -205,8 +237,7 @@ Shift-drag: zoom to a stretch of time, or to a box (the time of every panel,
 the height of the one it is drawn in). On a panel's vertical axis, the
 wheel and a drag change its scale, a double click gives it back.
 Click: cursor A; shift-click: cursor B; the arrows move A sample by
-sample. `f`: the whole record. The pages a CTP case defines are tabs over
-the waveforms. A converter's gate signals are drawn by leg, as its duty, and
+sample. `f`: the whole record. A converter's gate signals are drawn by leg, as its duty, and
 as its switching when the window is short enough to see it.
 
 With `--live` the page is a scope on a run that is going on: the last
@@ -257,7 +288,7 @@ comtrader align --by onset --ch r.IN,s.IN   # two ends, two clocks: the fault se
 comtrader locate --loop cg --v r.VA,VB,VC --i r.IA,IB,IC --z1 47.6,84 --z0 113,77 \
     --length 97 --at 0.045 --remote-v s.VA,VB,VC --remote-i s.IA,IB,IC
 comtrader soe r --summary
-comtrader compare r s --rtol 1e-6        # a CTP run and ATP's .pl4 of one case: B3.i ~ I_L1F3A_L3F1A
+comtrader compare r s --rtol 1e-6        # two records of one case, sample by sample, with a verdict
 comtrader export --comtrade out/r --rev 2013   # or --cff out/r.cff
 comtrader plot --spec fig.json -o fig.pdf
 comtrader plot run.B2.v -o fig.pdf --rate 20k   # points per second; auto (what the page can show), full (every sample)
@@ -269,7 +300,7 @@ in their places. `Record::open(file, dir, rate)` reads one of them.
 
 `comtrader help` lists every command, `comtrader help analyze` (or
 `comtrader analyze --help`) tells one, and `man comtrader` is the manual
-(installed with the command, but on Windows). The plot spec (a JSON file) places the
+(installed with the command, except on Windows). The plot spec (a JSON file) places the
 axes, scales a channel to per unit, sets tick spacing, plots one column
 against another or as a distribution, and marks positions along the x axis.
 [DESIGN.md](DESIGN.md) describes the formats and the conventions.
