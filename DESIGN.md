@@ -221,6 +221,13 @@ Reglas:
   estampa y el número de muestra binarios son enteros sin signo. Lo que se sale de la norma y se
   lee igual -- `TT` distinto de `A + D`, una revisión desconocida, un `.dat` más corto que lo que
   cuenta el `.cfg` (se leen las muestras que hay) -- queda en `source.warnings` y `open` lo avisa.
+- **Archivos opcionales y calidad del tiempo** (2026-12-21): el `.hdr` (texto libre) y el `.inf`
+  junto al `.cfg` quedan en `source.hdr` y `source.inf`; `info` muestra el texto del `.hdr`, la
+  ruta del `.inf`, los avisos, y en 2013 `time_code`, `local_code`, la calidad del reloj
+  (`tmq_code`, el código de IEEE C37.118: 0 sincronizado, 1..B error menor que 1 ns..10 s, F
+  falla) y el segundo intercalar. **[por verificar con la norma]** la tabla de `tmq_code`, y qué
+  escribir en `time_code` y `tmq_code` cuando no se saben: hoy `0`, que `info` lee como
+  sincronizado.
 - **Datos faltantes** (2026-12-19): lo que C37.111 marca como faltante -- un campo vacío en
   ASCII (1999, 2013), `99999` en ASCII de 1991, `0x8000` en BINARY, `0x80000000` en BINARY32 --
   se guarda como NaN en el store. `select` avisa cuántos hay por canal y `meta.analog[ch].missing`

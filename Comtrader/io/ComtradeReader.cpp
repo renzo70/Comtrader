@@ -483,6 +483,10 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
     source.put("revision", comtrade.getRevisionYear());
     source.put("cfg", paths.cfg);
     source.put("dat", paths.dat);
+    // the optional files beside it: the header (free text) and the
+    // information file (sections of key=value, public and the maker's)
+    if (const std::string h = findSibling(paths.stem, ".hdr"); !h.empty()) source.put("hdr", fs::absolute(h).string());
+    if (const std::string i = findSibling(paths.stem, ".inf"); !i.empty()) source.put("inf", fs::absolute(i).string());
     if (!warnings.empty()) {
         Json w = Json::array();
         for (const std::string& x : warnings) w.push(x);

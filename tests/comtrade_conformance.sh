@@ -266,3 +266,18 @@ awk 'BEGIN { for (i = 0; i < 5000; i++) printf "%d,%d,%d,0\r\n", i + 1, i, i % 1
 if "$ct" export --comtrade o91 --rev 1991 > /dev/null 2>&1; then fail "1991 took a record past its stamps"; fi
 cd "$dir"
 echo "ok    the writer: BINARY32, an ASCII .cff, no commas in a field, a time multiplier"
+
+# ---- the optional files (.hdr, .inf) and 2013's time quality, in info
+mkdir p10 && cd p10
+one q 2013 ASCII
+n=$(wc -l < q.cfg)
+awk -v n="$n" 'NR == n { $0 = "4,0\r" } 1' q.cfg > x && mv x q.cfg
+printf '1,0,1,0\r\n2,1000,2,0\r\n3,2000,3,0\r\n4,3000,4,0\r\n' > q.dat
+printf 'Fault on the test line\r\nsecond line\r\n' > q.HDR
+printf '[Public Record_Information]\r\nSource=test\r\n' > q.inf
+"$ct" info q.cfg > out.txt || fail "info: $(cat out.txt)"
+grep -q 'time_quality: *within 1 us (tmq 4)' out.txt || fail "time quality: $(cat out.txt)"
+grep -q '^  Fault on the test line' out.txt || fail "the .hdr: $(cat out.txt)"
+grep -q '^inf: .*q.inf' out.txt || fail "the .inf: $(cat out.txt)"
+cd ..
+echo "ok    .hdr, .inf and the time quality, in info"

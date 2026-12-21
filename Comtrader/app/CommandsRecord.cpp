@@ -207,6 +207,18 @@ Json summary(const Json& meta) {
     if (const Json* ts = meta.getValue("timestamps")) {
         out.put("trigger_time", ts->getString("trigger", ""));
         out.put("start_time", ts->getString("first_sample", ""));
+        // 2013: the clock's offset from UTC, and how good it was
+        if (!ts->getString("time_code", "").empty()) {
+            out.put("time_code", ts->getString("time_code", ""));
+            out.put("local_code", ts->getString("local_code", ""));
+            out.put("tmq_code", ts->getString("tmq_code", ""));
+            out.put("leapsec", ts->getString("leapsec", ""));
+        }
+    }
+    if (const Json* src = meta.getValue("source")) {
+        for (const char* k : {"hdr", "inf"})
+            if (!src->getString(k, "").empty()) out.put(k, src->getString(k, ""));
+        if (const Json* w = src->getValue("warnings")) out.put("warnings", *w);
     }
     // what the relay says of the event (a SEL CEV carries it)
     if (const Json* cev = meta.getValue("cev")) {
@@ -232,6 +244,26 @@ void printInfo(const Json& s, std::ostream& out) {
         << "nominal_frequency: " << s.getDouble("nominal_frequency") << '\n'
         << "start_time:        " << s.getString("start_time") << '\n'
         << "trigger_time:      " << s.getString("trigger_time") << '\n';
+    if (s.contains("time_code")) {
+        // the time quality code: a hex digit, IEEE C37.118's, the clock's
+        // error bound in powers of ten (0 locked, F failed)
+        const std::string q = s.getString("tmq_code");
+        std::string quality = "not said";
+        if (q.size() == 1 && std::isxdigit(static_cast<unsigned char>(q[0]))) {
+            const int v = std::stoi(q, nullptr, 16);
+            static const char* bound[] = {"locked to UTC", "within 1 ns", "within 10 ns", "within 100 ns",
+                                          "within 1 us", "within 10 us", "within 100 us", "within 1 ms",
+                                          "within 10 ms", "within 100 ms", "within 1 s", "within 10 s"};
+            quality = v <= 11 ? bound[v] : v == 15 ? "clock failed, not reliable" : "code " + q;
+        }
+        const std::string leap = s.getString("leapsec");
+        out << "time_code:         " << s.getString("time_code") << " (UTC offset of the stamps), local "
+            << s.getString("local_code") << '\n'
+            << "time_quality:      " << quality << (q.empty() ? "" : " (tmq " + q + ")")
+            << (leap.empty() || leap == "0" ? "" : ", leap second " + leap) << '\n';
+    }
+    if (s.contains("inf")) out << "inf:               " << s.getString("inf") << '\n';
+    for (const std::string& w : s.getStringArray("warnings")) out << "warning:           " << w << '\n';
     if (s.contains("event"))
         out << "event:             " << s.getString("event") << "  (location " << s.getString("location") << ")\n";
 }
@@ -426,8 +458,10 @@ int info(const Args& args) {
             }
             printInfo(s, std::cout);
             // the header a .cff carries (HDR): free text from whoever wrote the record
-            if (const Json* src = meta.getValue("source"); src && project) {
-                const fs::path hdr = project->signalsDir() / meta.getString("record", "") / src->getString("hdr", "");
+            // (a .cff's is in the store, beside meta.json; a .cfg's, beside it)
+            if (const Json* src = meta.getValue("source"); src && (project || fs::path(src->getString("hdr", "")).is_absolute())) {
+                const fs::path hdr = (project ? project->signalsDir() / meta.getString("record", "") : fs::path())
+                                     / src->getString("hdr", "");
                 if (!src->getString("hdr", "").empty() && fs::exists(hdr)) {
                     std::cout << "header:\n";
                     std::istringstream in(readFile(hdr));
