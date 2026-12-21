@@ -133,6 +133,17 @@ int report(const Args& args) {
             if (!best.empty())
                 fact("largest", best + " " + num(rms, "%.4g") + " " + u + " RMS, " + num(peak, "%.4g") + " " + u + " peak");
         }
+        // the voltages in kV when the record gives V and their peak before the
+        // fault reaches 2000 V (the currents go to kA at the same peak)
+        bool vkilo = false;
+        if (const Json* lo = a.getValue("lowest"); lo && lo->getString("unit", "") == "V") {
+            const Json* ph = a.getValue("phasors");
+            const Json* be = ph ? ph->getValue("before") : nullptr;
+            const Json* bv = be ? be->getValue("v") : nullptr;
+            if (bv)
+                for (const auto& [ch, v] : bv->objectItems())
+                    if (v.isObject() && std::sqrt(2.0) * v.getDouble("mag", 0.0) >= 2000.0) vkilo = true;
+        }
         if (const Json* lo = a.getValue("lowest")) {
             std::string best;
             double of = 1e300, rms = 0.0;
@@ -143,7 +154,8 @@ int report(const Args& args) {
                     best = ch;
                 }
             if (!best.empty())
-                fact("lowest", best + " " + num(rms, "%.4g") + " " + lo->getString("unit", "") + " RMS, " +
+                fact("lowest", best + " " + num(vkilo ? rms / 1000.0 : rms, "%.4g") + " " +
+                                   (vkilo ? std::string("kV") : lo->getString("unit", "")) + " RMS, " +
                                    num(of, "%.2f") + " of before");
         }
         if (const Json* l = a.getValue("loop"); l && l->getValue("z")) {
@@ -185,6 +197,10 @@ int report(const Args& args) {
             Json ax = Json::object();
             ax.put("type", "analog");
             ax.put("height", 2.0);
+            if (std::string(q) == "v" && vkilo) {
+                ax.put("ylabel", "U/kV");
+                ax.put("scale", 0.001);
+            }
             if (std::string(q) == "i") {
                 const Json* l = a.getValue("largest");
                 double peak = 0.0;

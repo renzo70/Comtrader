@@ -1294,6 +1294,10 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   registro no da relaciones (un `.pl4`), `analyze` no nombra el lado del lazo y `report` dice
   "as recorded"; antes decía "primary" aunque fueran ohmios secundarios. En los resúmenes de
   `plot`, el ángulo de un fasor va tras la unidad, "115.33 kV @ 39.1°": la fuente no tiene "∠".
+  Si el registro da las tensiones en V, `report` las dibuja en kV cuando su pico antes de la
+  falla llega a 2000 V, como las corrientes. La cabecera de `plot` va en una línea solo si la
+  fuente y la hora caben cada una en su mitad junto al título centrado; antes un nombre largo
+  se montaba sobre el título.
 
 - **[hecho 2026-12-21] Instalar compilando en la máquina del usuario.** El demostrador
   (GitHub Pages, la terminal en el centro) invita a descargar; lo que se descarga es el código,

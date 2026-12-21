@@ -1110,11 +1110,12 @@ int plot(const Args& args) {
         const double hdrR = W - mR - 0.3 * t;
         const double avail = hdrR - L;
         const bool titleEmpty = title.empty();
-        // Does the whole band fit on one line?
+        // Does the whole band fit on one line? The title is centred, so the
+        // source (left) and the time (right) must each fit in their half beside it
         useMono(); cr->set_font_size(fTitle); draw::TextExtents tt; cr->get_text_extents(title, tt);
         cr->set_font_size(fHead); draw::TextExtents ls, rs;
         cr->get_text_extents(srcLine, ls); cr->get_text_extents(tsLine, rs);
-        const bool oneLine = titleEmpty || (ls.width + tt.width + rs.width + 4.0 * t) <= avail;
+        const bool oneLine = titleEmpty || tt.width + 2.0 * (std::max(ls.width, rs.width) + 2.0 * t) <= avail;
         const int factRows = facts.empty() ? 0 : (static_cast<int>(facts.size()) + factCols - 1) / factCols;
         const double factLine = 1.25 * fHead, factH = factRows ? factRows * factLine + 0.9 * t : 0.0;
         const double gT = (showHeader ? (oneLine ? 3.4 * t : 5.0 * t) : 1.3 * t) + factH;
