@@ -151,7 +151,7 @@ int report(const Args& args) {
             fact("loop " + l->getString("name", ""),
                  num(z.getDouble("mag", 0.0), "%.4g") + " \xce\xa9 at " + num(z.getDouble("deg", 0.0), "%.1f") + "\xc2\xb0 (R " +
                      num(z.getDouble("r", 0.0), "%.4g") + ", X " + num(z.getDouble("x", 0.0), "%.4g") + "), " +
-                     l->getString("side", "primary"));
+                     l->getString("side", "as recorded"));  // no ratios in the record: no side to name
         }
         if (f0 > 0.0) {
             std::string rate;

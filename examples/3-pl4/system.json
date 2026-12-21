@@ -1,6 +1,91 @@
 {
  "title": "IEEE PSRC 074: phase a to ground at the tap point",
  "header": true,
+ "facts": {
+  "columns": 3,
+  "items": [
+   {
+    "k": "Va tap",
+    "phasor": "psrc.V_L1F3A",
+    "at": 0.045,
+    "fmt": "%.1f",
+    "gain": 0.001,
+    "unit": "kV"
+   },
+   {
+    "k": "Va BUS1",
+    "phasor": "psrc.V_BUS1A",
+    "at": 0.045,
+    "fmt": "%.1f",
+    "gain": 0.001,
+    "unit": "kV"
+   },
+   {
+    "k": "Va BUS2",
+    "phasor": "psrc.V_BUS2A",
+    "at": 0.045,
+    "fmt": "%.1f",
+    "gain": 0.001,
+    "unit": "kV"
+   },
+   {
+    "k": "Va BUS3",
+    "phasor": "psrc.V_BUS3A",
+    "at": 0.045,
+    "fmt": "%.1f",
+    "gain": 0.001,
+    "unit": "kV"
+   },
+   {
+    "k": "I fault",
+    "phasor": "psrc.I_L1F3A_FLT",
+    "at": 0.045,
+    "fmt": "%.2f",
+    "gain": 0.001,
+    "unit": "kA"
+   },
+   {
+    "k": "Ia BUS1",
+    "phasor": "psrc.I_BUS1A_L1F1A",
+    "at": 0.045,
+    "fmt": "%.2f",
+    "gain": 0.001,
+    "unit": "kA"
+   },
+   {
+    "k": "Ia BUS2",
+    "phasor": "psrc.I_L1F7A_BUS2A",
+    "at": 0.045,
+    "fmt": "%.2f",
+    "gain": 0.001,
+    "unit": "kA"
+   },
+   {
+    "k": "Ia BUS3",
+    "phasor": "psrc.I_L3RBKA_L3F7A",
+    "at": 0.045,
+    "fmt": "%.2f",
+    "gain": 0.001,
+    "unit": "kA"
+   },
+   {
+    "k": "fault",
+    "value": "24.8 ms, through 1 Ω"
+   },
+   {
+    "k": "trip",
+    "value": "57.8 ms"
+   },
+   {
+    "k": "RMS",
+    "value": "the cycle to 45 ms"
+   },
+   {
+    "k": "f",
+    "value": "60 Hz"
+   }
+  ]
+ },
  "page": {
   "width": 520,
   "height": 900

@@ -35,7 +35,7 @@ $ct intervals psrc.I_L1F3A_FLT --above 500 --freq 60
 # what reaches the BUS3 relay: primary against secondary, phase a, before
 # and during the fault; then the three CT secondaries in sequence components
 $ct phasor psrc.V_BUS3A,V_L3RVTA,I_L3RBKA_L3F7A,I_L3RCTA_GND --at 0.02 --freq 60
-$ct phasor psrc.V_BUS3A,V_L3RVTA,I_L3RBKA_L3F7A,I_L3RCTA_GND --at 0.05 --freq 60
+$ct phasor psrc.V_BUS3A,V_L3RVTA,I_L3RBKA_L3F7A,I_L3RCTA_GND,I_L1F3A_FLT --at 0.05 --freq 60
 $ct sequence --abc psrc.I_L3RCTA_GND,I_L3RCTB_GND,I_L3RCTC_GND --at 0.05 --freq 60
 
 # peaks over the whole run

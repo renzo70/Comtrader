@@ -303,8 +303,9 @@ if(NOT WIN32)
     add_test(NAME look_file COMMAND sh ${CMAKE_SOURCE_DIR}/tests/look_file.sh $<TARGET_FILE:comtrader>
              ${CMAKE_SOURCE_DIR}/examples/1-comtrade/sel421_ag_fault.cfg)
 endif()
-# report: a fault on one page, on a file and in a project
+# report: a fault on one page, on a file, in a project, and with no ratios
 if(NOT WIN32)
     add_test(NAME report COMMAND sh ${CMAKE_SOURCE_DIR}/tests/report.sh $<TARGET_FILE:comtrader>
-             ${CMAKE_SOURCE_DIR}/examples/1-comtrade/sel421_ag_fault.cfg)
+             ${CMAKE_SOURCE_DIR}/examples/1-comtrade/sel421_ag_fault.cfg
+             ${CMAKE_SOURCE_DIR}/examples/3-pl4/psrc074.pl4)
 endif()

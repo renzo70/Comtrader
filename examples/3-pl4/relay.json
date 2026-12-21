@@ -1,9 +1,86 @@
 {
  "title": "What the BUS3 relay receives",
  "header": true,
+ "facts": {
+  "columns": 2,
+  "items": [
+   {
+    "k": "V BUS3, before",
+    "phasor": "psrc.V_BUS3A",
+    "at": 0.02,
+    "gain": 0.001,
+    "fmt": "%.2f",
+    "unit": "kV",
+    "angle": true
+   },
+   {
+    "k": "V BUS3, fault",
+    "phasor": "psrc.V_BUS3A",
+    "at": 0.05,
+    "gain": 0.001,
+    "fmt": "%.2f",
+    "unit": "kV",
+    "angle": true
+   },
+   {
+    "k": "I breaker, before",
+    "phasor": "psrc.I_L3RBKA_L3F7A",
+    "at": 0.02,
+    "gain": 0.001,
+    "fmt": "%.4f",
+    "unit": "kA",
+    "angle": true
+   },
+   {
+    "k": "I breaker, fault",
+    "phasor": "psrc.I_L3RBKA_L3F7A",
+    "at": 0.05,
+    "gain": 0.001,
+    "fmt": "%.4f",
+    "unit": "kA",
+    "angle": true
+   },
+   {
+    "k": "CCVT × 2000, before",
+    "phasor": "psrc.V_L3RVTA",
+    "at": 0.02,
+    "gain": 2.0,
+    "fmt": "%.2f",
+    "unit": "kV",
+    "angle": true
+   },
+   {
+    "k": "CCVT × 2000, fault",
+    "phasor": "psrc.V_L3RVTA",
+    "at": 0.05,
+    "gain": 2.0,
+    "fmt": "%.2f",
+    "unit": "kV",
+    "angle": true
+   },
+   {
+    "k": "CT × 400, before",
+    "phasor": "psrc.I_L3RCTA_GND",
+    "at": 0.02,
+    "gain": 0.4,
+    "fmt": "%.4f",
+    "unit": "kA",
+    "angle": true
+   },
+   {
+    "k": "CT × 400, fault",
+    "phasor": "psrc.I_L3RCTA_GND",
+    "at": 0.05,
+    "gain": 0.4,
+    "fmt": "%.4f",
+    "unit": "kA",
+    "angle": true
+   }
+  ]
+ },
  "page": {
   "width": 520,
-  "height": 480
+  "height": 560
  },
  "axes": [
   {

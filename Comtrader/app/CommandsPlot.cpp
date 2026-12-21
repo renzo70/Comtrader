@@ -631,7 +631,7 @@ int plot(const Args& args) {
         // "facts": {"columns": 4, "items": [...]} -- a block of "KEY : value"
         // under the header, the summary an event report opens with. An item
         // gives its value as text ("value"), or measures it from the records:
-        //   "phasor": REC.CH   the RMS of one cycle ending at "at" (",angle": true adds the angle)
+        //   "phasor": REC.CH   the RMS of one cycle ending at "at" ("angle": true adds it, ∠38.9°)
         //   "sample": REC.CH   the value of a column (a derived series) at "at"
         //   "first":  REC.CH   when a digital channel first goes to 1, on the x axis
         // "at" is a time in project seconds, or REC.CH: when that digital channel
@@ -732,10 +732,13 @@ int plot(const Args& args) {
                         if (i1 < N) throw std::runtime_error("facts: no whole cycle before " + std::to_string(at) + " in " + ref);
                         const measure::PhasorResult ph = measure::phasor(col.values, col.sample_rate, f0, i1 - N, i1);
                         f.v = num(ph.rms);
+                        if (const std::string u = it.getString("unit", ""); !u.empty()) f.v += " " + u;
                         if (it.getBool("angle", false)) {
-                            char b[32]; std::snprintf(b, sizeof b, " ang %.1f", ph.angle_deg);
+                            char b[32]; std::snprintf(b, sizeof b, " @ %.1f\xc2\xb0", ph.angle_deg);  // 115.3 kV @ 39.1°
                             f.v += b;
                         }
+                        facts.push_back(std::move(f));
+                        continue;
                     } else if (const std::string ref = it.getString("sample", ""); !ref.empty()) {
                         const ChannelRef r = parseRef(*project, ref);
                         const store::Column col = readColumnProj(*project, r.record, metaOf(r.record), r.channel);

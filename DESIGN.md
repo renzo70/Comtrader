@@ -1290,7 +1290,10 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   y corrientes como magnitud RMS de todo el evento, no 36 ciclos de senoide.
 
 - **[hecho 2026-12-21] `report`: una falla en una página** (§15, camino C). `plot` dibuja la
-  cabecera dentro del margen de la página (`page.margin`); antes la ponía en el borde.
+  cabecera dentro del margen de la página (`page.margin`); antes la ponía en el borde. Si el
+  registro no da relaciones (un `.pl4`), `analyze` no nombra el lado del lazo y `report` dice
+  "as recorded"; antes decía "primary" aunque fueran ohmios secundarios. En los resúmenes de
+  `plot`, el ángulo de un fasor va tras la unidad, "115.33 kV @ 39.1°": la fuente no tiene "∠".
 
 - **[hecho 2026-12-21] Instalar compilando en la máquina del usuario.** El demostrador
   (GitHub Pages, la terminal en el centro) invita a descargar; lo que se descarga es el código,

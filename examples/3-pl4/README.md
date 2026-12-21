@@ -20,19 +20,26 @@ fault current, and the CT and CCVT secondaries at BUS3).
 
 ![](out/system.png)
 
-The fault seen across the system ([`system.json`](system.json)): phase a
-collapses at the tap point and sags at every bus, less the farther the bus
-(BUS3, behind its strong source, hardly moves); the three ends feed it,
-BUS1 the most; the nine poles clear at their current zeros between 60 and
-68 ms. Once the line is open, phase a stays at zero through the fault and
-phases b and c keep the charge trapped on the line.
+The fault seen across the system ([`system.json`](system.json)). On top,
+phase a in the cycle to 45 ms, measured from the run: its voltage at the
+tap point and at each bus, and the fault current with what each end
+feeds it (7.7 kV at the tap point is the 7.70 kA through the 1 Ω); and
+what the deck sets, the fault and the trip. Below, phase a collapses at
+the tap point and sags at every bus, less the farther the bus (BUS3,
+behind its strong source, hardly moves); the three ends feed it, BUS1
+the most; the nine poles clear at their current zeros between 60 and
+68 ms. Once the line is open, phase a stays at zero through the fault
+and phases b and c keep the charge trapped on the line.
 
 ![](out/relay.png)
 
 What the relay at BUS3 receives ([`relay.json`](relay.json)). Only phase a
 is set against its primary: the CCVT secondary multiplied by 2000 and the
 CT secondary by 400, their nominal ratios (`"gain"`), each over its
-primary. Below, the three secondaries as the relay gets them.
+primary. Below, the three secondaries as the relay gets them. The summary
+gives the same comparison in phasors, over the cycle to 20 ms and the
+cycle to 50 ms: the CT follows its primary within 0.03 %, while the CCVT
+reads 1 % high before the fault and 0.6 % during it, 7° behind in both.
 
 ## Reading it
 
@@ -145,11 +152,15 @@ psrc.I_L3RCTA_GND,I_L3RCTB_GND,I_L3RCTC_GND at 0.05 s:
 
 At this end the fault shows mostly as unbalance: the negative and zero
 sequence exceed the positive. Over the whole run the fault current peaks at
-13.4 kA and the CT secondary at 8.95 A:
+13.4 kA, the BUS3 breaker at 3.58 kA and the CT secondary at 8.95 A, which
+is 3.58 kA over 400: the CT keeps its ratio at the peak too.
 
 ```
-$ comtrader stats psrc.I_L1F3A_FLT,I_L3RCTA_GND,V_L3RVTA --metric abs_max
+$ comtrader stats psrc.I_L1F3A_FLT,I_BUS1A_L1F1A,I_L1F7A_BUS2A,I_L3RBKA_L3F7A,I_L3RCTA_GND,V_L3RVTA --metric abs_max
+psrc.I_BUS1A_L1F1A: abs_max=7240.8 A
 psrc.I_L1F3A_FLT: abs_max=13422 A
+psrc.I_L1F7A_BUS2A: abs_max=2650.7 A
+psrc.I_L3RBKA_L3F7A: abs_max=3582.6 A
 psrc.I_L3RCTA_GND: abs_max=8.9499 A
 psrc.V_L3RVTA: abs_max=89.15 V
 ```
