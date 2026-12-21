@@ -30,6 +30,9 @@ try {
     # ---- the command
     $r = Run @('version')
     Check ($r.code -eq 0 -and $r.out -match '^comtrader \d+\.\d+\.\d+(-dev)?( \([0-9a-f]{7}(-dirty)?\))?\r?\n' -and $r.out -match 'Renzo Fabian' -and $r.out -notmatch '[^\x00-\x7f]') 'version: the number, the commit, the author, ASCII only' $r.out
+    $h = Run @('help', 'analyze')
+    Check ($h.code -eq 0 -and $h.out -match '^comtrader analyze: ' -and $h.out -notmatch 'man comtrader') 'help analyze (and no man on Windows)' $h.out
+    Check ((Run @('analyze', '--help')).out -eq $h.out) 'analyze --help is help analyze'
     Check ((Run @('init')).code -eq 0) 'init'
     $r = Run @('open', "$sel.cfg", '--as', 'sel')
     Check ($r.code -eq 0) "open by its full name ($sel.cfg)" $r.out

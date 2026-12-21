@@ -107,12 +107,41 @@ const std::vector<CommandSpec>& catalog() {
         {"capture", "A stretch of a live run, taken when a channel changes (or rises above a level), kept as a record of the project and analyzed",
          "comtrader capture --live NAME --on CH [--above LEVEL] [--pre S] [--post S] [--hold S] [--freq F] [--v VA,VB,VC --i IA,IB,IC]... [--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--trip NAME] [--secondary] [--as BASE] [--follow [--count N]] [--timeout S] [--json]", true},
         {"version", "Print the comtrader version", "comtrader version", true},
-        {"help", "List commands", "comtrader help [--json]", true},
+        {"help", "List commands, or tell one", "comtrader help [COMMAND] [--json]", true},
     };
     return commands;
 }
 
-int runHelp(bool json_mode) {
+const CommandSpec* findCommand(const std::string& name);
+
+// One command: what it does and how it is written (comtrader help CMD,
+// comtrader CMD --help).
+int runCommandHelp(const CommandSpec& spec, bool json_mode) {
+    if (json_mode) {
+        Json response = cli::ok();
+        response.put("name", spec.name);
+        response.put("summary", spec.summary);
+        response.put("usage", spec.usage);
+        response.put("implemented", spec.implemented);
+        return cli::emit(response, true);
+    }
+    std::cout << "comtrader " << spec.name << ": " << spec.summary << (spec.implemented ? "" : "   [not implemented]") << "\n\n"
+              << "Usage:\n  " << spec.usage << "\n\n"
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+              << "comtrader help lists every command.\n";
+#else
+              << "comtrader help lists every command; man comtrader is the manual.\n";
+#endif
+    return 0;
+}
+
+int runHelp(const Args& args, bool json_mode) {
+    // help COMMAND: that one
+    const std::vector<std::string> asked = args.positionals();
+    if (args.command() == "help" && !asked.empty()) {
+        if (const CommandSpec* spec = findCommand(asked.front())) return runCommandHelp(*spec, json_mode);
+        return cli::emit(cli::fail("no command '" + asked.front() + "' (comtrader help lists them)", "help"), json_mode);
+    }
     if (json_mode) {
         Json commands = Json::array();
         for (const auto& spec : catalog()) {
@@ -132,7 +161,8 @@ int runHelp(bool json_mode) {
     }
 
     std::cout << "comtrader " << versionText() << " - COMTRADE waveform workbench\n\n"
-              << "Usage: comtrader <command> [options]\n\n"
+              << "Usage: comtrader <command> [options]\n"
+              << "       comtrader help <command>, or comtrader <command> --help: that command alone\n\n"
               << "Commands:\n";
     for (const auto& spec : catalog()) {
         std::cout << "  " << spec.usage << '\n'
@@ -181,10 +211,14 @@ int comtraderMain(int argc, char** argv) {
     const bool json_mode = args.json();
 
     if (command.empty() || command == "help" || command == "--help" || command == "-h") {
-        return runHelp(json_mode);
+        return runHelp(args, json_mode);
     }
     if (command == "version" || command == "--version" || command == "-v") {
         return runVersion(json_mode);
+    }
+    // COMMAND --help, COMMAND -h: that command's help, in a project or not
+    if (args.has("--help") || args.has("-h")) {
+        if (const CommandSpec* spec = findCommand(command)) return runCommandHelp(*spec, json_mode);
     }
 
     // a record given as its file, to a command that reads one: a project of

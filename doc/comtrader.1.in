@@ -1,0 +1,327 @@
+.\" The manual of comtrader. CMake writes the version into it
+.\" (configure_file) and installs it in share/man/man1.
+.\" Check it with: groff -man -ww -z doc/comtrader.1.in; man -l build/comtrader.1
+.TH COMTRADER 1 "@COMTRADER_MAN_DATE@" "Comtrader @COMTRADER_VERSION@" "User Commands"
+.SH NAME
+comtrader \- read, analyze and plot records of power-system transients
+.SH SYNOPSIS
+.B comtrader
+.I command
+.RI [ options ]
+.br
+.B comtrader help
+.RI [ command ]
+.br
+.B comtrader
+.I command
+.B \-\-help
+.SH DESCRIPTION
+.B comtrader
+reads the records of a disturbance, whether a relay or a recorder wrote them
+or a simulation produced them, and measures, compares and draws them.
+It reads COMTRADE (IEEE C37.111, 1991, 1999 and 2013, also the 2013 single
+.I .cff
+file), the SEL compressed event report
+.RI ( .cev ),
+ATP
+.I .pl4
+files and the per-channel store of the CTP transients program, into one
+store, one file per channel, in physical units.
+.PP
+Each command is one short process, as with
+.BR git (1):
+text for a person,
+.B \-\-json
+for a program, errors on the standard error, an exit status.
+It reads the records and never modifies them.
+.PP
+A first look needs no project: give the record's file.
+.PP
+.RS
+.nf
+comtrader analyze relay.cfg
+comtrader soe relay.cfg \-\-summary
+comtrader look relay.cfg
+comtrader view relay.cfg
+.fi
+.RE
+.PP
+A study of several records, their alignment and what was found is kept in a
+project, the directory
+.I .comtrader/
+made by
+.B comtrader init
+or by the first
+.BR open ,
+and found from any directory beneath it, as git finds its repository.
+.SH CHANNELS
+A channel is named by its record and its name:
+.BR r.VA .
+In a list the record carries over:
+.BR r.VA,VB,VC .
+.B r.IAW+IAX
+is the sum of two channels, wherever a channel is read (the current of a
+bay whose two CTs are recorded apart).
+A CTP run's channels come in groups:
+.B P.v
+stands for the three phases of
+.BR P.a.v ,
+.BR P.b.v ,
+.BR P.c.v .
+.PP
+What is measured on a cycle needs the system's frequency.
+Where the record does not declare it, it is measured on the signals of that
+place, 50 or 60 Hz, and the result says on which; a record may hold two
+systems.
+What is not clear is asked for
+.RB ( \-\-freq ),
+not guessed.
+.SH COMMANDS
+Each command's options:
+.B comtrader help
+.IR command .
+.SS "A first look (a record's file, or a record of the project)"
+.TP
+.B analyze
+A fault read from a record: its type, onset and clearing, the trip, the
+phasors before, in and after it, the largest currents, the loop's impedance.
+.TP
+.B look
+A first look: the record's channels on a page and the fault on a second
+(PNG, PDF or SVG).
+.TP
+.B soe
+Time-ordered sequence of events.
+.TP
+.B events
+List digital transitions.
+.TP
+.B timing
+Digital timing summary: first change, active time.
+.TP
+.B channels
+List a record's analog and digital channels.
+.TP
+.B info
+Show a record's header: its station, its revision, its time stamps and
+their quality, its warnings.
+.TP
+.B view
+Show the records in the browser: zoom, cursors, values, phasors.
+Read only; in a project it follows the project's changes.
+.SS "The project"
+A channel is read into the store once
+.RB ( select )
+before it is measured or drawn.
+.TP
+.B init
+Create a
+.I .comtrader/
+project in the current directory.
+.TP
+.B status
+Show the project's state: records, alignment, selection, window.
+.TP
+.B open
+Register a record: COMTRADE (a
+.I .cfg
+and its siblings, or one
+.IR .cff ),
+SEL
+.IR .cev ,
+ATP
+.IR .pl4 ,
+or a store.
+A COMTRADE sampled at several rates opens as a record of each rate.
+.TP
+.B select
+Materialize the chosen channels in the store.
+.TP
+.B window
+Set the project's time window.
+.TP
+.B rm
+Remove a record or a selected signal.
+.TP
+.B import
+Register a derived signal made elsewhere.
+.TP
+.B note
+Append a conclusion to
+.IR findings.jsonl .
+.SS "Measuring"
+.TP
+.B stats
+Scalar measurements of analog signals: peaks, RMS and others.
+.TP
+.B phasor
+The fundamental phasor (or a harmonic) at a time, or as a series.
+.TP
+.B sequence
+Symmetrical components of a three-phase group.
+.TP
+.B power
+Active, reactive and apparent power from voltage and current phasors.
+.TP
+.B impedance
+Apparent impedance of a loop (ab, bc, ca, ag, bg, cg), at a time or as a
+series, and the distance a mho element measures.
+.TP
+.B intervals
+Where a current flows and where not: pole closes and clears, dead times.
+.TP
+.B locate
+Fault location from one end (reactance, Takagi, I2/I0) or from both
+(negative sequence).
+.SS "Several records"
+.TP
+.B align
+Align records onto one time base: by their absolute time, their triggers,
+the fault's onset, or the wave itself.
+.TP
+.B compare
+Compare two records sample by sample, with a verdict.
+.SS "Output"
+.TP
+.B plot
+Draw a figure (PDF, PNG, SVG), from a list of channels or laid out by a
+JSON spec.
+.TP
+.B table
+Tabulate signals at the instants a digital changes.
+.TP
+.B samples
+Write the selected samples to CSV.
+.TP
+.B export
+Write the records as COMTRADE (2013, 1999 or 1991; also a
+.IR .cff ),
+CSV or a package.
+.TP
+.B report
+A report in PDF or Markdown (not implemented yet).
+.SS "A live run (not on Windows)"
+.TP
+.B capture
+A stretch of a run that is going on, taken when a channel changes or rises
+above a level, kept as a record of the project and analyzed.
+.B view \-\-live
+follows such a run.
+.SS "The program"
+.TP
+.B help
+List the commands, or tell one.
+.TP
+.B version
+The version, the commit it was built from, the author and the license.
+.SH OUTPUT
+Text for a person on the standard output.
+With
+.B \-\-json
+the last line is one JSON object, with
+.B """ok"": true"
+or, on an error,
+.BR """ok"": false" ,
+.B """error"""
+and
+.BR """cmd""" .
+.B comtrader help \-\-json
+lists the commands and their options, for a program that drives
+.BR comtrader .
+Warnings and errors go to the standard error.
+.SH EXIT STATUS
+.TP
+.B 0
+Done.
+.TP
+.B 1
+.B compare
+found the records different.
+.TP
+.B 2
+An error: said on the standard error, or in the JSON.
+.SH FILES
+.TP
+.I .comtrader/
+The project: its
+.IR session.json ,
+the
+.I history
+of the commands run in it, and
+.IR signals/ ,
+the store: one directory a record, its
+.I meta.json
+and one file a channel.
+.TP
+.I findings.jsonl
+Beside
+.IR .comtrader/ :
+what was found, one finding a line, each with its evidence and its source,
+for a person returning to the study or an agent starting fresh.
+.SH ENVIRONMENT
+.TP
+.B COMTRADER_DIR
+The project's
+.I .comtrader
+directory, instead of the one found from the current directory.
+.TP
+.B COMTRADER_PAGE
+A page for
+.B view
+to serve instead of the one inside the program.
+.TP
+.B SOURCE_DATE_EPOCH
+The date written into a PDF, for files that come out the same each time.
+.SH EXAMPLES
+A fault, read from a relay's record:
+.PP
+.RS
+.nf
+comtrader analyze relay.cfg
+comtrader analyze relay.cfg \-\-z1 47.6,84 \-\-z0 113,77 \-\-json
+.fi
+.RE
+.PP
+Two ends of a line, in a project, aligned on the fault:
+.PP
+.RS
+.nf
+comtrader open end_a.cfg \-\-as r
+comtrader open end_b.cfg \-\-as s
+comtrader select r \-a VA,VB,VC,IA,IB,IC
+comtrader select s \-a VA,VB,VC,IA,IB,IC
+comtrader align \-\-by onset \-\-ch r.IA,s.IA
+comtrader soe \-\-summary
+comtrader impedance \-\-loop ag \-\-v r.VA,VB,VC \-\-i r.IA,IB,IC \-\-at 0.1
+comtrader note "AG fault, cleared in 94 ms"
+comtrader plot r.VA,VB,VC s.VA,VB,VC \-o fault.pdf
+comtrader view
+.fi
+.RE
+.PP
+A record written again as COMTRADE 1999, 16 bits:
+.PP
+.RS
+.nf
+comtrader export r \-\-comtrade r1999 \-\-rev 1999 \-\-dat int16
+.fi
+.RE
+.SH AUTHOR
+Renzo Fabian <renzo.fe@ieee.org>
+.SH REPORTING BUGS
+https://github.com/renzo70/Comtrader/issues
+.br
+Give
+.B comtrader version
+with a report: it says which version and which commit the program was built
+from.
+.SH COPYRIGHT
+Copyright (C) 2026 Renzo Fabian.
+License GPLv3: GNU GPL version 3 <https://gnu.org/licenses/gpl.html>.
+This is free software: you are free to change and redistribute it.
+There is NO WARRANTY, to the extent permitted by law.
+.SH SEE ALSO
+.BR git (1)
+.PP
+https://github.com/renzo70/Comtrader: the README, and DESIGN.md for the
+formats and the conventions.

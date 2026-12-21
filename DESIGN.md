@@ -1256,6 +1256,14 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   (`export-subst`), como el que descargan `install.sh` e `install.ps1`. El motor de la página
   dice solo el número: la página va en el repositorio y un commit dentro cambiaría con cada
   commit. **[pendiente]** licencia Apache 2.0 cuando salga el demostrador.
+- **[hecho 2026-12-21] Ayuda y manual.** `comtrader help CMD`, `CMD --help` y `CMD -h` dan el
+  uso y la descripción de un comando, del mismo catálogo que `help` (en un proyecto o no; antes
+  `help CMD` ignoraba CMD y `CMD --help` fallaba). `man comtrader`: `doc/comtrader.1.in`, roff
+  escrito a mano (qué es, canales, comandos agrupados, salida, códigos de salida, archivos,
+  entorno, ejemplos, autor); CMake le escribe la versión y la fecha y `cmake --install` lo deja
+  en `share/man/man1` (no en Windows, que no tiene `man`). `tests/manual.sh` exige que el
+  manual y el catálogo nombren los mismos comandos, que `groff -ww` lo lea sin avisos y que se
+  instale. Las opciones de cada comando están solo en el catálogo (`help CMD`), no en el manual.
 
 - **[hecho 2026-12-21] Instalar compilando en la máquina del usuario.** El demostrador
   (GitHub Pages, la terminal en el centro) invita a descargar; lo que se descarga es el código,

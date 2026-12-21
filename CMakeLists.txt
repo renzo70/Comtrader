@@ -210,6 +210,15 @@ target_include_directories(comtrader PRIVATE Comtrader)
 include(GNUInstallDirs)
 install(TARGETS comtrader RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
+# man comtrader (doc/comtrader.1.in, with the version and the date written
+# in), in DIR/share/man/man1: where man looks for a command in DIR/bin. Not
+# on Windows, which has no man (comtrader help COMMAND there).
+string(TIMESTAMP COMTRADER_MAN_DATE "%Y-%m-%d" UTC)
+configure_file(${CMAKE_SOURCE_DIR}/doc/comtrader.1.in ${CMAKE_BINARY_DIR}/comtrader.1 @ONLY)
+if(NOT WIN32)
+    install(FILES ${CMAKE_BINARY_DIR}/comtrader.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+endif()
+
 # tests: ctest in the build directory
 enable_testing()
 
@@ -256,6 +265,9 @@ endif()
 if(NOT WIN32)
     add_test(NAME version COMMAND sh ${CMAKE_SOURCE_DIR}/tests/version.sh $<TARGET_FILE:comtrader>
              ${CMAKE_COMMAND} ${CMAKE_SOURCE_DIR})
+    # the manual: every command in it, as the program lists them; help of one command
+    add_test(NAME manual COMMAND sh ${CMAKE_SOURCE_DIR}/tests/manual.sh $<TARGET_FILE:comtrader>
+             ${CMAKE_BINARY_DIR}/comtrader.1 ${CMAKE_COMMAND} ${CMAKE_BINARY_DIR})
     add_test(NAME analyze_file COMMAND sh ${CMAKE_SOURCE_DIR}/tests/analyze_file.sh $<TARGET_FILE:comtrader>
              ${CMAKE_SOURCE_DIR}/examples)
     # C37.111's records, as each revision allows them

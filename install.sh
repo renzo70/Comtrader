@@ -101,6 +101,6 @@ bin=$prefix/bin
 say "installed: $bin/comtrader"
 "$bin/comtrader" help 2>/dev/null | head -1
 case ":$PATH:" in
-    *":$bin:"*) say "try: comtrader help" ;;
+    *":$bin:"*) say "try: comtrader help, and man comtrader" ;;
     *) say "$bin is not in your PATH: add it (export PATH=\"$bin:\$PATH\" in your shell's profile), or run $bin/comtrader" ;;
 esac

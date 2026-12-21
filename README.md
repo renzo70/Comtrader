@@ -265,7 +265,9 @@ A COMTRADE sampled at several rates opens as a record of each rate, `r`,
 `r~2`, `r~3`..., the samples as recorded; `align --by abs-time` puts them
 in their places. `Record::open(file, dir, rate)` reads one of them.
 
-`comtrader help` lists every command. The plot spec (a JSON file) places the
+`comtrader help` lists every command, `comtrader help analyze` (or
+`comtrader analyze --help`) tells one, and `man comtrader` is the manual
+(installed with the command, but on Windows). The plot spec (a JSON file) places the
 axes, scales a channel to per unit, sets tick spacing, plots one column
 against another or as a distribution, and marks positions along the x axis.
 [DESIGN.md](DESIGN.md) describes the formats and the conventions.
