@@ -31,8 +31,21 @@ function same(a, b, where, out) {
     else a.forEach((x, i) => same(x, b[i], where + '[' + i + ']', out));
   } else if (a && b && typeof a === 'object' && typeof b === 'object') {
     const ka = Object.keys(a).sort(), kb = Object.keys(b).sort();
-    if (ka.join() !== kb.join()) out.push(where + ': keys ' + ka.join() + ' / ' + kb.join());
-    else ka.forEach((k) => same(a[k], b[k], where + '.' + k, out));
+    if (ka.join() !== kb.join()) { out.push(where + ': keys ' + ka.join() + ' / ' + kb.join()); return out; }
+    // a phasor compares as a complex number: the angle of one near zero (the
+    // zero sequence of a balanced system) is rounding, and differs between
+    // compilers, though both phasors are the same to 1e-9
+    const phasor = (p) => typeof p.mag === 'number' && typeof p.deg === 'number';
+    if (phasor(a) && phasor(b)) {
+      const r = Math.PI / 180;
+      const dx = a.mag * Math.cos(a.deg * r) - b.mag * Math.cos(b.deg * r);
+      const dy = a.mag * Math.sin(a.deg * r) - b.mag * Math.sin(b.deg * r);
+      const tol = 1e-9 * Math.max(a.mag, b.mag) + 1e-12;
+      if (!(Math.hypot(dx, dy) <= tol)) out.push(where + ': ' + a.mag + '∠' + a.deg + ' / ' + b.mag + '∠' + b.deg);
+      ka.filter((k) => k !== 'deg' && k !== 'mag').forEach((k) => same(a[k], b[k], where + '.' + k, out));
+    } else {
+      ka.forEach((k) => same(a[k], b[k], where + '.' + k, out));
+    }
   } else if (a !== b) {
     out.push(where + ': ' + JSON.stringify(a) + ' / ' + JSON.stringify(b));
   }
