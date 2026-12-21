@@ -34,10 +34,17 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
+// A number as printf writes it, but never "-0" or "-0.0": a value that
+// rounds to zero is zero (an angle of -1e-15 deg is the reference's own).
 std::string fmt(const char* f, double v) {
     char b[64];
     std::snprintf(b, sizeof b, f, v);
-    return b;
+    std::string s = b;
+    const std::size_t at = s.find('-');
+    if (at != std::string::npos && s.find_first_of("123456789", at) == std::string::npos &&
+        s.find_first_of("eE", at) == std::string::npos)
+        s.erase(at, 1);
+    return s;
 }
 
 // Four significant figures as an engineer writes them: 1735, 135.7, 63.33, 0.08693.
@@ -597,8 +604,9 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
                                   : seq ? (set == 0 ? in.p->vseq : in.p->iseq)[static_cast<std::size_t>(which)]
                                         : (set == 0 ? in.p->v : in.p->i)[static_cast<std::size_t>(which)];
                 const double deg = std::abs(z) > 0.0 ? std::arg(z * std::conj(in.p->ref)) * 180.0 / kPi : 0.0;
-                std::snprintf(b, sizeof b, "%11s %7.1f       ", sig4(std::abs(z)).c_str(), deg);
-                line += b;
+                // (as "%11s %7.1f", with no "-0.0")
+                const auto right = [](const std::string& t, std::size_t w) { return std::string(t.size() < w ? w - t.size() : 0, ' ') + t; };
+                line += right(sig4(std::abs(z)), 11) + " " + right(fmt("%.1f", deg), 7) + "       ";
             }
             while (!line.empty() && line.back() == ' ') line.pop_back();
             out.lines.push_back(line);
