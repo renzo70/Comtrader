@@ -351,7 +351,10 @@ series derivadas se guardan en el tiempo propio del registro (quien las lee suma
 **SOE**: merge-sort de transiciones por `t_proj`. `soe --first`, `--window a,b`, `--ch ...`.
 Lee **todos** los digitales del registro, seleccionados o no (2026-12-09): con cientos de
 canales, elegir antes de ver qué cambió hace perder eventos. `soe --summary` da una línea por
-canal que cambia (primer cambio, cuántos, estado inicial → final), en orden del primer cambio.
+canal que cambia (primer cambio y su sentido, cuántos, estado final), en orden del primer cambio.
+El texto da cada instante dos veces: en segundos del proyecto (`t/s`, lo que toman `--at` y
+`--window`) y en ms desde el disparo del primer registro (`ms→trig`, como `table` y las figuras),
+con los decimales que separan una muestra de la siguiente (2026-12-21).
 `events`, `timing`, `table` y `plot` toman cualquier digital igual. Para un COMTRADE se leen del
 `.dat` una vez y quedan en `signals/<rec>/digital_all.json` (se renueva si el `.dat` cambia);
 un store ya trae su `digital.json` completo. `select -d` queda para lo que se exporta.
@@ -654,8 +657,10 @@ read-only y aceptan `--save` (§10).
 - `plot`, página de reporte (2026-12-09): `"facts"` = bloque "CLAVE : valor" en columnas bajo
   la cabecera, medido de los registros (fasor de un ciclo, muestra de una serie, primer
   flanco de un binario, en un instante o en el primer flanco de otro binario); `"spans": true`
-  en un eje digital escribe a la derecha los intervalos activos de cada fila (":102-220");
-  `"bands"` con `"label"` nombra el alcance a la derecha del eje; `--record REC` dice de qué
+  en un eje digital escribe a la derecha los intervalos activos de cada fila (":102-220"; los
+  ejemplos ya no lo usan: ocupaba el ancho de los gráficos, y `soe` da los instantes);
+  `"bands"` con `"label"` nombra el alcance a la derecha del eje, en un margen propio (2026-12-21:
+  antes lo daba solo el de `"spans"`); `--record REC` dice de qué
   registro son los canales sin registro, así un spec dibuja cualquier registro.
 
 **Tier 3 — diferido a externo / [fase futura]:** THD/armónicos completos, características
@@ -1143,8 +1148,16 @@ bloque nuevo de tabla de hallazgos.
   findings por referencia (`kind`/`subject`).
 - **B — Markdown (narrativo/editable).** `comtrader report --md -o report.md` ensambla
   `findings.jsonl` + figuras (PNG/SVG del store); pandoc/weasyprint → PDF si se quiere.
-- **C — Auto.** `comtrader report --auto -o report.pdf`: header + analógicas seleccionadas
-  agrupadas + tira digital + tabla de stats/fasores + SOE. Una orden, default sensato.
+- **C — Auto.** `comtrader report [REC|FILE.cfg] -o report.pdf` **[hecho 2026-12-21]**: una
+  página carta con lo que concluye `analyze` arriba (la falla, su inicio, el disparo, el despeje
+  en ms y ciclos, la mayor corriente, la menor tensión, la impedancia del lazo, la frecuencia),
+  y debajo tensiones, corrientes (en kA si llegan a 2 kA) y los binarios (`--digitals`: los
+  nombrados, o los que importan: un disparo, un interruptor, un arranque). Tiempos desde el
+  trigger, como el eje. La ventana: 3 ciclos antes del inicio a 3 después del último cambio.
+  Escribe su spec junto a la página (`out/report.json`) para editarlo y volver a dibujarlo con
+  `plot --spec`; no guarda nada en el proyecto (no deja hallazgo). Se probó con una tabla de
+  fasores antes/falla/después y un diagrama fasorial al lado: se quitaron, la página perdía la
+  elegancia. La tabla SOE y el pie quedan sin hacer.
 
 **Plantillas y batch:** una plantilla es un report-spec **parametrizado por registro**, en
 `templates/` (versionado). Dos estrategias de binding:
@@ -1264,6 +1277,20 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   en `share/man/man1` (no en Windows, que no tiene `man`). `tests/manual.sh` exige que el
   manual y el catálogo nombren los mismos comandos, que `groff -ww` lo lea sin avisos y que se
   instale. Las opciones de cada comando están solo en el catálogo (`help CMD`), no en el manual.
+
+- **[hecho 2026-12-21] El texto de las medidas, para leerlo.** `phasor`, `sequence` y `stats`
+  dan cinco cifras significativas y los ángulos con dos decimales (antes `436.642 A @ -99.9701
+  deg`, `abs_max=13421.5693359375`); el valor completo está en `--json`. `sequence` dice qué
+  tres fases y en qué instante, para leer varias seguidas. `select` dice cuántos canales y no
+  las rutas absolutas del store (están en `--json`). El aviso de `phasor --series` dice qué
+  significa: `_freq` no es confiable donde la magnitud baja de 1/5 de su mediana. Las salidas
+  copiadas en los README de los ejemplos y sus figuras se regeneraron con el programa actual.
+  En las figuras, el nombre de cada binario va a la izquierda del recuadro, sobre la línea de su
+  fila (dentro, una barra que empezaba temprano lo tapaba). La página del `.CEV` muestra tensiones
+  y corrientes como magnitud RMS de todo el evento, no 36 ciclos de senoide.
+
+- **[hecho 2026-12-21] `report`: una falla en una página** (§15, camino C). `plot` dibuja la
+  cabecera dentro del margen de la página (`page.margin`); antes la ponía en el borde.
 
 - **[hecho 2026-12-21] Instalar compilando en la máquina del usuario.** El demostrador
   (GitHub Pages, la terminal en el centro) invita a descargar; lo que se descarga es el código,

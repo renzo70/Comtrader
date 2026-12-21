@@ -1040,6 +1040,21 @@ int plot(const Args& args) {
                 useSans();
             }
         }
+        // A digital row's name goes left of its box, flush right against it, on
+        // the row's line: inside the box a bar that starts early covered it.
+        // The gutter is as wide as the longest name, for all the boxes.
+        {
+            cr->set_font_size(fDig);
+            double nameW = 0.0;
+            for (const LAxis& ax : axes) {
+                if (ax.type != "digital") continue;
+                for (const LDig& d : ax.digital) {
+                    draw::TextExtents te; cr->get_text_extents(d.label, te);
+                    nameW = std::max(nameW, te.x_advance);
+                }
+            }
+            if (nameW > 0) gL = std::max(gL, 0.3 * t + nameW + 0.45 * t);
+        }
         // A right-hand scale on any axis takes a gutter like the left one, for all
         // the boxes (they share their edges).
         bool anyRight = false;
@@ -1073,7 +1088,19 @@ int plot(const Args& args) {
                 useSans();
             }
         }
-        const double gR = std::max(anyRight ? gL : 0.6 * lw, spanW > 0 ? spanW + 0.8 * t : 0.0), gB = 1.5 * t;
+        // A band's label (a zone and its reach, "forward") goes right of its box,
+        // after a short tick: it takes a gutter too, as wide as the longest.
+        double bandW = 0.0;
+        useMono(); cr->set_font_size(fDig);
+        for (const LAxis& ax : axes)
+            for (const LAxis::Band& b : ax.bands)
+                if (!b.label.empty()) {
+                    draw::TextExtents te; cr->get_text_extents(b.label, te);
+                    bandW = std::max(bandW, te.x_advance + 0.9 * t);
+                }
+        useSans();
+        const double gR = std::max({anyRight ? gL : 0.6 * lw, spanW > 0 ? spanW + 0.8 * t : 0.0,
+                                    bandW > 0 ? bandW + 0.3 * t : 0.0}), gB = 1.5 * t;
         const double L = mL + gL, R = mR + gR, B = mB + gB;
         // the header and the facts take the page's width, not the boxes'
         // (a gutter on the right, for the spans of the digital rows, is not theirs)
@@ -1133,7 +1160,7 @@ int plot(const Args& args) {
         if (!showHeader) {
             // no header band
         } else if (oneLine) {
-            const double by = 1.4 * t;  // raised toward the top, clear of the cursor labels
+            const double by = mT + 1.4 * t;  // raised toward the top, clear of the cursor labels
             // Shrink the side items so source (left) + time (right) never collide.
             const double pf = fitSize(srcLine + "      " + tsLine, fHead, avail);
             cr->set_font_size(pf); cr->set_source_rgb(0.4, 0.4, 0.4);
@@ -1147,13 +1174,13 @@ int plot(const Args& args) {
         } else {
             cr->set_source_rgb(0.1, 0.1, 0.1);
             cr->set_font_size(fitSize(title, fTitle, avail));
-            cr->move_to(areaL, 2.3 * t); cr->show_text(title);
+            cr->move_to(areaL, mT + 2.3 * t); cr->show_text(title);
             // Provenance line: shrink so source (left) and time (right) never collide.
             const double pf = fitSize(srcLine + "    " + tsLine, fHead, avail);
             cr->set_font_size(pf); cr->set_source_rgb(0.4, 0.4, 0.4);
             draw::TextExtents re; cr->get_text_extents(tsLine, re);
-            cr->move_to(areaL, 4.2 * t); cr->show_text(srcLine);
-            cr->move_to(hdrR - re.width, 4.2 * t); cr->show_text(tsLine);
+            cr->move_to(areaL, mT + 4.2 * t); cr->show_text(srcLine);
+            cr->move_to(hdrR - re.width, mT + 4.2 * t); cr->show_text(tsLine);
         }
         // the facts block: columns of "KEY : value", the keys of a column
         // padded to its longest, like the summary at the top of an event report
@@ -1322,17 +1349,12 @@ int plot(const Args& args) {
                     }
                     if (state != 0) bar(seg, s1);
 
-                    // Name sits inside the plot at the left. If the signal is active at
-                    // the left edge there's a bar there -> place it above the bar; else
-                    // just above the thin line. Never above the box top (first row).
-                    int leftState = d.initial;
-                    for (const auto& [tt, st] : d.trans) { if (tt <= s0) leftState = st; else break; }
+                    // the name, left of the box, on the row's line (the gutter is
+                    // as wide as the longest)
                     cr->set_source_rgb(d.color.r, d.color.g, d.color.b); cr->set_font_size(fDig);
-                    // Same small gap above whatever is below it (bar top or the line),
-                    // but never above the data-area top (clears a digital-axis title too).
-                    const double above = (leftState != 0) ? (yc - barH / 2 - 0.15 * t) : (yc - 0.15 * t);
-                    const double labY = std::max(above, drawTop + 0.75 * fDig);
-                    cr->move_to(ax0 + 0.5 * t, labY); cr->show_text(d.label);
+                    draw::TextExtents ne; cr->get_text_extents(d.label, ne);
+                    cr->move_to(ax0 - 0.45 * t - ne.x_advance, yc - (ne.y_bearing + ne.height / 2.0));
+                    cr->show_text(d.label);
                     if (!d.spans.empty()) {
                         useMono(); cr->set_font_size(fDig); cr->set_source_rgb(0.25, 0.25, 0.25);
                         draw::TextExtents se; cr->get_text_extents(d.spans, se);

@@ -19,8 +19,8 @@ and 1732 A and 63.32 kV during it. Comtrader, from the samples alone:
 
 ```
 $ comtrader phasor sel.IAW,VAY --at 0.06            # before the fault
-sel.IAW: 436.642 A @ -99.9701 deg (f=50)
-sel.VAY: 135.714 kV @ 57.5001 deg (f=50)
+sel.IAW: 436.64 A @ -99.97 deg (f=50)
+sel.VAY: 135.71 kV @ 57.50 deg (f=50)
 ```
 
 The current lags the voltage by 157.5°, as in the relay's report.
@@ -54,8 +54,10 @@ the relay's 1732 A and 63.32 kV.
 Besides its 14 analog channels the record carries 360 digital ones: the
 relay's Relay Word bits (its elements, logic and contacts), each 0 or 1 at
 every sample. `soe` (sequence of events) lists their changes of state in
-time order, with the time from the start of the record: the relay's own
-account of what it decided and when. It reads every digital channel of the
+time order: the relay's own account of what it decided and when. Each
+instant is given twice: in seconds from the start of the record (`t/s`,
+what `--at` and `--window` take) and in ms from the trigger (`ms→trig`,
+as the figure and `table` count it). It reads every digital channel of the
 record; nothing has to be selected first.
 
 `--summary` gives one line per channel that changes, in the order of its
@@ -63,37 +65,44 @@ first change, so none is missed: 50 of the 360 change, 109 times in all.
 
 ```
 $ comtrader soe sel --summary
-first     changes  state  channel
-0.097           2  0 -> 0  sel.FIDEN
-0.0995          4  0 -> 0  sel.32GF
-0.102           2  0 -> 0  sel.TPB1
+      t/s  ms→trig  first  changes  ends  channel
+    0.097     -4.8  rise         2     0  sel.FIDEN
+   0.0995     -2.3  rise         4     0  sel.32GF
+    0.102      0.2  rise         2     0  sel.TPB1
 ...
-0.102           2  0 -> 0  sel.TRIP
+    0.102      0.2  rise         2     0  sel.TRIP
 ...
-0.192           1  1 -> 0  sel.52AA1
+    0.192     90.2  fall         1     0  sel.52AA1
 ...
-0.2245          1  0 -> 1  sel.3PO
-0.2245          1  0 -> 1  sel.LOPHC
-0.4245          1  0 -> 1  sel.SOTFE
+   0.2245    122.7  rise         1     1  sel.3PO
+   0.2245    122.7  rise         1     1  sel.LOPHC
+   0.4245    322.7  rise         1     1  sel.SOTFE
 50 channels change, 109 changes
 ```
 
-`state` is the channel's state at the start and at the end of the record:
-`0 -> 0` and 2 changes is a pulse; 4 changes, a pulse that chattered.
+`first` is which way the channel first changes, and `ends` its state at
+the end of the record: a rise, 2 changes and ending at 0 is a pulse; 4
+changes, a pulse that chattered.
 From that list, twelve tell the story, and `--ch` gives every change of
 those:
 
 ```
 $ comtrader soe sel --ch FIDEN,FSA,32GF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO
-0.097  sel.FIDEN -> 1
-0.0995  sel.32GF -> 1
-0.102  sel.Z1G -> 1
-0.102  sel.TRIP -> 1
+      t/s  ms→trig  edge  channel
+    0.097     -4.8  rise  sel.FIDEN
+   0.0995     -2.3  rise  sel.32GF
+    0.102      0.2  rise  sel.FSA
+    0.102      0.2  rise  sel.KEY
+    0.102      0.2  rise  sel.OUT101
+    0.102      0.2  rise  sel.TRIP
+    0.102      0.2  rise  sel.Z1G
+    0.188     86.2  fall  sel.IN101
+    0.192     90.2  fall  sel.52AA1
 ...
 ```
 
-Read in order, with the time from the trip (the record's trigger), as the
-figure gives it:
+Read in order, by the time from the trip (the record's trigger), as the
+figure gives it too:
 
 | ms | channel | what it is |
 |---:|---|---|
@@ -122,11 +131,39 @@ above the bars is the same sequence of events: the channels marked in
 direction of the change and the time from the trigger in ms, and a dashed
 line through every axis at each one.
 
+## A report, and a figure for a paper
+
+The same record gives a page to read the event from, and a figure to put
+in a paper.
+
+`report` needs no spec: on top what `analyze` concludes (the fault, its
+onset, the trip, the clearing, the largest current, the lowest voltage,
+the loop's impedance), then the voltages, the currents and the elements
+named, on a US Letter page. Times are from the trigger, as the x axis
+reads them; the window goes from 3 cycles before the onset to 3 after the
+last change. It leaves its spec next to the page (`out/report.json`), to
+change and draw again with `plot --spec`.
+
+```
+comtrader report sel --digitals FIDEN,32GF,Z1G,TRIP,KEY,52AA1,3PO -o out/report.pdf
+```
+
+![](out/report.png)
+
+`fig_ieee.json` is one IEEE column, 3.5 in wide, from 40 ms before the
+trigger to 160 ms after: no header (the caption says what it is), no
+grid, the type at 6.5 pt so it reads at 1:1 in the column. The phases
+in their colours, the cosine magnitude of Ia dashed, and seven elements,
+each in its colour. The PDF is vector, its fonts embedded (17 KB):
+
+<img src="out/sel421_ag_fault_ieee.png" width="380">
+
 ## Files
 
 | file | what it is |
 |---|---|
 | `sel421_ag_fault.cfg`, `.dat` | the record (COMTRADE 1999, binary) |
 | `fig.json` | the figure: axes, channels, colours, which changes are marked |
-| `run.sh` | every step, from `comtrader init` to the figure |
-| `out/` | the figure, as PNG and PDF |
+| `fig_ieee.json` | the figure for a paper: one IEEE column |
+| `run.sh` | every step, from `comtrader init` to the figures |
+| `out/` | the figures and the report, as PNG and PDF; `report.json`, the spec `report` wrote |

@@ -223,6 +223,7 @@ comtrader look relay.cfg              # relay.look.png, and relay.look.fault.png
 comtrader look relay.cfg -o relay.pdf # the same, vector: relay.pdf and relay.fault.pdf
 comtrader soe relay.cfg --summary     # every digital that changes, in order
 comtrader analyze relay.cfg           # the fault: its type, onset, clearing, trip, phasors, loop
+comtrader report relay.cfg            # relay.report.pdf: what analyze concludes, over the waveforms
 ```
 
 ```

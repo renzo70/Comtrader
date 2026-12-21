@@ -94,6 +94,7 @@ set(COMTRADER_COMMAND_SOURCES
         Comtrader/app/CommandsMeasure.cpp
         Comtrader/app/CommandsIntervals.cpp
         Comtrader/app/CommandsLook.cpp
+        Comtrader/app/CommandsReport.cpp
         Comtrader/app/CommandsQuery.cpp
         Comtrader/app/CommandsAlign.cpp
         Comtrader/app/CommandsAnalysis.cpp
@@ -300,5 +301,10 @@ endif()
 # look and soe on a record's file, outside any project
 if(NOT WIN32)
     add_test(NAME look_file COMMAND sh ${CMAKE_SOURCE_DIR}/tests/look_file.sh $<TARGET_FILE:comtrader>
+             ${CMAKE_SOURCE_DIR}/examples/1-comtrade/sel421_ag_fault.cfg)
+endif()
+# report: a fault on one page, on a file and in a project
+if(NOT WIN32)
+    add_test(NAME report COMMAND sh ${CMAKE_SOURCE_DIR}/tests/report.sh $<TARGET_FILE:comtrader>
              ${CMAKE_SOURCE_DIR}/examples/1-comtrade/sel421_ag_fault.cfg)
 endif()

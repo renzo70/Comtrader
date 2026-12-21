@@ -318,7 +318,6 @@
   {
    "type": "digital",
    "height": 2.6,
-   "spans": true,
    "signals": [
     {
      "ref": "TRIP",

@@ -17,9 +17,11 @@ echo "$out" | grep -q 'opened run: 7 analog, 1 digital, 2001 samples @ 10000 Hz'
 
 # a group, in a list of channels: its members
 out=$("$ct" select run -a P.v,L1.i,ctl.p) || fail "select by groups" "$out"
-[ "$(echo "$out" | grep -c ' -> ')" = 7 ] || fail "select P.v,L1.i,ctl.p: seven channels" "$out"
+echo "$out" | grep -q 'selected run: 7 analog$' || fail "select P.v,L1.i,ctl.p: seven channels" "$out"
+out=$("$ct" select run -a P.v,L1.i,ctl.p --json) || fail "select by groups, --json" "$out"
 for ch in P.a.v P.b.v P.c.v L1.a.i L1.b.i L1.c.i ctl.p; do
-    echo "$out" | grep -q "^$ch -> .*/signals/run/$ch.f64\$" || fail "select: $ch, in its file" "$out"
+    echo "$out" | grep -q "\"$ch\":{" && echo "$out" | grep -q "\"file\":\"[^\"]*/signals/run/$ch.f64\"" \
+        || fail "select: $ch, in its file" "$out"
 done
 "$ct" select run -a Q.v 2>/dev/null && fail "select of a name that is no channel nor group should fail"
 out=$("$ct" stats run.L1.i --json) || fail "stats of a group" "$out"

@@ -1,6 +1,7 @@
 #include "app/Commands.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <cstdio>
 #include <iostream>
@@ -226,6 +227,31 @@ int soe(const Args& args) {
         // events of one instant stay in the order of their channels, whatever the library that sorts
         std::stable_sort(all.begin(), all.end(), [](const Event& a, const Event& b) { return a.t < b.t; });
 
+        // The text gives each instant twice: in the project's seconds, which
+        // --at and --window take, and in ms from the trigger of the first
+        // record, as table and the figures count it.
+        // The ms carry the decimals that tell one sample from the next (one at
+        // 2 kHz, never fewer than one), so the clock's microseconds do not show as -4.799.
+        const Json ref_meta = metaFromStore(*project, records.front());
+        bool trig_ok = false;
+        const double trig = triggerOffset(ref_meta, trig_ok) + recordOffset(*project, records.front());
+        const double rate = ref_meta.getDouble("sample_rate", 0.0);
+        const int ms_dec = rate > 0 ? std::clamp(static_cast<int>(std::ceil(std::log10(rate / 1e3) - 1e-9)), 1, 6) : 3;
+        auto when = [&](double t) {
+            char b[48];
+            if (trig_ok) {
+                std::snprintf(b, sizeof b, "%9g %8.*f", t, ms_dec, (t - trig) * 1e3);
+                std::string ms = b;
+                // (no -0 for the trigger's own instant)
+                if (const auto at = ms.rfind("-0"); at != std::string::npos && at + 2 == ms.size()) ms[at] = ' ';
+                return ms;
+            }
+            std::snprintf(b, sizeof b, "%9g", t);
+            return std::string(b);
+        };
+        const std::string when_head = trig_ok ? "      t/s  ms→trig" : "      t/s";
+        auto edge = [](int state) { return state ? "rise" : "fall"; };
+
         std::size_t limit = all.size();
         if (args.has("--first")) limit = std::min<std::size_t>(limit, 1);
         if (const std::string l = args.value("--limit", ""); !l.empty()) {
@@ -263,11 +289,12 @@ int soe(const Args& args) {
             Json response = cli::ok();
             response.put("channels", arr);
             if (json) return cli::emit(response, true);
-            std::cout << "first     changes  state  channel\n";
+            // when it first changes and which way, how many times, and how it ends
+            std::cout << when_head << "  first  changes  ends  channel\n";
             for (const Row& r : rows) {
                 char b[64];
-                std::snprintf(b, sizeof b, "%-9g %7d  %d -> %d  ", r.first, r.n, r.from, r.to);
-                std::cout << b << r.record << '.' << r.channel << '\n';
+                std::snprintf(b, sizeof b, "  %-5s  %7d  %4d  ", edge(!r.from), r.n, r.to);
+                std::cout << when(r.first) << b << r.record << '.' << r.channel << '\n';
             }
             std::cout << rows.size() << " channels change, " << all.size() << " changes\n";
             return 0;
@@ -285,9 +312,10 @@ int soe(const Args& args) {
         Json response = cli::ok();
         response.put("events", events_arr);
         if (json) return cli::emit(response, true);
+        if (limit > 0) std::cout << when_head << "  edge  channel\n";
         for (std::size_t i = 0; i < limit; ++i) {
-            std::cout << all[i].t << "  " << all[i].record << '.' << all[i].channel << " -> "
-                      << all[i].state << '\n';
+            std::cout << when(all[i].t) << "  " << edge(all[i].state) << "  " << all[i].record << '.'
+                      << all[i].channel << '\n';
         }
         return 0;
     } catch (const std::exception& ex) {

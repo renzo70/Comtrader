@@ -1,6 +1,7 @@
 #ifndef COMTRADER_APP_HELPERS_HPP
 #define COMTRADER_APP_HELPERS_HPP
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -328,6 +329,36 @@ inline std::vector<std::string> qualifiedList(const app::Project& project, const
     std::vector<std::string> out;
     for (const auto& [rec, ch] : expandRefs(project, {token})) out.push_back(qualify(rec, ch));
     return out;
+}
+
+// A measured value for a person: five significant digits, and no exponent
+// between a millionth and a billion (436.64, 132.37, 124751, 0.64673). The
+// full value is in --json.
+inline std::string fmtMeasure(double v) {
+    if (!std::isfinite(v)) return v != v ? "nan" : (v > 0 ? "inf" : "-inf");
+    const double a = std::fabs(v);
+    char b[64];
+    if (a == 0) return "0";
+    if (a < 1e-6 || a >= 1e9) {
+        std::snprintf(b, sizeof b, "%.4e", v);
+        return b;
+    }
+    const int digits = static_cast<int>(std::floor(std::log10(a))) + 1;
+    std::snprintf(b, sizeof b, "%.*f", std::max(0, 5 - digits), v);
+    std::string out = b;
+    if (out.find('.') != std::string::npos) {  // 63.320 -> 63.32
+        while (out.back() == '0') out.pop_back();
+        if (out.back() == '.') out.pop_back();
+    }
+    if (out == "-0") out = "0";
+    return out;
+}
+
+// An angle in degrees for a person: two decimals, no -0.00.
+inline std::string fmtDeg(double deg) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%.2f", deg);
+    return std::string(b) == "-0.00" ? "0.00" : b;
 }
 
 // Trigger offset (record-local seconds) = trigger timestamp - first-sample

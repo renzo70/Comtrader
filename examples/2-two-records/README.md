@@ -36,14 +36,14 @@ Phase a, before the fault (50 ms into the record) and during it (150 ms):
 ```
 $ comtrader phasor f1.VAY,IAW f2.VAY,IAW --at 0.05
 f1.IAW: 519.03 A @ 131.08 deg (f=50)
-f1.VAY: 132.368 kV @ 119.655 deg (f=50)
-f2.IAW: 519.082 A @ 161.247 deg (f=50)
-f2.VAY: 132.35 kV @ 149.829 deg (f=50)
+f1.VAY: 132.37 kV @ 119.65 deg (f=50)
+f2.IAW: 519.08 A @ 161.25 deg (f=50)
+f2.VAY: 132.35 kV @ 149.83 deg (f=50)
 $ comtrader phasor f1.VAY,IAW f2.VAY,IAW --at 0.15
-f1.IAW: 1083.7 A @ 149.439 deg (f=50)
-f1.VAY: 58.2499 kV @ 61.8432 deg (f=50)
-f2.IAW: 1086.72 A @ -179.922 deg (f=50)
-f2.VAY: 57.9033 kV @ 92.5564 deg (f=50)
+f1.IAW: 1083.7 A @ 149.44 deg (f=50)
+f1.VAY: 58.25 kV @ 61.84 deg (f=50)
+f2.IAW: 1086.7 A @ -179.92 deg (f=50)
+f2.VAY: 57.903 kV @ 92.56 deg (f=50)
 ```
 
 The magnitudes agree within 0.3 %, before the fault and during it. The
@@ -54,10 +54,10 @@ early on the wave. Putting it 1.68 ms later lays one record on the other:
 ```
 $ comtrader align --set f2 --offset 0.00168
 $ comtrader phasor f1.VAY,IAW f2.VAY,IAW --at 0.15
-f1.IAW: 1083.7 A @ 149.439 deg (f=50)
-f1.VAY: 58.2499 kV @ 61.8432 deg (f=50)
-f2.IAW: 1089.1 A @ 153.126 deg (f=50)
-f2.VAY: 58.0214 kV @ 65.147 deg (f=50)
+f1.IAW: 1083.7 A @ 149.44 deg (f=50)
+f1.VAY: 58.25 kV @ 61.84 deg (f=50)
+f2.IAW: 1089.1 A @ 153.13 deg (f=50)
+f2.VAY: 58.021 kV @ 65.15 deg (f=50)
 ```
 
 From here on every time is project time, the same instant in both.
@@ -68,13 +68,17 @@ The 3.3–3.7° that remain are 0.18 ms: 1.68 ms is not a whole number of
 
 ```
 $ comtrader sequence --abc f1.IAW,IBW,ICW --at 0.15
-positive: 884.726 A @ 137.623 deg
-negative: 282.346 A @ -170.677 deg
-zero:     1.06796 A @ 154.983 deg
+f1.IAW,IBW,ICW at 0.15 s:
+  positive: 884.73 A @ 137.62 deg
+  negative: 282.35 A @ -170.68 deg
+  zero:     1.068 A @ 154.98 deg
+  unbalance (negative/positive): 31.913 %
 $ comtrader sequence --abc f1.VAY,VBY,VCY --at 0.15
-positive: 65.176 kV @ 123.943 deg
-negative: 63.9438 kV @ -2.39371 deg
-zero:     0.0435351 kV @ -101.738 deg
+f1.VAY,VBY,VCY at 0.15 s:
+  positive: 65.176 kV @ 123.94 deg
+  negative: 63.944 kV @ -2.39 deg
+  zero:     0.043535 kV @ -101.74 deg
+  unbalance (negative/positive): 98.109 %
 ```
 
 No zero sequence (1 A against 885 A), and a negative-sequence voltage as
@@ -111,8 +115,8 @@ Each record, as one page: the summary on top (the phasors before the
 fault and at the trip, the sequence components and the m of the three
 loops at the trip, the time each element first picks up), the voltages
 and currents, their sequence components, the m of the three phase
-loops on a signed logarithmic axis, and the elements with the
-intervals each is active, in ms from the start of the record.
+loops on a signed logarithmic axis, and the elements, each a bar while
+it is active (`soe` gives the instants).
 
 ![](out/report_1705.png)
 
@@ -157,28 +161,31 @@ Then m settles in front, and falls through zone 2 and into zone 1:
 under 3.12 Ω from about 115 ms after the trigger in the first record
 and 120 ms in the second, and it stays there. Zone 1 does not pick up.
 It picks up 75 ms later, at the instant the forward directional element
-comes back:
+comes back. With no record named, `soe` merges the elements of both, in
+project time, and counts the ms from the first record's trigger:
 
 ```
 $ comtrader soe --ch HSDQF,32QF,F32P,32QR,Z3P,Z1P,TRIP,3PO
-0.0845  f1.32QF -> 1
-0.0845  f1.HSDQF -> 1
+      t/s  ms→trig  edge  channel
+   0.0845    -17.1  rise  f1.32QF
+   0.0845    -17.1  rise  f1.HSDQF
 ...
-0.0895  f1.F32P -> 0
-0.09068  f2.F32P -> 0
+   0.0895    -12.1  fall  f1.F32P
+  0.09068    -10.9  rise  f2.32QR
+  0.09068    -10.9  fall  f2.F32P
 ...
-0.097  f1.32QR -> 1
-0.0995  f1.Z3P -> 1
+    0.097     -4.6  rise  f1.32QR
+   0.0995     -2.1  rise  f1.Z3P
 ...
-0.29818  f2.F32P -> 1
-0.29818  f2.TRIP -> 1
-0.29818  f2.Z1P -> 1
-0.2995  f1.Z1P -> 1
-0.2995  f1.TRIP -> 1
-0.2995  f1.F32P -> 1
+  0.29818    196.6  rise  f2.F32P
+  0.29818    196.6  rise  f2.TRIP
+  0.29818    196.6  rise  f2.Z1P
+   0.2995    197.9  rise  f1.F32P
+   0.2995    197.9  rise  f1.TRIP
+   0.2995    197.9  rise  f1.Z1P
 ...
-0.41818  f2.3PO -> 1
-0.4195  f1.3PO -> 1
+  0.41818    316.6  rise  f2.3PO
+   0.4195    317.9  rise  f1.3PO
 ```
 
 Zone 1 trips with F32P, in both records, to the sample. At the trip m

@@ -145,7 +145,6 @@
   {
    "type": "digital",
    "height": 1.3,
-   "spans": true,
    "signals": [
     {
      "ref": "f1.F32P",

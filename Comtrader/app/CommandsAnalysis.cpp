@@ -142,11 +142,22 @@ int sequence(const Args& args) {
         Json response = result;
         response.put("ok", true);
         if (json) return cli::emit(response, true);
-        std::cout << "positive: " << std::abs(v1) << " " << unit << " @ " << std::arg(v1) * 180 / kPi << " deg\n";
-        std::cout << "negative: " << std::abs(v2) << " " << unit << " @ " << std::arg(v2) * 180 / kPi << " deg\n";
-        std::cout << "zero:     " << std::abs(v0) << " " << unit << " @ " << std::arg(v0) * 180 / kPi << " deg\n";
-        std::cout << "unbalance (negative/positive): " << unbalance * 100.0 << " %\n";
-        if (!f.on.empty()) std::cout << "at " << f.said() << "\n";
+        // which three phases, and when: in a run of them, each says itself
+        // (the record named once, as it is given: r.VA,VB,VC)
+        const std::string rec = abc[0].substr(0, abc[0].find('.') + 1);
+        for (std::size_t k = 0; k < abc.size(); ++k)
+            std::cout << (k ? "," : "") << (k && abc[k].rfind(rec, 0) == 0 ? abc[k].substr(rec.size()) : abc[k]);
+        if (const std::string at = args.value("--at", ""); !at.empty()) std::cout << " at " << at << " s";
+        std::cout << ":\n";
+        auto line = [&](const char* name, Complex v) {
+            std::cout << "  " << name << fmtMeasure(std::abs(v)) << " " << unit << " @ "
+                      << fmtDeg(std::arg(v) * 180 / kPi) << " deg\n";
+        };
+        line("positive: ", v1);
+        line("negative: ", v2);
+        line("zero:     ", v0);
+        std::cout << "  unbalance (negative/positive): " << fmtMeasure(unbalance * 100.0) << " %\n";
+        if (!f.on.empty()) std::cout << "  at " << f.said() << "\n";
         return 0;
     } catch (const std::exception& ex) {
         return cli::emit(cli::fail(ex.what(), "sequence"), json);

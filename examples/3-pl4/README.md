@@ -38,7 +38,7 @@ primary. Below, the three secondaries as the relay gets them.
 
 ```
 $ comtrader open psrc074.pl4 --as psrc
-opened psrc: 16 analog, 0 digital, 15001 samples @ 100000 Hz
+opened psrc: 36 analog, 0 digital, 15001 samples @ 100000 Hz
 $ comtrader channels psrc
 A V_BUS3A
 ...
@@ -57,9 +57,11 @@ The three phases of each bus in sequence components, before the fault
 
 ```
 $ comtrader sequence --abc "psrc.V_L1F3A,V_L1F3B,V_L1F3C" --at 0.045 --freq 60
-positive: 105095 V @ -73.1562 deg
-negative: 28178.7 V @ 110.194 deg
-zero:     74131.3 V @ 111.045 deg
+psrc.V_L1F3A,V_L1F3B,V_L1F3C at 0.045 s:
+  positive: 105095 V @ -73.16 deg
+  negative: 28179 V @ 110.19 deg
+  zero:     74131 V @ 111.04 deg
+  unbalance (negative/positive): 26.813 %
 ```
 
 | bus | V1 before | V1 during | V2 during | V0 during |
@@ -75,10 +77,10 @@ terminal feeds into the fault, phase a, during it:
 
 ```
 $ comtrader phasor psrc.I_BUS1A_L1F1A,I_L1F7A_BUS2A,I_L3RBKA_L3F7A,I_L1F3A_FLT --at 0.045 --freq 60
-psrc.I_BUS1A_L1F1A: 4273.08 A @ -144.77 deg (f=60)
-psrc.I_L1F3A_FLT: 7699.12 A @ -139.965 deg (f=60)
-psrc.I_L1F7A_BUS2A: 1507.79 A @ 53.5521 deg (f=60)
-psrc.I_L3RBKA_L3F7A: 1941.78 A @ -139.629 deg (f=60)
+psrc.I_BUS1A_L1F1A: 4273.1 A @ -144.77 deg (f=60)
+psrc.I_L1F3A_FLT: 7699.1 A @ -139.96 deg (f=60)
+psrc.I_L1F7A_BUS2A: 1507.8 A @ 53.55 deg (f=60)
+psrc.I_L3RBKA_L3F7A: 1941.8 A @ -139.63 deg (f=60)
 ```
 
 BUS1 feeds 4.27 kA, BUS3 1.94 kA, and BUS2 1.51 kA (its breaker current is
@@ -117,11 +119,11 @@ are given `--freq 60`. Phase a, RMS, before the fault (20 ms) and during it
 
 ```
 $ comtrader phasor psrc.V_BUS3A,V_L3RVTA,I_L3RBKA_L3F7A,I_L3RCTA_GND,I_L1F3A_FLT --at 0.05 --freq 60
-psrc.I_L1F3A_FLT: 7801.65 A @ -40.9029 deg (f=60)
-psrc.I_L3RBKA_L3F7A: 1963.91 A @ -41.017 deg (f=60)
-psrc.I_L3RCTA_GND: 4.91111 A @ -40.9846 deg (f=60)
-psrc.V_BUS3A: 115333 V @ 38.8696 deg (f=60)
-psrc.V_L3RVTA: 58.021 V @ 31.9142 deg (f=60)
+psrc.I_L1F3A_FLT: 7801.7 A @ -40.90 deg (f=60)
+psrc.I_L3RBKA_L3F7A: 1963.9 A @ -41.02 deg (f=60)
+psrc.I_L3RCTA_GND: 4.9111 A @ -40.98 deg (f=60)
+psrc.V_BUS3A: 115333 V @ 38.87 deg (f=60)
+psrc.V_L3RVTA: 58.021 V @ 31.91 deg (f=60)
 ```
 
 The CT keeps its ratio and its angle through the fault. The CCVT of this
@@ -134,10 +136,11 @@ The CT secondaries during the fault, in sequence components:
 
 ```
 $ comtrader sequence --abc psrc.I_L3RCTA_GND,I_L3RCTB_GND,I_L3RCTC_GND --at 0.05 --freq 60
-positive: 1.32324 A @ -30.5542 deg
-negative: 1.87419 A @ -44.4948 deg
-zero:     1.74353 A @ -45.0897 deg
-unbalance (negative/positive): 141.637 %
+psrc.I_L3RCTA_GND,I_L3RCTB_GND,I_L3RCTC_GND at 0.05 s:
+  positive: 1.3232 A @ -30.55 deg
+  negative: 1.8742 A @ -44.49 deg
+  zero:     1.7435 A @ -45.09 deg
+  unbalance (negative/positive): 141.64 %
 ```
 
 At this end the fault shows mostly as unbalance: the negative and zero
@@ -146,9 +149,9 @@ sequence exceed the positive. Over the whole run the fault current peaks at
 
 ```
 $ comtrader stats psrc.I_L1F3A_FLT,I_L3RCTA_GND,V_L3RVTA --metric abs_max
-psrc.I_L1F3A_FLT: abs_max=13421.569336 A
-psrc.I_L3RCTA_GND: abs_max=8.949895 A
-psrc.V_L3RVTA: abs_max=89.15036 V
+psrc.I_L1F3A_FLT: abs_max=13422 A
+psrc.I_L3RCTA_GND: abs_max=8.9499 A
+psrc.V_L3RVTA: abs_max=89.15 V
 ```
 
 ## Files

@@ -46,6 +46,7 @@ int table(const cli::Args& args);
 int plot(const cli::Args& args);
 int look(const cli::Args& args);
 int analyze(const cli::Args& args);
+int report(const cli::Args& args);
 int view(const cli::Args& args);
 int capture(const cli::Args& args);
 
@@ -53,6 +54,8 @@ int capture(const cli::Args& args);
 // (and its text)
 ctjson::Json analyzeOf(std::optional<app::Project>& project, const std::string& rec, const std::vector<std::string>& flags,
                        std::vector<std::string>* lines);
+// `analyze REC FLAGS`, saving nothing: its JSON
+ctjson::Json analysisOf(std::optional<app::Project>& project, const std::string& rec, const std::vector<std::string>& flags);
 
 }  // namespace commands
 

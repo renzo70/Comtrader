@@ -96,8 +96,8 @@ const std::vector<CommandSpec>& catalog() {
          "comtrader table [REC.A,B ...] [--window a,b] [--dt SEC | --points N] [--transpose] [--bare]", true},
         {"plot", "Render a waveform plot from the store (PDF/PNG/SVG)",
          "comtrader plot [REC.A,B ...] [-o FILE.pdf] [--window a,b] [--title T] [--rate HZ|auto|full] | --spec FILE.json [--record REC]", true},
-        {"report", "Generate a PDF/Markdown report (optionally from a template)",
-         "comtrader report [--auto|--spec F|--template T] [-o OUT]", false},
+        {"report", "A fault on one page: what analyze concludes on top, then the voltages, the currents and the digitals that matter",
+         "comtrader report [REC | FILE.cfg] [-o FILE.pdf|.png|.svg] [--window a,b] [--digitals A,B,...|key|all|none|N] [--v VA,VB,VC] [--i IA,IB,IC] [--trip NAME] [--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--secondary] [--freq f0] [--json]", true},
         {"look", "A first look: the record's channels on a page and the fault on a second, no spec; several records on one page",
          "comtrader look [REC ... | FILE.cfg ...] [-o FILE.png|.pdf|.svg] [--window a,b] [--digitals key|all|none|N] [--freq f0] [--rate HZ|auto|full] [--each] [--json]", true},
         {"analyze", "A fault read from a record, no spec: its type, onset and clearing, the trip, the phasors before, in and after it, the largest currents, the loop's impedance",
@@ -226,6 +226,7 @@ int comtraderMain(int argc, char** argv) {
     {
         int (*on_file)(const Args&) = command == "look"     ? &commands::look
                                     : command == "analyze"  ? &commands::analyze
+                                    : command == "report"   ? &commands::report
                                     : command == "soe"      ? &commands::soe
                                     : command == "events"   ? &commands::events
                                     : command == "timing"   ? &commands::timing
@@ -323,6 +324,9 @@ int comtraderMain(int argc, char** argv) {
     }
     if (command == "analyze") {
         return commands::analyze(args);
+    }
+    if (command == "report") {
+        return commands::report(args);
     }
     if (command == "plot") {
         return commands::plot(args);

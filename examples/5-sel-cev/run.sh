@@ -37,6 +37,8 @@ $ct phasor --series --abc er.IA,IB,IC --as I
 $ct impedance --loop 2 --secondary --v er.VA,VB,VC --i er.IA,IB,IC
 $ct table er.PMV04,Z2_mag,PMV05,Z2_ang,PMV06,Z2_X --window 0.1,0.55 --dt 0.05 --transpose
 
-# the report page
+# the report page: over the whole event, each phase as its RMS magnitude (a
+# cycle of the cosine filter, every quarter cycle), not 36 cycles of sine
+$ct phasor --series er.IA,IB,IC,IG,VA,VB,VC
 $ct plot --spec report.json --window 0.06,0.66 -o out/sel421_er.png
 $ct plot --spec report.json --window 0.06,0.66 -o out/sel421_er.pdf

@@ -1,0 +1,103 @@
+{
+ "header": false,
+ "title": "",
+ "grid": false,
+ "page": {
+  "width": 252,
+  "height": 340,
+  "type": 6.5
+ },
+ "axes": [
+  {
+   "type": "analog",
+   "ylabel": "v/kV",
+   "signals": [
+    {
+     "ref": "sel.VAY",
+     "label": "a",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "sel.VBY",
+     "label": "b",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "sel.VCY",
+     "label": "c",
+     "color": "#239B56"
+    }
+   ]
+  },
+  {
+   "type": "analog",
+   "ylabel": "i/kA",
+   "scale": 0.001,
+   "signals": [
+    {
+     "ref": "sel.IAW",
+     "label": "a",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "sel.IBW",
+     "label": "b",
+     "color": "#2E86C1"
+    },
+    {
+     "ref": "sel.ICW",
+     "label": "c",
+     "color": "#239B56"
+    },
+    {
+     "ref": "sel.IAW_mag",
+     "label": "|Ia|",
+     "color": "#555555",
+     "dash": "dashed"
+    }
+   ]
+  },
+  {
+   "type": "digital",
+   "height": 1.1,
+   "signals": [
+    {
+     "ref": "sel.FIDEN",
+     "label": "FIDEN",
+     "color": "#7D3C98"
+    },
+    {
+     "ref": "sel.32GF",
+     "label": "32GF",
+     "color": "#7D3C98"
+    },
+    {
+     "ref": "sel.Z1G",
+     "label": "Z1G",
+     "color": "#B9770E"
+    },
+    {
+     "ref": "sel.TRIP",
+     "label": "TRIP",
+     "color": "#333333"
+    },
+    {
+     "ref": "sel.KEY",
+     "label": "KEY",
+     "color": "#1F618D"
+    },
+    {
+     "ref": "sel.52AA1",
+     "label": "52A",
+     "color": "#C0392B"
+    },
+    {
+     "ref": "sel.3PO",
+     "label": "3PO",
+     "color": "#333333"
+    }
+   ],
+   "bar": 0.45
+  }
+ ]
+}

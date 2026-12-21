@@ -337,14 +337,14 @@ int runPhasorSeries(const Args& args, Project& project) {
                       << "1m," << prefix << "2m," << prefix << "0m," << prefix << "ang,"
                       << prefix << "freq";
             const long low = static_cast<long>(summary.getDouble("freq_low_quality"));
-            if (low > 0) std::cout << "  (" << low << " low-quality freq points)";
+            if (low > 0) std::cout << "  (" << prefix << "freq unreliable at " << low << " points: magnitude under 1/5 of its median)";
             std::cout << '\n';
         } else {
             for (const auto& item : summary.getValue("channels")->arrayItems()) {
                 std::cout << item.getString("subject") << ": " << item.getDouble("points")
                           << " points -> _mag,_ang,_freq";
                 const long low = static_cast<long>(item.getDouble("freq_low_quality"));
-                if (low > 0) std::cout << "  (" << low << " low-quality freq points)";
+                if (low > 0) std::cout << "  (_freq unreliable at " << low << " points: magnitude under 1/5 of its median)";
                 std::cout << '\n';
             }
         }
@@ -619,7 +619,7 @@ int stats(const Args& args) {
             std::cout << name << ':';
             for (const auto& [metric, value] : m.objectItems()) {
                 if (metric == "unit") continue;
-                std::cout << ' ' << metric << '=' << value.dump();
+                std::cout << ' ' << metric << '=' << (value.isNumber() ? fmtMeasure(value.asDouble()) : value.dump());
             }
             std::cout << ' ' << m.getString("unit", "") << '\n';
         }
@@ -1008,8 +1008,8 @@ int phasor(const Args& args) {
             return cli::emit(response, true);
         }
         for (const auto& [name, m] : results.objectItems()) {
-            std::cout << name << ": " << m.getDouble("rms") << " " << m.getString("unit")
-                      << " @ " << m.getDouble("angle_deg") << " deg (f=" << m.getDouble("frequency");
+            std::cout << name << ": " << fmtMeasure(m.getDouble("rms")) << " " << m.getString("unit")
+                      << " @ " << fmtDeg(m.getDouble("angle_deg")) << " deg (f=" << fmtMeasure(m.getDouble("frequency"));
             if (const std::string on = m.getString("frequency_measured_on", ""); !on.empty())
                 std::cout << ", measured on " << (name.size() > on.size() && name.compare(name.size() - on.size(), on.size(), on) == 0 ? "it" : on);
             std::cout << ")\n";

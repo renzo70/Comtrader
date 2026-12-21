@@ -207,20 +207,20 @@
  "axes": [
   {
    "type": "analog",
-   "ylabel": "v/kV",
+   "ylabel": "|V|/kV",
    "signals": [
     {
-     "ref": "er.VA",
+     "ref": "er.VA_mag",
      "label": "VA",
      "color": "#C0392B"
     },
     {
-     "ref": "er.VB",
+     "ref": "er.VB_mag",
      "label": "VB",
      "color": "#1F4E9A"
     },
     {
-     "ref": "er.VC",
+     "ref": "er.VC_mag",
      "label": "VC",
      "color": "#222222"
     }
@@ -228,26 +228,26 @@
   },
   {
    "type": "analog",
-   "ylabel": "i/kA",
+   "ylabel": "|I|/kA",
    "scale": 0.001,
    "signals": [
     {
-     "ref": "er.IA",
+     "ref": "er.IA_mag",
      "label": "IA",
      "color": "#C0392B"
     },
     {
-     "ref": "er.IB",
+     "ref": "er.IB_mag",
      "label": "IB",
      "color": "#1F4E9A"
     },
     {
-     "ref": "er.IC",
+     "ref": "er.IC_mag",
      "label": "IC",
      "color": "#222222"
     },
     {
-     "ref": "er.IG",
+     "ref": "er.IG_mag",
      "label": "IG",
      "color": "#777777"
     }
@@ -309,7 +309,6 @@
   {
    "type": "digital",
    "height": 1.2,
-   "spans": true,
    "signals": [
     {
      "ref": "er.PSV01",

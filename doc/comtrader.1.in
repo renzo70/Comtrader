@@ -83,6 +83,11 @@ phasors before, in and after it, the largest currents, the loop's impedance.
 A first look: the record's channels on a page and the fault on a second
 (PNG, PDF or SVG).
 .TP
+.B report
+A fault on one page: what analyze concludes on top, then the voltages,
+the currents and the digitals that matter (PDF, PNG or SVG); its spec
+beside it, to draw again with plot.
+.TP
 .B soe
 Time-ordered sequence of events.
 .TP
@@ -190,9 +195,6 @@ Write the selected samples to CSV.
 Write the records as COMTRADE (2013, 1999 or 1991; also a
 .IR .cff ),
 CSV or a package.
-.TP
-.B report
-A report in PDF or Markdown (not implemented yet).
 .SS "A live run (not on Windows)"
 .TP
 .B capture
@@ -272,6 +274,7 @@ A fault, read from a relay's record:
 .nf
 comtrader analyze relay.cfg
 comtrader analyze relay.cfg \-\-z1 47.6,84 \-\-z0 113,77 \-\-json
+comtrader report relay.cfg \-o fault.pdf
 .fi
 .RE
 .PP

@@ -266,13 +266,10 @@ int select(const Args& args) {
         if (json) {
             return cli::emit(response, true);
         }
-        for (const auto& [name, sig] : signals.objectItems()) {
-            std::cout << name << " -> " << sig.getString("file") << '\n';
-        }
-        if (!digital.empty()) {
-            std::cout << result.digital_count << " digital -> "
-                      << (record_dir / "digital.json").string() << '\n';
-        }
+        // (where the store keeps them is the store's business: --json says it)
+        std::cout << "selected " << record << ": " << signals.objectItems().size() << " analog";
+        if (!digital.empty()) std::cout << ", " << result.digital_count << " digital";
+        std::cout << '\n';
         return 0;
     } catch (const std::exception& ex) {
         return cli::emit(cli::fail(ex.what(), "select"), json);

@@ -28,3 +28,14 @@ $ct soe sel --ch FIDEN,FSA,32GF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO
 # the figure, 40 ms before the trigger to 160 ms after
 $ct plot --spec fig.json --window 0.06,0.26 -o out/sel421_ag_fault.png
 $ct plot --spec fig.json --window 0.06,0.26 -o out/sel421_ag_fault.pdf
+
+# the report: what analyze concludes on top (the fault, its onset, the
+# trip, the clearing), then the waveforms and the elements, from 3 cycles
+# before the onset to 3 after the last change; its spec, out/report.json
+$ct report sel --digitals FIDEN,32GF,Z1G,TRIP,KEY,52AA1,3PO -o out/report.pdf
+$ct report sel --digitals FIDEN,32GF,Z1G,TRIP,KEY,52AA1,3PO -o out/report.png
+
+# for a paper: one IEEE column (3.5 in), no header, 40 ms before the
+# trigger to 160 ms after
+$ct plot --spec fig_ieee.json --window 0.06,0.26 -o out/sel421_ag_fault_ieee.pdf
+$ct plot --spec fig_ieee.json --window 0.06,0.26 -o out/sel421_ag_fault_ieee.png

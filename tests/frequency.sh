@@ -12,10 +12,10 @@ fail() { echo "FAIL  $1"; shift; echo "$*" | head -c 900; echo; exit 1; }
 "$ct" open two.store --as two >/dev/null
 
 out=$("$ct" phasor two.N.a.v two.LS.b.i --at 0.15)
-echo "$out" | grep -q 'N.a.v: 70710.*(f=50, measured on it)' || fail "a phasor at 50 Hz" "$out"
+echo "$out" | grep -q 'N.a.v: 70711 V .*(f=50, measured on it)' || fail "a phasor at 50 Hz" "$out"
 echo "$out" | grep -q 'LS.b.i: 70.7.*(f=60, measured on it)' || fail "and one at 60, in one command" "$out"
 out=$("$ct" sequence --abc two.S.a.v,two.S.b.v,two.S.c.v --at 0.15)
-echo "$out" | grep -q 'at 60 Hz (measured on S.a.v)' && echo "$out" | grep -q 'positive: 70710' || fail "sequence" "$out"
+echo "$out" | grep -q 'at 60 Hz (measured on S.a.v)' && echo "$out" | grep -q 'positive: 70711 V' || fail "sequence" "$out"
 out=$("$ct" power --v two.N.a.v,two.N.b.v,two.N.c.v --i two.LN.a.i,two.LN.b.i,two.LN.c.i --at 0.15 --json)
 echo "$out" | grep -q '"frequency_measured_on":"N.a.v"' || fail "power" "$out"
 echo "ok    phasor, sequence and power: each at its own place's frequency"

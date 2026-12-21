@@ -40,14 +40,14 @@ channels are its Relay Word bits. The settings are kept as text, in
 
 ```
 $ comtrader soe er --summary
-first     changes  state  channel
-0.1             8  0 -> 0  er.FIDEN
-0.102083        2  0 -> 0  er.ER
-0.102083        2  0 -> 0  er.PSV01
-0.104167        4  0 -> 0  er.FSA
-0.108333        8  0 -> 0  er.PSV02
-0.614583        4  0 -> 0  er.FSC
-0.620833        2  0 -> 0  er.FSB
+      t/s  ms→trig  first  changes  ends  channel
+      0.1     -2.1  rise         8     0  er.FIDEN
+ 0.102083      0.0  rise         2     0  er.ER
+ 0.102083      0.0  rise         2     0  er.PSV01
+ 0.104167      2.1  rise         4     0  er.FSA
+ 0.108333      6.3  rise         8     0  er.PSV02
+ 0.614583    512.5  rise         4     0  er.FSC
+ 0.620833    518.8  rise         2     0  er.FSB
 7 channels change, 30 changes
 ```
 
@@ -63,9 +63,11 @@ this is a relay on a test set, checking its 32Q element.
 
 ```
 $ comtrader sequence --abc er.IA,IB,IC --at 0.4
-positive: 2057.16 A @ -147.63 deg
-negative: 518.247 A @ -17.8332 deg
-zero:     941.244 A @ -50.3075 deg
+er.IA,IB,IC at 0.4 s:
+  positive: 2057.2 A @ -147.63 deg
+  negative: 518.25 A @ -17.83 deg
+  zero:     941.24 A @ -50.31 deg
+  unbalance (negative/positive): 25.192 %
 ```
 
 A zero sequence of 941 A: a fault from a to ground.

@@ -942,4 +942,14 @@ Json analyzeOf(std::optional<Project>& project, const std::string& rec, const st
     return r.j;
 }
 
+// What `analyze REC FLAGS` gives, saving nothing (report reads it): its JSON.
+Json analysisOf(std::optional<Project>& project, const std::string& rec, const std::vector<std::string>& flags) {
+    std::vector<std::string> tokens = {"comtrader", "analyze"};
+    tokens.insert(tokens.end(), flags.begin(), flags.end());
+    std::vector<char*> argv;
+    for (std::string& t : tokens) argv.push_back(t.data());
+    const Args args(static_cast<int>(argv.size()), argv.data());
+    return analyzeRecord(project, args, rec).j;
+}
+
 }  // namespace commands

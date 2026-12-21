@@ -53,6 +53,7 @@ public:
     bool isObject() const { return std::holds_alternative<Object>(value_); }
     bool isArray() const { return std::holds_alternative<Array>(value_); }
     bool isString() const { return std::holds_alternative<std::string>(value_); }
+    bool isNumber() const { return std::holds_alternative<double>(value_); }
 
     const Object& objectItems() const {
         if (!isObject()) {

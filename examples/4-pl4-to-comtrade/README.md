@@ -62,8 +62,8 @@ the frequency, so its phasors need no `--freq`, and they are those of the
 
 ```
 $ comtrader phasor cmt.V_L3RVTA,I_L3RCTA_GND --at 0.05
-cmt.I_L3RCTA_GND: 4.91111 A @ -40.9846 deg (f=60)
-cmt.V_L3RVTA: 58.021 V @ 31.9142 deg (f=60)
+cmt.I_L3RCTA_GND: 4.9111 A @ -40.98 deg (f=60)
+cmt.V_L3RVTA: 58.021 V @ 31.91 deg (f=60)
 ```
 
 ## Files
