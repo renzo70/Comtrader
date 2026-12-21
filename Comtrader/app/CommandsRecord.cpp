@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <iostream>
@@ -18,6 +20,8 @@
 #include "io/ComtradeReader.hpp"
 #include "io/Pl4Reader.hpp"
 #include "io/CevReader.hpp"
+#include "io/CsvReader.hpp"
+#include "io/MatReader.hpp"
 
 namespace commands {
 
@@ -284,11 +288,19 @@ int open(const Args& args) {
         if (!json) std::cout << "Initialized empty comtrader project in " << project->dir().string() << '\n';
     }
 
-    const std::vector<std::string> files = args.positionals({"--as", "--dtype"});
+    const std::vector<std::string> files = args.positionals({"--as", "--dtype", "--rate"});
     if (files.empty()) {
-        return cli::emit(cli::fail("usage: open FILE [--as ALIAS]", "open"), json);
+        return cli::emit(cli::fail("usage: open FILE [--as ALIAS] [--rate HZ]", "open"), json);
     }
     const std::string as_alias = args.value("--as", "");
+    double rate = 0.0;
+    if (args.has("--rate")) {
+        const std::string r = args.value("--rate", "");
+        char* end = nullptr;
+        rate = std::strtod(r.c_str(), &end);
+        if (r.empty() || *end != '\0' || !(rate > 0) || !std::isfinite(rate))
+            return cli::emit(cli::fail("--rate takes the sampling rate in Hz, a number above 0 (not '" + r + "')", "open"), json);
+    }
     if (files.size() > 1 && !as_alias.empty()) {
         return cli::emit(cli::fail("--as cannot be used when opening multiple files", "open"), json);
     }
@@ -324,6 +336,27 @@ int open(const Args& args) {
                 opened_path = file;
                 if (const double bad = meta.getValue("source")->getDouble("checksum_errors", 0.0); bad > 0)
                     std::cerr << "warning: " << file << ": " << bad << " lines fail their checksum\n";
+            } else if (io::CsvReader::matches(file)) {
+                // a table of samples in text: read once into a store
+                alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;
+                const fs::path record_dir = project->signalsDir() / alias;
+                fs::create_directories(record_dir);
+                meta = io::CsvReader::import(file, alias, record_dir, rate);
+                entry.put("csv", file);
+                opened_path = file;
+            } else if (io::MatReader::matches(file)) {
+                // a MATLAB file: read once into a store
+                alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;
+                const fs::path record_dir = project->signalsDir() / alias;
+                fs::create_directories(record_dir);
+                meta = io::MatReader::import(file, alias, record_dir, rate);
+                entry.put("mat", file);
+                opened_path = file;
+                if (const std::vector<std::string> sk = meta.getValue("source")->getStringArray("skipped"); !sk.empty()) {
+                    std::string list;
+                    for (const std::string& x : sk) list += (list.empty() ? "" : ", ") + x;
+                    std::cerr << "note: " << file << ": passed over " << list << '\n';
+                }
             } else if (ComtradeReader::isCff(file)) {
                 // a 2013 combined file: its sections go into the store as cfg/dat/hdr
                 alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;

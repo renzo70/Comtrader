@@ -22,10 +22,16 @@ or a simulation produced them, and measures, compares and draws them.
 It reads COMTRADE (IEEE C37.111, 1991, 1999 and 2013, also the 2013 single
 .I .cff
 file), the SEL compressed event report
-.RI ( .cev )
-and ATP
+.RI ( .cev ),
+ATP
 .I .pl4
-files into one store, one file per channel, in physical units.
+files, tables of samples in text
+.RI ( .csv ,
+.IR .tsv )
+and MATLAB files
+.RI ( .mat ,
+from MATLAB 4 to 7)
+into one store, one file per channel, in physical units.
 .PP
 Each command is one short process, as with
 .BR git (1):
@@ -131,8 +137,31 @@ SEL
 .IR .cev ,
 ATP
 .IR .pl4 ,
+CSV
+.RI ( .csv ,
+.IR .tsv ),
+MATLAB
+.IR .mat ,
 or a store.
 A COMTRADE sampled at several rates opens as a record of each rate.
+A CSV is read as it comes: its separator, its decimal mark, the names and
+units over its columns, and its time column (in s, ms, us, or dates and
+times) are found; a column of 0 and 1 is a digital channel.
+A
+.I .mat
+gives its vectors (and a structure's, and Simulink's structure with time)
+as channels, by the vector named
+.BR t ,
+.B time
+or
+.B tout
+as their time, or the rate named
+.BR fs ;
+what it passes over it says.
+A file with no time in it needs
+.BI \-\-rate " HZ"\fR.
+A MATLAB 7.3 file is HDF5: save it with
+.BR \-v7 .
 .TP
 .B select
 Materialize the chosen channels in the store.

@@ -74,15 +74,33 @@ function nativeJson(args, cwd) {
     cases.push([['analyze', cev, '--json'], 'analyze on a .cev']);
     cases.push([['soe', cev, '--json'], 'soe on a .cev']);
   }
+  // a CSV, as a script writes one: a 50 Hz line, a to ground at 0, the trip at 30 ms
+  const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'engine-csv-'));
+  {
+    let text = 't,VA,VB,VC,IA,IB,IC,TRIP\n';
+    for (let i = 0; i < 1000; i++) {
+      const t = -0.05 + i / 4000, w = 2 * Math.PI * 50, row = [t.toFixed(6)];
+      for (let ph = 0; ph < 3; ph++) row.push((63.5 * Math.sin(w * t - 2.0943951 * ph) * (ph === 0 && t >= 0 ? 0.4 : 1)).toFixed(4));
+      for (let ph = 0; ph < 3; ph++) row.push((200 * Math.sin(w * t - 2.0943951 * ph - 0.5) + (ph === 0 && t >= 0 ? 3000 * Math.sin(w * t - 1.4) : 0)).toFixed(3));
+      row.push(t >= 0.03 ? 1 : 0);
+      text += row.join(',') + '\n';
+    }
+    fs.writeFileSync(path.join(tmp, 'fault.csv'), text);
+    put(path.join(tmp, 'fault.csv'));
+    cases.push([['analyze', 'fault.csv', '--json'], 'analyze on a CSV']);
+    cases.push([['channels', 'fault.csv', '--json'], 'channels of a CSV']);
+  }
   ct.chdir('/in');
   for (const [args, what] of cases) {
     const here = ct.run(args);
-    const dir = /psrc/.test(args[1] || '') ? path.dirname(pl4) : /\.cev$/i.test(args[1] || '') ? path.join(examples, '5-sel-cev') : path.dirname(sel);
+    const dir = /psrc/.test(args[1] || '') ? path.dirname(pl4) : /\.cev$/i.test(args[1] || '') ? path.join(examples, '5-sel-cev')
+              : /\.csv$/i.test(args[1] || '') ? tmp : path.dirname(sel);
     const there = nativeJson(args, dir);
     const diff = here.json ? same(here.json, there, '', []) : ['no JSON: ' + here.out + here.err];
     check(diff.length === 0, what + (diff.length ? ': ' + diff.slice(0, 3).join('; ') : ''));
   }
   check(ct.list('/tmp').length === 0, 'the commands on files leave nothing in /tmp');
+  fs.rmSync(tmp, { recursive: true, force: true });
 
   // ---- a project, in the engine's memory
   ct.chdir('/work');

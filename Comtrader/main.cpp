@@ -1,3 +1,5 @@
+#include <cctype>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -44,12 +46,12 @@ const std::vector<CommandSpec>& catalog() {
          "comtrader init", true},
         {"status", "Show project state: records, alignment, selection, window",
          "comtrader status [--json]", true},
-        {"open", "Register a record: COMTRADE (.cfg + siblings, or one .cff), SEL .CEV, ATP .pl4, or a store",
-         "comtrader open FILE [--as ALIAS]", true},
+        {"open", "Register a record: COMTRADE (.cfg + siblings, or one .cff), SEL .CEV, ATP .pl4, CSV, MATLAB .mat, or a store",
+         "comtrader open FILE [--as ALIAS] [--rate HZ]", true},
         {"channels", "List a record's analog/digital channel catalog",
          "comtrader channels [REC] [analog|digital] [--json]", true},
         {"info", "Show a record's header metadata",
-         "comtrader info [REC|FILE.cfg] [--json]", true},
+         "comtrader info [REC|FILE] [--json]", true},
         {"select", "Materialize selected channels to the .f32/.f64 store",
          "comtrader select [REC] -a A,B|all -d X,Y|all [--dtype f32|f64]", true},
         {"window", "Set the project time window",
@@ -232,6 +234,15 @@ int comtraderMain(int argc, char** argv) {
                                     : command == "timing"   ? &commands::timing
                                     : command == "channels" ? &commands::channels
                                                             : nullptr;
+        // info reads a COMTRADE or a .pl4 where it is; the files read whole
+        // into a store (.cev, .csv, .tsv, .mat), through a project of their own
+        if (command == "info") {
+            for (int i = 2; i < argc && on_file == nullptr; ++i) {
+                std::string ext = std::filesystem::path(argv[i]).extension().string();
+                for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (ext == ".cev" || ext == ".csv" || ext == ".tsv" || ext == ".mat") on_file = &commands::info;
+            }
+        }
         if (on_file != nullptr) {
             std::vector<std::string> tokens;
             for (int i = 1; i < argc; ++i) tokens.emplace_back(argv[i]);

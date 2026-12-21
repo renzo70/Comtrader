@@ -56,7 +56,11 @@ add_library(comtrader_lib STATIC
         Comtrader/measure/Envelope.cpp
         Comtrader/measure/Pwm.cpp
         Comtrader/io/Pl4Reader.cpp
-        Comtrader/io/CevReader.cpp)
+        Comtrader/io/CevReader.cpp
+        Comtrader/io/Import.cpp
+        Comtrader/io/CsvReader.cpp
+        Comtrader/io/Inflate.cpp
+        Comtrader/io/MatReader.cpp)
 set_target_properties(comtrader_lib PROPERTIES OUTPUT_NAME comtrader EXPORT_NAME comtrader)
 target_link_libraries(comtrader_lib PUBLIC comtrade_format)
 
@@ -254,7 +258,8 @@ install(TARGETS comtrade_format comtrader_lib EXPORT ComtraderTargets
 install(DIRECTORY Comtrader/core/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/comtrader/core
         COMPONENT library EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.hpp")
 install(FILES Comtrader/io/ComtradeReader.hpp Comtrader/io/ComtradeWriter.hpp Comtrader/io/ComtradeStream.hpp
-              Comtrader/io/Pl4Reader.hpp Comtrader/io/CevReader.hpp
+              Comtrader/io/Pl4Reader.hpp Comtrader/io/CevReader.hpp Comtrader/io/Import.hpp
+              Comtrader/io/CsvReader.hpp Comtrader/io/MatReader.hpp Comtrader/io/Inflate.hpp
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/comtrader/io COMPONENT library EXCLUDE_FROM_ALL)
 foreach(part store lib measure)
     install(DIRECTORY Comtrader/${part}/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/comtrader/${part}
@@ -339,6 +344,15 @@ add_executable(test_library_use tests/library_use.cpp)
 target_link_libraries(test_library_use PRIVATE comtrader_lib)
 add_test(NAME library_use COMMAND test_library_use
          ${CMAKE_SOURCE_DIR}/examples/1-comtrade/sel421_ag_fault.cfg)
+
+# the other formats (CSV, MATLAB), through the library and the command
+add_executable(test_formats tests/formats.cpp Comtrader/draw/Deflate.cpp)
+target_link_libraries(test_formats PRIVATE comtrader_lib)
+if(WIN32)
+    add_test(NAME formats COMMAND test_formats ${CMAKE_CURRENT_BINARY_DIR}/formats_test)
+else()
+    add_test(NAME formats COMMAND test_formats ${CMAKE_CURRENT_BINARY_DIR}/formats_test $<TARGET_FILE:comtrader>)
+endif()
 
 # analyze on the examples' records, as files and in a project
 # on Windows: the command, and view serving a project (Winsock)

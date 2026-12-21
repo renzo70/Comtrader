@@ -39,7 +39,7 @@ std::map<std::string, std::string>& sources() {
 bool isRecordFile(const std::string& token) {
     std::string ext = fs::path(token).extension().string();
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (ext != ".cfg" && ext != ".cff" && ext != ".pl4" && ext != ".cev") return false;
+    if (ext != ".cfg" && ext != ".cff" && ext != ".pl4" && ext != ".cev" && ext != ".csv" && ext != ".tsv" && ext != ".mat") return false;
     std::error_code ec;
     return fs::is_regular_file(token, ec);
 }

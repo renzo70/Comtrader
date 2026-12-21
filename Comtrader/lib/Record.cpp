@@ -5,7 +5,11 @@
 #include <stdexcept>
 #include <utility>
 
+#include "io/CevReader.hpp"
 #include "io/ComtradeReader.hpp"
+#include "io/CsvReader.hpp"
+#include "io/MatReader.hpp"
+#include "io/Pl4Reader.hpp"
 
 #ifdef _WIN32
 #include <process.h>
@@ -49,12 +53,30 @@ fs::path ownDir() {
 
 }  // namespace
 
-Record Record::open(const std::string& file, const fs::path& store_dir, int rate) {
+Record Record::open(const std::string& file, const fs::path& store_dir, int rate, double sample_rate) {
     Record r;
     r.own_dir_ = store_dir.empty();
     r.dir_ = r.own_dir_ ? ownDir() : store_dir;
     try {
         fs::create_directories(r.dir_);
+        const std::string stem = fs::path(file).stem().string();
+        // the files read whole into the store at once
+        if (io::CevReader::matches(file) || io::CsvReader::matches(file) || io::MatReader::matches(file)) {
+            if (!fs::is_regular_file(file)) throw std::runtime_error("no file '" + file + "'");
+            if (rate != 1) throw std::runtime_error(file + ": one sampling rate only (rate " + std::to_string(rate) + " asked)");
+            r.meta_ = io::CevReader::matches(file)   ? io::CevReader::import(file, stem, r.dir_)
+                      : io::CsvReader::matches(file) ? io::CsvReader::import(file, stem, r.dir_, sample_rate)
+                                                     : io::MatReader::import(file, stem, r.dir_, sample_rate);
+            writeMeta(r.dir_, r.meta_);
+            return r;
+        }
+        if (io::Pl4Reader::matches(file)) {
+            if (rate != 1) throw std::runtime_error(file + ": one sampling rate only (rate " + std::to_string(rate) + " asked)");
+            r.pl4_ = fs::absolute(file).string();
+            r.meta_ = io::Pl4Reader::readMeta(r.pl4_, stem);
+            writeMeta(r.dir_, r.meta_);
+            return r;
+        }
         io::RecordPaths paths;
         if (io::ComtradeReader::isCff(file))
             paths = io::ComtradeReader::splitCff(file, (r.dir_ / "source").string());
@@ -95,7 +117,7 @@ Record Record::open(const std::string& file, const fs::path& store_dir, int rate
 
 Record::Record(Record&& o) noexcept
     : meta_(std::move(o.meta_)), dir_(std::move(o.dir_)), cfg_(std::move(o.cfg_)),
-      dat_(std::move(o.dat_)), own_dir_(o.own_dir_) {
+      dat_(std::move(o.dat_)), pl4_(std::move(o.pl4_)), own_dir_(o.own_dir_) {
     o.own_dir_ = false;
 }
 
@@ -109,6 +131,7 @@ Record& Record::operator=(Record&& o) noexcept {
         dir_ = std::move(o.dir_);
         cfg_ = std::move(o.cfg_);
         dat_ = std::move(o.dat_);
+        pl4_ = std::move(o.pl4_);
         own_dir_ = o.own_dir_;
         o.own_dir_ = false;
     }
@@ -146,9 +169,10 @@ store::Column Record::column(const std::string& channel) {
         throw std::runtime_error("channel '" + channel + "' does not exist; available: " + have);
     }
     if (ch->getString("file", "").empty()) {
-        // not in the store yet: read it from the .dat, in physical units
+        // not in the store yet: read it from the .dat (or the .pl4), in physical units
         const store::MaterializeResult res =
-            store::materialize(dir_, meta_, cfg_, dat_, {channel}, {}, "f64");
+            !pl4_.empty() ? store::materializePl4(dir_, meta_, pl4_, {channel}, "f64")
+                          : store::materialize(dir_, meta_, cfg_, dat_, {channel}, {}, "f64");
         Json analog_obj = *analog;
         for (const auto& [name, sig] : res.signals.objectItems()) {
             Json c = analog_obj.contains(name) ? *analog_obj.getValue(name) : Json::object();

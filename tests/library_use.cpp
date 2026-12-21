@@ -4,6 +4,7 @@
 // --at 0.06` and `comtrader analyze` give on examples/1-comtrade.
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 
@@ -78,6 +79,18 @@ int main(int argc, char** argv) {
             refused = std::string(e.what()).find("available: ") != std::string::npos;
         }
         check(refused, "an unknown channel is refused, the ones there listed");
+
+        // the other formats through the same door: the examples' .pl4 and .cev
+        const std::filesystem::path examples = std::filesystem::path(argv[1]).parent_path().parent_path();
+        comtrader::Record p = comtrader::Record::open((examples / "3-pl4" / "psrc074.pl4").string());
+        const store::Column vp = p.column("V_BUS1A");
+        check(std::fabs(p.sampleRate() - 100000.0) < 0.01 && p.frequency() == 0.0 && vp.values.size() > 1000 &&
+                  std::fabs(measure::systemFrequency(vp.values, vp.sample_rate) - 60.0) < 0.01,
+              "a .pl4: 100 kHz, no frequency in it, 60 Hz as its voltage shows");
+        comtrader::Record c = comtrader::Record::open((examples / "5-sel-cev" / "sel421_er.cev").string());
+        check(c.frequency() == 60.0 && c.sampleRate() == 480.0 && c.column("IA").values.size() == 961 &&
+                  c.digitals().contains("ER"),
+              "a .cev: 60 Hz, 480 Hz, IA and the digital ER");
     } catch (const std::exception& e) {
         std::printf("FAIL  %s\n", e.what());
         return 1;

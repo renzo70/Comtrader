@@ -58,9 +58,10 @@ Y tres niveles de "cosas":
 ```
 LECTORES                     STORE CANÓNICO                       ESCRITORES
 ComtradeReader ─┐      signals/<rec>/<CH>.f32|.f64 (físico)   ┌─ ComtradeWriter
-Pl4Reader      ─┼──▶   signals/<rec>/digital.json            ├─ CsvWriter
-(futuros...)   ─┘      signals/<rec>/meta.json                ├─ MatWriter
-                       + session.json (selección/alineación)  └─ Pl4Writer [fase futura]
+Pl4Reader      ─┤      signals/<rec>/digital.json            ├─ CsvWriter
+CevReader      ─┼──▶   signals/<rec>/meta.json                ├─ MatWriter
+CsvReader      ─┤      + session.json (selección/alineación)  └─ Pl4Writer [fase futura]
+MatReader      ─┘
                                    │
                                    ▼
                      Plot / Report (draw/) ─ consumidores del store
@@ -72,8 +73,10 @@ Pl4Reader      ─┼──▶   signals/<rec>/digital.json            ├─ Cs
     a muestra. Es lo que enlaza un fabricante que genera COMTRADE en su equipo, sin nada más de
     Comtrader.
   - `libcomtrader`: sobre la anterior, el store, los otros formatos que se leen en él (`.pl4`,
-    `.cev`, y los que vengan: Dewetron, CSV, `.mat`), las mediciones y el análisis de fallas
-    (`lib/Record`, `store/`, `measure/`).
+    `.cev`, CSV, `.mat`; Dewetron más adelante), las mediciones y el análisis de fallas
+    (`lib/Record`, `store/`, `measure/`). `Record::open` abre todos ellos: quien solo quiere
+    las formas de onda (para reproducirlas con un DAC, por ejemplo) no pasa por la línea de
+    comandos ni por un proyecto.
   - El programa (`app/`, `draw/`, `view/`, la página) va sobre las dos.
   - `cmake --install build --component library` instala las dos con sus encabezados
     (`include/comtrader/`) y lo que lee `find_package(Comtrader)`: `Comtrader::comtrade` y
@@ -552,7 +555,7 @@ read-only y aceptan `--save` (§10).
 - `look [REC ... | FILE ...] [-o FILE.png] [--window a,b] [--digitals key|all|none|N] [--freq f0] [--each]`
   (2026-12-11; rehecho 2026-12-15): el primer vistazo, sin spec, para una persona y para un agente
   que mira la imagen.
-  - **Sobre el archivo, sin proyecto:** `look falla.cfg` (también .cff, .pl4, .cev) corre en un proyecto
+  - **Sobre el archivo, sin proyecto:** `look falla.cfg` (también .cff, .pl4, .cev, .csv, .mat) corre en un proyecto
     propio en un directorio temporal que se borra al terminar (`app/FileMode`); no deja nada salvo las
     páginas. Lo mismo `soe`, `events`, `timing`, `channels` sobre un archivo. Dentro de un proyecto,
     `look REC` como antes, y escribe el spec junto a la página (FILE.json) para empezar una propia.
@@ -703,6 +706,48 @@ read-only y aceptan `--save` (§10).
   ANAnn con el nombre de su ERAQnn, los Relay Word bits en orden MSB primero ("*" = sin uso),
   y los ajustes en `settings.txt`. fs = NFREQ × SAM/CYC_A; la hora del CEV es la del trigger
   (la fila ">"). `impedance --loop 1|2|0`: impedancia de secuencia Vk/Ik.
+- `open` de un CSV y de un `.mat` (2026-12-21): como el `.CEV`, se leen una vez a un store
+  (`io/Import`: columnas `.f32`, digital.json, meta.json; `source.format` = `"csv"` o
+  `"matlab"`).
+  - **CSV** (`io/CsvReader`, `.csv`, `.tsv`): el separador (coma, punto y coma, tabulador,
+    espacios) y la coma decimal salen de las últimas líneas: la combinación que deja más
+    filas de números y, a igualdad, más columnas. Las líneas de texto sobre la tabla se
+    saltan; los nombres son la fila sobre los números, con la unidad entre paréntesis o
+    corchetes, o una fila de unidades debajo (solo si todas son unidades conocidas). Sin
+    nombres: CH1, CH2... y la primera columna es el tiempo si lo es. El tiempo: una columna
+    llamada t, time..., timestamp (s, ms, us, ns por su unidad o su nombre), o de fechas y
+    horas ISO (da la fecha del registro; la hora del día sola cruza la medianoche). Vacío,
+    NaN, N/A: muestra sin valor. Texto entre los números: error con línea y columna. UTF-16
+    (el "texto Unicode" de una planilla) y BOM se aceptan.
+  - **MATLAB** (`io/MatReader`, `.mat`): niveles 4 y 5 (v4, v6, v7; v7 comprime cada variable
+    con zlib, que se descomprime con un inflate propio, `io/Inflate`; `draw/Deflate` solo
+    comprime). Ambos órdenes de bytes. Vectores numéricos y lógicos, matrices por columnas
+    (el lado más largo es el tiempo: NOMBRE_1, NOMBRE_2...), estructuras campo a campo
+    (NOMBRE.CAMPO), la "structure with time" de Simulink señal por señal (por su `label` o
+    el nombre de su bloque). El tiempo: un vector t, time o tout; si no, un número fs (o dt)
+    o `--rate`; si no, una matriz cuya primera columna sea un tiempo ([t ia ib ic]). f0 (fn,
+    line_frequency...) da la frecuencia del sistema. Lo que no entra (otro largo, complejos,
+    n-D, objetos de MATLAB: timeseries, timetable, Dataset de Simulink) queda en
+    `source.skipped` y `open` lo dice. 7.3 es HDF5: se pide guardarlo con `-v7`.
+  - **Una sola tasa**: `io::uniformTime` ajusta la recta del tiempo contra el índice; cada paso
+    debe ser de una muestra (redondeado: un tiempo impreso con pocos dígitos pasa) y ninguna
+    muestra a más de medio paso de la recta. Un hueco, un salto atrás o dos tasas se
+    rechazan diciendo en qué muestra. Una tasa a 1e-5 de un entero se toma entera.
+  - **Digitales**: una columna o vector de 0 y 1 que tiene los dos (o true/false). Una
+    corriente nula siempre queda analógica.
+  - **El tiempo del archivo se conserva**: `time.start` es el del archivo (−0,05 s si empieza
+    antes del disparo) y las transiciones de digital.json están en ese mismo tiempo, como en
+    `plot`, `table` y `analyze`. `export` reconstruía los digitales desde 0: con un start
+    distinto de 0 los corría; ahora parte de `time.start`.
+  - **Frecuencia**: ninguno de los dos la dice salvo que el archivo la traiga (f0 en un
+    `.mat`); los comandos la miden como en un `.pl4`.
+  - `info` sobre un `.cev`, `.csv` o `.mat` pasa por `app/FileMode` (los lee a un store);
+    sobre un `.cfg` o `.pl4` sigue leyendo el archivo directo.
+  - Probado en `tests/formats.cpp` con archivos que escribe la prueba como los escriben sus
+    programas (planilla europea, fechas ISO, v4, v5 en los dos órdenes, v7, Simulink, la
+    cabecera de un 7.3, un `.mat` cortado en cualquier punto), y fuera del repositorio
+    contra archivos de SciPy (`savemat` v4, v5, v7, la estructura de Simulink) y con
+    archivos dañados al azar bajo AddressSanitizer.
 - `plot`, página de reporte (2026-12-09): `"facts"` = bloque "CLAVE : valor" en columnas bajo
   la cabecera, medido de los registros (fasor de un ciclo, muestra de una serie, primer
   flanco de un binario, en un instante o en el primer flanco de otro binario); `"spans": true`
@@ -920,7 +965,7 @@ JavaScript, ni bibliotecas de terceros en la página.
 - **Tres entradas, una página.** (1) `comtrader view` en un proyecto: sus registros.
   (2) `comtrader view FILE.cfg ...` fuera de un proyecto: esos archivos, sin crear nada en el
   disco. (3) La página abierta desde el disco (`file://`), sin servidor: se sueltan o se eligen
-  los archivos (`.cfg` con su `.dat`, `.cff`, `.pl4`, `.cev`) y quedan en la memoria de la
+  los archivos (`.cfg` con su `.dat`, `.cff`, `.pl4`, `.cev`, `.csv`, `.mat`) y quedan en la memoria de la
   página. Nada sale de la máquina en ninguno de los tres.
 - **Read-only.** El visor nunca muta el proyecto: no selecciona canales, no escribe en el
   store ni en `history`. Lo hallado con el cursor se mide después con comandos; la página
@@ -1075,7 +1120,7 @@ módulo (`comtrader_engine.js`, con el `.wasm` dentro; `web/build.js` lo escribe
   (`locate` responde "locate is not in the web build"). `plot` sí está (desde 2026-12-17,
   `draw/` sin bibliotecas): la misma figura que el nativo, byte a byte.
 - **Mismas respuestas que el nativo**: `tests/engine.js` corre el motor en node y compara el
-  JSON de `analyze`, `channels` y `soe` con el del comando nativo (COMTRADE, `.pl4`, `.cev`),
+  JSON de `analyze`, `channels` y `soe` con el del comando nativo (COMTRADE, `.pl4`, `.cev`, CSV),
   a 1e-9.
 - **Compilar.** El nativo no necesita Emscripten: toma la página ya hecha de `web/dist/` y la
   lleva dentro del binario (como las fuentes). Rehacerla:

@@ -38,8 +38,9 @@ std::vector<std::string> selectedFor(const Project& project, const char* key,
     return out;
 }
 
-// Reconstruct a per-sample digital state vector from initial + transitions.
-std::vector<int> reconstruct(const Json& sig, long n, double step) {
+// Reconstruct a per-sample digital state vector from initial + transitions
+// (times in the record's own, sample 0 at `start`).
+std::vector<int> reconstruct(const Json& sig, long n, double step, double start) {
     std::vector<int> states(n, 0);
     int cur = static_cast<int>(sig.getDouble("initial", 0.0));
     struct Tr { double t; int s; };
@@ -55,7 +56,7 @@ std::vector<int> reconstruct(const Json& sig, long n, double step) {
     std::stable_sort(trs.begin(), trs.end(), [](const Tr& a, const Tr& b) { return a.t < b.t; });
     std::size_t tp = 0;
     for (long i = 0; i < n; ++i) {
-        const double t = i * step;
+        const double t = start + static_cast<double>(i) * step;
         // a transition belongs to its nearest sample: a time a hair late must
         // not move it one sample on, nor swallow a one-sample pulse
         while (tp < trs.size() && trs[tp].t <= t + 0.5 * step) { cur = trs[tp].s; ++tp; }
@@ -80,6 +81,7 @@ io::WriteRecord gather(const Project& project, const std::string& record, const 
         }
     }
     const double step = rate > 0 ? 1.0 / rate : 0.0;
+    const double start = meta.getValue("time") != nullptr ? meta.getValue("time")->getDouble("start", 0.0) : 0.0;
 
     io::WriteRecord rec;
     rec.station = meta.getString("station", "");
@@ -133,7 +135,7 @@ io::WriteRecord gather(const Project& project, const std::string& record, const 
             const Json* sig = digital.getValue(name);
             io::WriteDigital d;
             d.name = name;
-            d.states = sig ? reconstruct(*sig, n, step) : std::vector<int>(n, 0);
+            d.states = sig ? reconstruct(*sig, n, step, start) : std::vector<int>(n, 0);
             if (meta_dig) {
                 if (const Json* e = meta_dig->getValue(name)) {
                     if (const Json* c = e->getValue("comtrade")) d.comtrade = *c;

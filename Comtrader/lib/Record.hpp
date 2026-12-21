@@ -23,13 +23,17 @@ using ctjson::Json;
 
 class Record {
 public:
-    // A COMTRADE record: its .cfg (the .dat beside it) or one .cff. The
-    // channels asked for are kept as a canonical store in `store_dir`; with
-    // none given, in a directory of the system's temporary one, removed with
-    // the Record. A record sampled at several rates is read one rate at a
+    // A record from its file: COMTRADE (its .cfg, the .dat beside it, or one
+    // .cff), a SEL .cev, an ATP .pl4, a CSV (.csv, .tsv) or a MATLAB .mat,
+    // each as the command reads it (io::CsvReader, io::MatReader say how).
+    // The channels are kept as a canonical store in `store_dir`; with none
+    // given, in a directory of the system's temporary one, removed with the
+    // Record. A COMTRADE sampled at several rates is read one rate at a
     // time: `rate` (from 1) says which, io::ComtradeReader::rateCount how
-    // many there are. Throws std::runtime_error on a file it cannot read.
-    static Record open(const std::string& file, const fs::path& store_dir = {}, int rate = 1);
+    // many there are. `sample_rate` (Hz) is for a CSV or a .mat with no time
+    // in it. Throws std::runtime_error on a file it cannot read.
+    static Record open(const std::string& file, const fs::path& store_dir = {}, int rate = 1,
+                       double sample_rate = 0.0);
 
     Record(Record&&) noexcept;
     Record& operator=(Record&&) noexcept;
@@ -56,7 +60,7 @@ private:
     Record() = default;
     Json meta_;
     fs::path dir_;
-    std::string cfg_, dat_;
+    std::string cfg_, dat_, pl4_;
     bool own_dir_ = false;
 };
 

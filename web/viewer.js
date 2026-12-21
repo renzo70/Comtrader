@@ -1358,7 +1358,7 @@
     for (const f of files) {
       const m = /^(.*)\.([^.]+)$/.exec(f.name);
       const ext = m ? m[2].toLowerCase() : '';
-      if (['cfg', 'cff', 'pl4', 'cev'].indexOf(ext) < 0) {
+      if (['cfg', 'cff', 'pl4', 'cev', 'csv', 'tsv', 'mat'].indexOf(ext) < 0) {
         if (['dat', 'hdr', 'inf'].indexOf(ext) < 0) said.push(f.name + ' is not a record');
         continue;
       }
