@@ -128,7 +128,14 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
     check(await until('/analyze \\(f2\\)/.test(document.getElementById("side").textContent)'), 'an analysis saved in the terminal shows in the open page');
     const texts = await b.json('Array.from(document.querySelectorAll("#side details pre")).map((p) => p.textContent)');
     const printed = execFileSync(ct, ['analyze', 'sel', '--k0', '0.8,-5'], { cwd: dir, encoding: 'utf8' });
-    check(texts.length === 1 && texts[0].trim() === printed.trim(), 'with the text the terminal prints: ' + texts.length);
+    // (when it differs, the first line that does, here and in the terminal)
+    const differs = (a, b) => {
+      const x = a.trim().split('\n'), y = b.trim().split('\n');
+      for (let i = 0; i < Math.max(x.length, y.length); i++) if (x[i] !== y[i]) return ': line ' + (i + 1) + '\n      page:     ' + x[i] + '\n      terminal: ' + y[i];
+      return '';
+    };
+    check(texts.length === 1 && texts[0].trim() === printed.trim(),
+          'with the text the terminal prints: ' + texts.length + (texts.length === 1 ? differs(texts[0], printed) : ''));
     let same = true;
     for (const r of rows.slice(0, 6)) {
       const ph = native['sel.' + r[0]];

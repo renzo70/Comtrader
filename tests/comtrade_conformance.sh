@@ -245,7 +245,8 @@ grep -q 'BINARY32' i32.cfg || fail "no BINARY32 in the .cfg"
 "$ct" export --cff a.cff --dat ascii > /dev/null || fail "an ASCII .cff"
 grep -q -- '--- file type: DAT ASCII ---' a.cff || fail "the ASCII .cff's DAT line"
 # a comma in the station's name: no comma in a COMTRADE field
-sed -i 's/"station":"ST"/"station":"S,T"/' .comtrader/signals/r/meta.json
+# (no sed -i: macOS's takes it otherwise)
+sed 's/"station":"ST"/"station":"S,T"/' .comtrader/signals/r/meta.json > meta.tmp && mv meta.tmp .comtrader/signals/r/meta.json
 "$ct" export --comtrade c > /dev/null 2> err.txt
 grep -q "warning: station 'S,T' written as 'S_T'" err.txt || fail "a comma not said: $(cat err.txt)"
 [ "$(head -n 1 c.cfg | tr -d '\r')" = "S_T,DEV,2013" ] || fail "a comma written: $(head -n 1 c.cfg)"
