@@ -56,16 +56,17 @@ Y tres niveles de "cosas":
 ## 3. Arquitectura: cintura estrecha
 
 ```
-LECTORES                     STORE CANÓNICO                       ESCRITORES
-ComtradeReader ─┐      signals/<rec>/<CH>.f32|.f64 (físico)   ┌─ ComtradeWriter
-Pl4Reader      ─┤      signals/<rec>/digital.json            ├─ CsvWriter
-CevReader      ─┼──▶   signals/<rec>/meta.json                ├─ MatWriter
-CsvReader      ─┤      + session.json (selección/alineación)  └─ Pl4Writer [fase futura]
-MatReader      ─┤
-PscadReader    ─┘
-                                   │
-                                   ▼
-                     Plot / Report (draw/) ─ consumidores del store
+LECTORES                        STORE CANÓNICO                       ESCRITORES
+ComtradeReader     ─┐      signals/<rec>/<CH>.f32|.f64 (físico)   ┌─ ComtradeWriter
+Pl4Reader          ─┤      signals/<rec>/digital.json            ├─ CsvWriter
+CevReader          ─┼──▶   signals/<rec>/meta.json                ├─ MatWriter
+CsvReader          ─┤      + session.json (selección/alineación)  └─ Pl4Writer [fase futura]
+MatReader          ─┤
+PscadReader        ─┤
+PowerFactoryReader ─┘
+                                       │
+                                       ▼
+                         Plot / Report (draw/) ─ consumidores del store
 ```
 
 - **Dos bibliotecas** (2026-12-21), ninguna dibuja ni tiene línea de comandos ni proyecto:
@@ -74,7 +75,7 @@ PscadReader    ─┘
     a muestra. Es lo que enlaza un fabricante que genera COMTRADE en su equipo, sin nada más de
     Comtrader.
   - `libcomtrader`: sobre la anterior, el store, los otros formatos que se leen en él (`.pl4`,
-    `.cev`, PSCAD, CSV, `.mat`; Dewetron más adelante), las mediciones y el análisis de fallas
+    `.cev`, PSCAD, PowerFactory, CSV, `.mat`; Dewetron más adelante), las mediciones y el análisis de fallas
     (`lib/Record`, `store/`, `measure/`). `Record::open` abre todos ellos: quien solo quiere
     las formas de onda (para reproducirlas con un DAC, por ejemplo) no pasa por la línea de
     comandos ni por un proyecto.
@@ -556,7 +557,7 @@ read-only y aceptan `--save` (§10).
 - `look [REC ... | FILE ...] [-o FILE.png] [--window a,b] [--digitals key|all|none|N] [--freq f0] [--each]`
   (2026-12-11; rehecho 2026-12-15): el primer vistazo, sin spec, para una persona y para un agente
   que mira la imagen.
-  - **Sobre el archivo, sin proyecto:** `look falla.cfg` (también .cff, .pl4, .cev, .inf de PSCAD, .csv, .mat) corre en un proyecto
+  - **Sobre el archivo, sin proyecto:** `look falla.cfg` (también .cff, .pl4, .cev, .inf de PSCAD, la exportación de PowerFactory, .csv, .mat) corre en un proyecto
     propio en un directorio temporal que se borra al terminar (`app/FileMode`); no deja nada salvo las
     páginas. Lo mismo `soe`, `events`, `timing`, `channels` sobre un archivo. Dentro de un proyecto,
     `look REC` como antes, y escribe el spec junto a la página (FILE.json) para empezar una propia.
@@ -707,9 +708,9 @@ read-only y aceptan `--save` (§10).
   ANAnn con el nombre de su ERAQnn, los Relay Word bits en orden MSB primero ("*" = sin uso),
   y los ajustes en `settings.txt`. fs = NFREQ × SAM/CYC_A; la hora del CEV es la del trigger
   (la fila ">"). `impedance --loop 1|2|0`: impedancia de secuencia Vk/Ik.
-- `open` de un CSV, de un `.mat` y de una corrida de PSCAD (2026-12-21): como el `.CEV`, se leen una vez a un store
-  (`io/Import`: columnas `.f32`, digital.json, meta.json; `source.format` = `"csv"`,
-  `"matlab"` o `"pscad"`).
+- `open` de un CSV, de un `.mat`, de una corrida de PSCAD y de la exportación de PowerFactory
+  (2026-12-21): como el `.CEV`, se leen una vez a un store (`io/Import`: columnas `.f32`,
+  digital.json, meta.json; `source.format` = `"csv"`, `"matlab"`, `"pscad"` o `"powerfactory"`).
   - **CSV** (`io/CsvReader`, `.csv`, `.tsv`): el separador (coma, punto y coma, tabulador,
     espacios) y la coma decimal salen de las últimas líneas: la combinación que deja más
     filas de números y, a igualdad, más columnas. Las líneas de texto sobre la tabla se
@@ -742,7 +743,7 @@ read-only y aceptan `--save` (§10).
     distinto de 0 los corría; ahora parte de `time.start`.
   - **Frecuencia**: ninguno de los dos la dice salvo que el archivo la traiga (f0 en un
     `.mat`); los comandos la miden como en un `.pl4`.
-  - `info` sobre un `.cev`, `.csv`, `.mat` o una corrida de PSCAD pasa por `app/FileMode` (los lee a un store);
+  - `info` sobre un `.cev`, `.csv`, `.mat`, una corrida de PSCAD o un `.txt` de PowerFactory pasa por `app/FileMode` (los lee a un store);
     sobre un `.cfg` o `.pl4` sigue leyendo el archivo directo.
   - **PSCAD** (`io/PscadReader`, 2026-12-21): el `.inf` nombra los canales, una línea
     `PGB(n) Output Desc="…" Group="…" Max=… Min=… Units="…"` por canal; los `.out` a su lado
@@ -755,6 +756,33 @@ read-only y aceptan `--save` (§10).
     `.inf` o por cualquier `.out`; un `.inf` sin líneas PGB (el de un COMTRADE) no es de
     PSCAD. En la página, un `.inf` junto a su `.cfg` es del COMTRADE. Formato tomado de la
     ayuda de PSCAD descrita en fuentes públicas; no se probó con archivos del programa.
+  - **PowerFactory** (`io/PowerFactoryReader`, 2026-12-21): la exportación de resultados de una
+    simulación (ElmRes por "Export results" o por Python), `.csv` (coma o punto y coma, coma
+    decimal) o `.txt` (tabulador). Se reconoce por la cabecera: una fila de objetos
+    (`Grid\G1.ElmSym`, o el nombre corto) sobre una fila de variables (`b:tnow in s`,
+    `m:u:A in kV`: letra, dos puntos, variable, " in " y la unidad); basta la de variables, en
+    la línea 1 o 2, con al menos dos. Se lee con el mismo lector de tablas del CSV
+    (`io/CsvTable`, `detail::readCsvTable`). Nombre del canal: OBJETO.variable, el objeto sin
+    ruta ni clase (`.ElmXxx`), la variable sin el prefijo `m:` y con `:` → `_` (`G1.speed`,
+    `Bus 1.u_A`); sin fila de objetos, la variable sola. La columna 0 es el tiempo (s, ms, us,
+    min, h). Un instante escrito dos veces (antes y después de un evento) guarda el segundo
+    valor (`source.instants_twice`); un tiempo que retrocede es error.
+  - **Paso variable**: una corrida RMS o EMT de paso variable no tiene una tasa. Primero se
+    prueba `uniformTime` con tolerancia según la resolución con que se imprimió el tiempo (seis
+    decimales: un paso de 10 ms con dos decimales de error no es otra tasa). Si no pasa, se
+    pone en una grilla del paso más usado (redondeado a cinco cifras, 1/entero si lo es),
+    desde el primer instante, interpolando linealmente entre los puntos de la simulación; un
+    digital mantiene su estado. `source.resampled` guarda el paso, las muestras del archivo y
+    cuántas no caían en la grilla, y `open` lo dice. Si el paso más usado es menos de la mitad
+    de los pasos, o la grilla tendría más de 4 veces las muestras, se rechaza pidiendo exportar
+    a paso constante (PowerFactory lo hace al exportar). Decisión: un registro de Comtrader
+    tiene una tasa; se interpola en vez de rechazar porque las exportaciones RMS comunes
+    corren la grilla tras cada evento (10,000, 10,005, 10,011667, 10,021667…).
+  - Formato verificado fuera del repositorio con exportaciones públicas en GitHub
+    (hallvar-h/TOPS, georgkordowich/diffpssi: 16 canales a 200 Hz sin interpolar;
+    Accacio/scripts_powerfactory: RMS puesto a 100 Hz, 1500 de 2601 muestras fuera de la
+    grilla, igual a `numpy.interp` en ~1e-6) y con las páginas de preguntas de DIgSILENT
+    sobre exportar y remuestrear resultados.
   - Probado en `tests/formats.cpp` con archivos que escribe la prueba como los escriben sus
     programas (planilla europea, fechas ISO, v4, v5 en los dos órdenes, v7, Simulink, la
     cabecera de un 7.3, un `.mat` cortado en cualquier punto), y fuera del repositorio
@@ -1132,7 +1160,7 @@ módulo (`comtrader_engine.js`, con el `.wasm` dentro; `web/build.js` lo escribe
   (`locate` responde "locate is not in the web build"). `plot` sí está (desde 2026-12-17,
   `draw/` sin bibliotecas): la misma figura que el nativo, byte a byte.
 - **Mismas respuestas que el nativo**: `tests/engine.js` corre el motor en node y compara el
-  JSON de `analyze`, `channels` y `soe` con el del comando nativo (COMTRADE, `.pl4`, `.cev`, CSV, PSCAD),
+  JSON de `analyze`, `channels` y `soe` con el del comando nativo (COMTRADE, `.pl4`, `.cev`, CSV, PSCAD, PowerFactory),
   a 1e-9.
 - **Compilar.** El nativo no necesita Emscripten: toma la página ya hecha de `web/dist/` y la
   lleva dentro del binario (como las fuentes). Rehacerla:

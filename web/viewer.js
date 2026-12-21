@@ -1364,7 +1364,7 @@
         continue;
       }
       if (ext === 'inf' && byName.has(m[1].toLowerCase() + '.cfg')) continue;
-      if (['cfg', 'cff', 'pl4', 'cev', 'csv', 'tsv', 'mat', 'inf'].indexOf(ext) < 0) {
+      if (['cfg', 'cff', 'pl4', 'cev', 'csv', 'tsv', 'txt', 'mat', 'inf'].indexOf(ext) < 0) {
         if (['dat', 'hdr'].indexOf(ext) < 0) said.push(f.name + ' is not a record');
         continue;
       }

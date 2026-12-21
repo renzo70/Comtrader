@@ -132,7 +132,7 @@
         // (nothing to open: the page is open)
       } else if (a === '--port') {
         i++;
-      } else if (/\.(cfg|cff|cev|pl4|inf|csv|tsv|mat)$/i.test(a)) {
+      } else if (/\.(cfg|cff|cev|pl4|inf|csv|tsv|txt|mat)$/i.test(a)) {
         return print('error: here a file is opened first: comtrader open ' + a, 'err');
       } else if (have.indexOf(a) >= 0) {
         names.push(a);
@@ -230,7 +230,7 @@
 
   // ------------------------------------------------------------- records dropped on the page
   const plainAlias = (name) => name.replace(/[.:, ]/g, '_');
-  const RECORD = ['cfg', 'cff', 'cev', 'pl4', 'csv', 'tsv', 'mat'];
+  const RECORD = ['cfg', 'cff', 'cev', 'pl4', 'csv', 'tsv', 'txt', 'mat'];
   const parts = (name) => { const m = /^(.*)\.([^.]+)$/.exec(name); return m ? [m[1], m[2].toLowerCase()] : [name, '']; };
   // A file of that name in the folder, in any case of its extension.
   const there = (base, ext) => ct.list(HOME).find((n) => { const [b, e] = parts(n); return b === base && e === ext; });
@@ -300,7 +300,7 @@
         if (!cfg) print(name + ' needs its .cfg (' + base + '.cfg): drop the two together', 'err');
         else if (written.indexOf(cfg) < 0 && !opened.has(cfg)) toOpen.push(cfg);
       } else {
-        print(name + ': not a record (.cfg with its .dat, .cff, .cev, .pl4, .inf with its .out, .csv, .mat); it is in the folder: ls', 'dim');
+        print(name + ': not a record (.cfg with its .dat, .cff, .cev, .pl4, .inf with its .out, a PowerFactory export, .csv, .mat); it is in the folder: ls', 'dim');
       }
     }
     for (const name of toOpen) {
@@ -411,7 +411,7 @@
     const width = Math.max(...tries.map((t) => t[0].length)) + 4;
     for (const [cmd, what] of tries) printParts(['  ', tryLink(cmd), ' '.repeat(width - cmd.length), h('span', 'dim', what)]);
     print('');
-    printParts(['Drop your own records here (.cfg with its .dat, .cff, .cev, .pl4, PSCAD .inf with its .out, .csv, .mat). ', tryLink('comtrader help'), ' lists every command.']);
+    printParts(['Drop your own records here (.cfg with its .dat, .cff, .cev, .pl4, PSCAD .inf with its .out, a PowerFactory export, .csv, .mat). ', tryLink('comtrader help'), ' lists every command.']);
     const inst = h('a', 'inst', 'Install');
     inst.href = 'https://github.com/renzo70/Comtrader#install';
     inst.target = '_blank';

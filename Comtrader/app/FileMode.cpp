@@ -15,6 +15,7 @@
 #include "app/Commands.hpp"
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
+#include "io/PowerFactoryReader.hpp"
 #include "io/PscadReader.hpp"
 
 #ifdef _WIN32
@@ -41,6 +42,7 @@ bool isRecordFile(const std::string& token) {
     std::string ext = fs::path(token).extension().string();
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if ((ext == ".inf" || ext == ".out") && io::PscadReader::matches(token)) return true;
+    if (ext == ".txt" && io::PowerFactoryReader::matches(token)) return true;
     if (ext != ".cfg" && ext != ".cff" && ext != ".pl4" && ext != ".cev" && ext != ".csv" && ext != ".tsv" && ext != ".mat") return false;
     std::error_code ec;
     return fs::is_regular_file(token, ec);

@@ -53,7 +53,9 @@ struct TimeBase {
     double start = 0.0;
     double rate = 0.0;
 };
-TimeBase uniformTime(const std::vector<double>& t, const std::string& what);
+// `tolerance`: how far from the line a time may be, in steps (half a step,
+// for times printed with fewer digits than a step needs).
+TimeBase uniformTime(const std::vector<double>& t, const std::string& what, double tolerance = 0.5);
 
 // Days since 1970-01-01 of a civil date, and the COMTRADE stamp of a time in
 // seconds since then: "dd/mm/yyyy,hh:mm:ss.ffffff". No time zone enters.

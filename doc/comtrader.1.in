@@ -29,6 +29,7 @@ files, a PSCAD run's output
 .RI ( .inf
 and its
 .IR .out ),
+PowerFactory's export of a simulation's results,
 tables of samples in text
 .RI ( .csv ,
 .IR .tsv )
@@ -145,6 +146,9 @@ PSCAD
 .RI ( .inf
 or one of its
 .IR .out ),
+PowerFactory's results export
+.RI ( .csv ,
+.IR .txt ),
 CSV
 .RI ( .csv ,
 .IR .tsv ),
@@ -183,6 +187,15 @@ becomes
 and holds them in the
 .I .out
 files beside it.
+PowerFactory's export is known by its header, a row of objects over a row of
+variables
+.RB ( "b:tnow in s" );
+a channel is named
+.IB OBJECT . variable\fR.
+A run with a variable step is put on its most used step, linearly between
+its points (a digital channel holds its state), and
+.B open
+says how many samples were off it.
 .TP
 .B select
 Materialize the chosen channels in the store.

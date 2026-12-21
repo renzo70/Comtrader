@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <fstream>
@@ -22,6 +23,7 @@
 #include "io/CevReader.hpp"
 #include "io/CsvReader.hpp"
 #include "io/MatReader.hpp"
+#include "io/PowerFactoryReader.hpp"
 #include "io/PscadReader.hpp"
 
 namespace commands {
@@ -337,6 +339,20 @@ int open(const Args& args) {
                 opened_path = file;
                 if (const double bad = meta.getValue("source")->getDouble("checksum_errors", 0.0); bad > 0)
                     std::cerr << "warning: " << file << ": " << bad << " lines fail their checksum\n";
+            } else if (io::PowerFactoryReader::matches(file)) {
+                // PowerFactory's results export: read once into a store
+                alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;
+                const fs::path record_dir = project->signalsDir() / alias;
+                fs::create_directories(record_dir);
+                meta = io::PowerFactoryReader::import(file, alias, record_dir);
+                entry.put("powerfactory", file);
+                opened_path = file;
+                if (const Json* r = meta.getValue("source")->getValue("resampled")) {
+                    char b[160];
+                    std::snprintf(b, sizeof b, "the simulation's steps put on a constant step of %g s (%g of %g samples were off it)",
+                                  r->getDouble("step", 0.0), r->getDouble("samples_off_grid", 0.0), r->getDouble("samples_in", 0.0));
+                    std::cerr << "note: " << file << ": " << b << '\n';
+                }
             } else if (io::CsvReader::matches(file)) {
                 // a table of samples in text: read once into a store
                 alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;
@@ -394,6 +410,9 @@ int open(const Args& args) {
                 entry.put("pl4", file);
                 opened_path = file;
             } else {
+                if (std::string ext = fs::path(file).extension().string(); ext == ".txt" || ext == ".TXT")
+                    throw std::runtime_error(file + ": not a record it reads (a .txt is read when it is PowerFactory's "
+                                                    "results export, its header a row of variables, b:tnow in s...)");
                 const RecordPaths paths = ComtradeReader::resolve(file);
                 alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(paths.stem).filename().string()) : as_alias;
                 meta = ComtradeReader::readMeta(file, alias);

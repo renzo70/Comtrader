@@ -23,6 +23,7 @@
 #include "draw/Deflate.hpp"
 #include "io/Import.hpp"
 #include "io/Inflate.hpp"
+#include "io/PowerFactoryReader.hpp"
 #include "io/PscadReader.hpp"
 #include "lib/Record.hpp"
 
@@ -162,7 +163,7 @@ static double firstEdge(const ctjson::Json& d, const std::string& name) {
 
 static std::string run(const std::string& cmd) {
     std::string out;
-    if (FILE* p = popen((cmd + " 2>&1").c_str(), "r")) {
+    if (FILE* p = popen(("( " + cmd + " ) 2>&1").c_str(), "r")) {
         char b[4096];
         std::size_t n;
         while ((n = fread(b, 1, sizeof b, p)) > 0) out.append(b, n);
@@ -405,6 +406,68 @@ int main(int argc, char** argv) {
             check(!io::PscadReader::matches((dir / "comtrade.inf").string()), "a COMTRADE .inf is not taken for PSCAD's");
         }
 
+        // ---- PowerFactory's results export
+        {
+            // an EMT run as it writes it: objects, variables, the samples
+            std::string s = "Study Cases\\Study Case\\All calculations.ElmRes,Grid\\Bus 1.ElmTerm,Grid\\Line 1.ElmLne,"
+                            "Grid\\Brk.ElmCoup\n\"b:tnow in s\",\"m:u:A in kV\",\"m:i:bus1:A in kA\",\"s:on_off\"\n";
+            char b[160];
+            for (int i = 0; i < kN; ++i) {
+                std::snprintf(b, sizeof b, "%.6f,%.6f,%.6f,%d\n", tAt(i), va[i], ia[i] / 1000, 1 - trip(tAt(i)));
+                s += b;
+            }
+            write(dir / "emt.csv", s);
+            check(io::PowerFactoryReader::matches((dir / "emt.csv").string()) && !io::PowerFactoryReader::matches((dir / "eu.csv").string()),
+                  "PowerFactory: its export told from another CSV");
+            comtrader::Record r = comtrader::Record::open((dir / "emt.csv").string());
+            const std::vector<std::string> names = r.analog();
+            std::vector<double> ka(ia.size());
+            for (std::size_t i = 0; i < ia.size(); ++i) ka[i] = ia[i] / 1000;
+            check(names == std::vector<std::string>{"Bus 1.u_A", "Line 1.i_bus1_A"} && r.sampleRate() == kFs &&
+                      r.column("Bus 1.u_A").unit == "kV" && maxDiff(r.column("Line 1.i_bus1_A").values, ka) < 1e-6 &&
+                      std::fabs(r.column("Bus 1.u_A").start - kT0) < 1e-12 &&
+                      std::fabs(firstEdge(r.digitals(), "Brk.on_off") - 0.03) < 1e-9 &&
+                      r.meta().getValue("source")->getValue("resampled") == nullptr,
+                  "PowerFactory EMT: OBJECT.variable, the unit after 'in', a breaker's state a digital, no resampling");
+
+            // an RMS run, in a computer that writes ';' and a decimal comma: the
+            // event at 1 s written twice, the steps after it off the grid
+            std::vector<double> tt2, x2;
+            for (int i = 0; i <= 100; ++i) tt2.push_back(i * 0.01);
+            tt2.push_back(1.0);                                     // the event, again
+            for (double t = 1.005; t < 2.0; t += 0.01) tt2.push_back(t);   // a grid of its own
+            std::string q = "All calculations;Load\n\"b:tnow in s\";\"m:P:bus1 in MW\"\n";
+            for (std::size_t i = 0; i < tt2.size(); ++i) {
+                const double x = i <= 100 ? 10.0 : 20.0 + tt2[i];   // a step at the event
+                std::snprintf(b, sizeof b, "%.6f;%.6f\n", tt2[i], x);
+                for (char* c = b; *c; ++c) if (*c == '.') *c = ',';
+                q += b;
+            }
+            write(dir / "rms.csv", q);
+            comtrader::Record m = comtrader::Record::open((dir / "rms.csv").string());
+            const store::Column p = m.column("Load.P_bus1");
+            const ctjson::Json* rs = m.meta().getValue("source")->getValue("resampled");
+            // on the grid of 10 ms: 1.01 s lies between 1.005 (21.005) and 1.015 (21.015)
+            check(m.sampleRate() == 100.0 && rs != nullptr && rs->getDouble("samples_off_grid") == 100 &&
+                      m.meta().getValue("source")->getDouble("instants_twice") == 1 && std::fabs(p.values[100] - 21.0) < 1e-4 &&
+                      std::fabs(p.values[101] - 21.01) < 1e-4 && std::fabs(p.values[99] - 10.0) < 1e-6,
+                  "PowerFactory RMS: the event's second value kept, the steps off the grid put on it (100 Hz)");
+
+            // tabs, a .txt, no row of objects
+            std::string tx = "b:tnow in ms\tc:fe in Hz\n";
+            for (int i = 0; i < 50; ++i) { std::snprintf(b, sizeof b, "%.3f\t%.4f\n", i * 2.0, 50 + 0.01 * i); tx += b; }
+            write(dir / "freq.txt", tx);
+            comtrader::Record f = comtrader::Record::open((dir / "freq.txt").string());
+            check(f.sampleRate() == 500.0 && f.analog() == std::vector<std::string>{"fe"} && f.column("fe").unit == "Hz",
+                  "PowerFactory .txt with tabs, the time in ms, no objects");
+
+            std::string v = "b:tnow in s,m:P in MW\n";
+            for (int i = 0; i < 60; ++i) { std::snprintf(b, sizeof b, "%.6f,1\n", 0.001 * i * i); v += b; }
+            write(dir / "vary.csv", v);
+            check(has(thrown([&] { comtrader::Record::open((dir / "vary.csv").string()); }), "export its results at a constant step"),
+                  "PowerFactory: steps that keep changing, refused with the remedy");
+        }
+
         // ---- the command
         if (argc >= 3) {
             const std::string c = std::string("\"") + argv[2] + "\"";
@@ -431,6 +494,13 @@ int main(int argc, char** argv) {
                   "open a .mat: what it passed over, said");
             const std::string p = run("cd \"" + dir.string() + "\" && " + c + " info Run.inf && " + c + " channels Run_01.out");
             check(has(p, "revision:          PSCAD") && has(p, "D TRIP"), "info and channels on a PSCAD run, no project");
+            const std::string pf = run("cd \"" + dir.string() + "\" && " + c + " open rms.csv && " + c + " channels freq.txt");
+            check(has(pf, "note: rms.csv: the simulation's steps put on a constant step of 0.01 s (100 of 202 samples were off it)") &&
+                      has(pf, "A fe"),
+                  "open a PowerFactory export: the steps put on a grid, said; channels on its .txt");
+            write(dir / "notes.txt", "some notes\n");
+            check(has(run("cd \"" + dir.string() + "\" && " + c + " open notes.txt"), "not a record it reads"),
+                  "open a .txt that is not PowerFactory's: said so");
             const std::string r = run("cd \"" + dir.string() + "\" && " + c + " open bare.csv --rate 0");
             check(has(r, "--rate takes the sampling rate in Hz"), "open --rate 0 refused");
         }

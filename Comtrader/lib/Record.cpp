@@ -10,6 +10,7 @@
 #include "io/CsvReader.hpp"
 #include "io/MatReader.hpp"
 #include "io/Pl4Reader.hpp"
+#include "io/PowerFactoryReader.hpp"
 #include "io/PscadReader.hpp"
 
 #ifdef _WIN32
@@ -62,6 +63,12 @@ Record Record::open(const std::string& file, const fs::path& store_dir, int rate
         fs::create_directories(r.dir_);
         const std::string stem = fs::path(file).stem().string();
         // the files read whole into the store at once
+        if (io::PowerFactoryReader::matches(file)) {
+            if (rate != 1) throw std::runtime_error(file + ": one sampling rate only (rate " + std::to_string(rate) + " asked)");
+            r.meta_ = io::PowerFactoryReader::import(file, stem, r.dir_);
+            writeMeta(r.dir_, r.meta_);
+            return r;
+        }
         if (io::PscadReader::matches(file)) {
             if (rate != 1) throw std::runtime_error(file + ": one sampling rate only (rate " + std::to_string(rate) + " asked)");
             r.meta_ = io::PscadReader::import(file, fs::path(io::PscadReader::index(file)).stem().string(), r.dir_);

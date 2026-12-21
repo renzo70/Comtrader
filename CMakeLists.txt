@@ -61,7 +61,8 @@ add_library(comtrader_lib STATIC
         Comtrader/io/CsvReader.cpp
         Comtrader/io/Inflate.cpp
         Comtrader/io/MatReader.cpp
-        Comtrader/io/PscadReader.cpp)
+        Comtrader/io/PscadReader.cpp
+        Comtrader/io/PowerFactoryReader.cpp)
 set_target_properties(comtrader_lib PROPERTIES OUTPUT_NAME comtrader EXPORT_NAME comtrader)
 target_link_libraries(comtrader_lib PUBLIC comtrade_format)
 
@@ -261,7 +262,7 @@ install(DIRECTORY Comtrader/core/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/comtra
 install(FILES Comtrader/io/ComtradeReader.hpp Comtrader/io/ComtradeWriter.hpp Comtrader/io/ComtradeStream.hpp
               Comtrader/io/Pl4Reader.hpp Comtrader/io/CevReader.hpp Comtrader/io/Import.hpp
               Comtrader/io/CsvReader.hpp Comtrader/io/MatReader.hpp Comtrader/io/Inflate.hpp
-              Comtrader/io/PscadReader.hpp
+              Comtrader/io/PscadReader.hpp Comtrader/io/PowerFactoryReader.hpp Comtrader/io/CsvTable.hpp
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/comtrader/io COMPONENT library EXCLUDE_FROM_ALL)
 foreach(part store lib measure)
     install(DIRECTORY Comtrader/${part}/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/comtrader/${part}

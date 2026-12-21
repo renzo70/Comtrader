@@ -99,6 +99,13 @@ function nativeJson(args, cwd) {
     put(path.join(tmp, 'run.inf'));
     put(path.join(tmp, 'run_01.out'));
     cases.push([['analyze', 'run.inf', '--json'], 'analyze on a PSCAD run']);
+    // and as PowerFactory exports it: objects, variables
+    const pf = 'All calculations,' + head.slice(1).map((d) => 'Grid\\' + d + '.ElmTerm').join(',') + '\n' +
+               head.map((d, k) => '"' + (k ? 'm:' + d + ' in kV' : 'b:tnow in s') + '"').join(',') + '\n' + lines.slice(1).join('\n') + '\n';
+    fs.writeFileSync(path.join(tmp, 'pf.csv'), pf);
+    put(path.join(tmp, 'pf.csv'));
+    cases.push([['channels', 'pf.csv', '--json'], 'channels of a PowerFactory export']);
+    cases.push([['soe', 'pf.csv', '--json'], 'soe on a PowerFactory export']);
   }
   ct.chdir('/in');
   for (const [args, what] of cases) {

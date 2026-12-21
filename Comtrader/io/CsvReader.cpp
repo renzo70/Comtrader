@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "io/CsvTable.hpp"
 #include "io/Import.hpp"
 
 namespace io {
@@ -140,11 +141,7 @@ bool boolean(const std::string& s, double& v) {
 
 // A date and time, 2024-03-01 12:00:00.000125 (or T between, Z after), or a
 // time of day, 12:00:00.000125.
-struct Stamp {
-    long day = 0;
-    double sod = 0;
-    bool dated = false;
-};
+using Stamp = detail::CsvStamp;
 
 bool clock(const std::string& s, double& sod) {
     int h = 0, m = 0;
@@ -274,8 +271,7 @@ bool CsvReader::matches(const std::string& path) {
     return ext == ".csv" || ext == ".tsv";
 }
 
-Json CsvReader::import(const std::string& path, const std::string& record, const fs::path& record_dir,
-                       double sample_rate) {
+detail::CsvTable detail::readCsvTable(const std::string& path) {
     const std::vector<std::string> all = splitLines(readText(path));
     std::vector<std::size_t> rows;  // the lines with something in them
     for (std::size_t i = 0; i < all.size(); ++i)
@@ -316,6 +312,13 @@ Json CsvReader::import(const std::string& path, const std::string& record, const
     }
     std::size_t last = rows.size();
     while (last > first && !dataLine(splitFields(all[rows[last - 1]], sep), dec)) --last;
+
+    detail::CsvTable tb;
+    for (std::size_t k = first >= 2 ? first - 2 : 0; k < first; ++k) {
+        std::vector<std::string> f = splitFields(all[rows[k]], sep);
+        if (f.size() == ncol) tb.above.push_back(std::move(f));
+        else tb.above.clear();
+    }
 
     // the header: the names, and a row of units under them
     std::vector<std::string> names(ncol), units(ncol);
@@ -381,7 +384,32 @@ Json CsvReader::import(const std::string& path, const std::string& record, const
             col[c].push_back(v);
         }
     }
-    const std::size_t n = last - first;
+    tb.sep = sep;
+    tb.dec = dec;
+    tb.ncol = ncol;
+    tb.first_line = rows[first];
+    tb.names = std::move(names);
+    tb.units = std::move(units);
+    tb.unnamed = std::move(unnamed);
+    tb.named = named;
+    tb.col = std::move(col);
+    tb.stamps = std::move(stamps);
+    tb.stamped = stamped;
+    return tb;
+}
+
+Json CsvReader::import(const std::string& path, const std::string& record, const fs::path& record_dir,
+                       double sample_rate) {
+    detail::CsvTable tb = detail::readCsvTable(path);
+    const char sep = tb.sep, dec = tb.dec;
+    const std::size_t ncol = tb.ncol;
+    std::vector<std::string>& names = tb.names;
+    const std::vector<std::string>& units = tb.units;
+    const std::vector<bool>& unnamed = tb.unnamed;
+    const bool named = tb.named, stamped = tb.stamped;
+    std::vector<std::vector<double>>& col = tb.col;
+    const std::vector<Stamp>& stamps = tb.stamps;
+    const std::size_t n = tb.rows();
 
     // the time column
     int tcol = -1;
@@ -405,7 +433,7 @@ Json CsvReader::import(const std::string& path, const std::string& record, const
     source.put("revision", "CSV");
     source.put("separator", sepName(sep));
     source.put("decimal", dec == ',' ? "comma" : "point");
-    source.put("header_lines", static_cast<double>(rows[first]));
+    source.put("header_lines", static_cast<double>(tb.first_line));
 
     if (tcol >= 0) {
         std::vector<double> t(n);

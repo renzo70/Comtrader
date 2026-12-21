@@ -7,6 +7,7 @@
 #include "app/Cli.hpp"
 #include "app/Commands.hpp"
 #include "app/FileMode.hpp"
+#include "io/PowerFactoryReader.hpp"
 #include "io/PscadReader.hpp"
 #include "core/Json.hpp"
 
@@ -47,7 +48,7 @@ const std::vector<CommandSpec>& catalog() {
          "comtrader init", true},
         {"status", "Show project state: records, alignment, selection, window",
          "comtrader status [--json]", true},
-        {"open", "Register a record: COMTRADE (.cfg + siblings, or one .cff), SEL .CEV, ATP .pl4, PSCAD .inf, CSV, MATLAB .mat, or a store",
+        {"open", "Register a record: COMTRADE (.cfg + siblings, or one .cff), SEL .CEV, ATP .pl4, PSCAD .inf, PowerFactory export, CSV, MATLAB .mat, or a store",
          "comtrader open FILE [--as ALIAS] [--rate HZ]", true},
         {"channels", "List a record's analog/digital channel catalog",
          "comtrader channels [REC] [analog|digital] [--json]", true},
@@ -242,7 +243,8 @@ int comtraderMain(int argc, char** argv) {
                 std::string ext = std::filesystem::path(argv[i]).extension().string();
                 for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                 if (ext == ".cev" || ext == ".csv" || ext == ".tsv" || ext == ".mat" ||
-                    ((ext == ".inf" || ext == ".out") && io::PscadReader::matches(argv[i])))
+                    ((ext == ".inf" || ext == ".out") && io::PscadReader::matches(argv[i])) ||
+                    (ext == ".txt" && io::PowerFactoryReader::matches(argv[i])))
                     on_file = &commands::info;
             }
         }

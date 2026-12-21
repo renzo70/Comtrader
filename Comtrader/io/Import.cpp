@@ -129,7 +129,7 @@ Json writeStore(ImportRecord r, const fs::path& record_dir) {
     return meta;
 }
 
-TimeBase uniformTime(const std::vector<double>& t, const std::string& what) {
+TimeBase uniformTime(const std::vector<double>& t, const std::string& what, double tolerance) {
     const std::size_t n = t.size();
     if (n < 2) throw std::runtime_error(what + ": one sample: no rate in it");
     for (std::size_t i = 0; i < n; ++i)
@@ -175,7 +175,7 @@ TimeBase uniformTime(const std::vector<double>& t, const std::string& what) {
     // ...and none drifting away from the line through them all
     const double a = tm - step * im;
     for (std::size_t i = 0; i < n; ++i)
-        if (std::abs(t[i] - (a + step * static_cast<double>(i))) > 0.5 * step) throw std::runtime_error(odd());
+        if (std::abs(t[i] - (a + step * static_cast<double>(i))) > tolerance * step) throw std::runtime_error(odd());
     double rate = 1.0 / step;
     // printed times give the rate to a few parts in a million: 3000, not 2999.9998
     if (const double r = std::round(rate); std::abs(rate - r) <= 1e-5 * rate) rate = r;
