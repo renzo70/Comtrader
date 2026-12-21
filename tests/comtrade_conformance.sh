@@ -234,3 +234,35 @@ one big 1999 BINARY 0,3
 grep -q 'opened g: .* 3 samples @ 1000 Hz' out.txt || fail "stamps past 2^31: $(cat out.txt)"
 cd ..
 echo "ok    empty non-critical fields, 1991's lines in later files, a short .dat, unsigned stamps"
+
+# ---- the writer: BINARY32, an ASCII .cff, fields without commas, a long record
+mkdir p8 && cd p8
+"$ct" open ../mb.cfg --as r > /dev/null
+"$ct" select r -a VA -d TRIP > /dev/null 2>&1
+if "$ct" export --comtrade x --rev 1999 --dat int32 > /dev/null 2>&1; then fail "BINARY32 written as 1999"; fi
+"$ct" export --comtrade i32 --dat int32 > /dev/null || fail "export int32"
+grep -q 'BINARY32' i32.cfg || fail "no BINARY32 in the .cfg"
+"$ct" export --cff a.cff --dat ascii > /dev/null || fail "an ASCII .cff"
+grep -q -- '--- file type: DAT ASCII ---' a.cff || fail "the ASCII .cff's DAT line"
+# a comma in the station's name: no comma in a COMTRADE field
+sed -i 's/"station":"ST"/"station":"S,T"/' .comtrader/signals/r/meta.json
+"$ct" export --comtrade c > /dev/null 2> err.txt
+grep -q "warning: station 'S,T' written as 'S_T'" err.txt || fail "a comma not said: $(cat err.txt)"
+[ "$(head -n 1 c.cfg | tr -d '\r')" = "S_T,DEV,2013" ] || fail "a comma written: $(head -n 1 c.cfg)"
+cd "$dir"
+for f in i32.cfg a.cff; do
+    mkdir "r_$f" && cd "r_$f"
+    "$ct" open "$dir/p8/$f" --as x > /dev/null || fail "$f read back"
+    [ "$(values x)" = "10 nan 30 40 " ] || fail "$f read back: $(values x)"
+    cd "$dir"
+done
+# 5000 s at 1 Hz: past what 32-bit microseconds hold, a time multiplier of 10
+mkdir p9 && cd p9
+one long 1999 ASCII 1,5000
+awk 'BEGIN { for (i = 0; i < 5000; i++) printf "%d,%d,%d,0\r\n", i + 1, i, i % 100 }' > long.dat
+"$ct" open long.cfg --as l > /dev/null && "$ct" select l -a VA -d TRIP > /dev/null 2>&1
+"$ct" export --comtrade o > /dev/null || fail "export of a long record"
+[ "$(tr -d '\r' < o.cfg | sed -n 11p)" = 10 ] || fail "time multiplier: $(sed -n 11p o.cfg)"
+if "$ct" export --comtrade o91 --rev 1991 > /dev/null 2>&1; then fail "1991 took a record past its stamps"; fi
+cd "$dir"
+echo "ok    the writer: BINARY32, an ASCII .cff, no commas in a field, a time multiplier"

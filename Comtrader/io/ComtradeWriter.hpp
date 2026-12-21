@@ -38,18 +38,21 @@ struct WriteRecord {
     std::vector<WriteDigital> digital;
 };
 
-// Write <prefix>.cfg and <prefix>.dat as C37.111 of record.revision says.
-// dat_format: "float32" (2013 only) | "int16" | "ascii". A missing value (NaN)
-// is written as the revision marks it. Throws on a revision or format the
-// standard does not have.
-// Returns the .cfg / .dat paths via out-params.
+// Write <prefix>.cfg and <prefix>.dat as C37.111 of record.revision says;
+// their paths come back in cfg_out and dat_out. dat_format: "float32",
+// "int32" (2013 only) | "int16" | "ascii". A missing value (NaN) is written
+// as the revision marks it. A text field loses its commas, and in 2013 what
+// passes its length; each change goes to `notes`. A record past 71 minutes
+// gets a time multiplier. Throws on a revision or format the standard does
+// not have.
 void writeComtrade(const std::string& prefix, const WriteRecord& record,
-                   const std::string& dat_format, std::string& cfg_out, std::string& dat_out);
+                   const std::string& dat_format, std::string& cfg_out, std::string& dat_out,
+                   std::vector<std::string>* notes = nullptr);
 
-// Write one C37.111-2013 combined file (.cff): CFG, INF, HDR and the samples
-// in binary (float32 or int16), in that order. `hdr` is free text.
+// Write one C37.111-2013 combined file (.cff): CFG, INF, HDR and DAT, in
+// that order; the samples in any of the four types. `hdr` is free text.
 void writeCff(const std::string& path, const WriteRecord& record, const std::string& dat_format,
-              const std::string& hdr);
+              const std::string& hdr, std::vector<std::string>* notes = nullptr);
 
 }  // namespace io
 

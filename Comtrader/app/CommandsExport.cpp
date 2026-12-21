@@ -191,7 +191,9 @@ int exportCmd(const Args& args) {
             const std::string dat = args.value("--dat", rev == "2013" ? "float32" : "int16");
             const io::WriteRecord rec = gather(*project, record, meta, rev, args.value("--freq", ""));
             std::string cfg_out, dat_out;
-            io::writeComtrade(prefix, rec, dat, cfg_out, dat_out);
+            std::vector<std::string> notes;
+            io::writeComtrade(prefix, rec, dat, cfg_out, dat_out, &notes);
+            for (const std::string& n : notes) std::cerr << "warning: " << n << '\n';
             Json response = cli::ok();
             response.put("cfg", cfg_out);
             response.put("dat", dat_out);
@@ -213,7 +215,9 @@ int exportCmd(const Args& args) {
                 if (!in.is_open()) return cli::emit(cli::fail("cannot read " + h, "export"), json);
                 hdr.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             }
-            io::writeCff(file, rec, dat, hdr);
+            std::vector<std::string> notes;
+            io::writeCff(file, rec, dat, hdr, &notes);
+            for (const std::string& n : notes) std::cerr << "warning: " << n << '\n';
             Json response = cli::ok();
             response.put("cff", file);
             response.put("analog", static_cast<double>(rec.analog.size()));

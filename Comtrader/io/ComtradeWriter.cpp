@@ -15,8 +15,8 @@ namespace {
 struct Scale {
     double a = 1.0;
     double b = 0.0;
-    long rmin = 0;
-    long rmax = 0;
+    long long rmin = 0;
+    long long rmax = 0;
 };
 
 // the least and the greatest value, missing ones (NaN) left out
@@ -52,23 +52,37 @@ void put(std::ofstream& out, T value) {
 }  // namespace
 
 void writeComtrade(const std::string& prefix, const WriteRecord& record,
-                   const std::string& dat_format, std::string& cfg_out, std::string& dat_out) {
+                   const std::string& dat_format, std::string& cfg_out, std::string& dat_out,
+                   std::vector<std::string>* notes) {
     const bool is_float = dat_format == "float32";
     const bool is_ascii = dat_format == "ascii";
     const bool is_int16 = dat_format == "int16";
-    if (!is_float && !is_ascii && !is_int16) {
-        throw std::runtime_error("dat format must be float32, int16 or ascii");
+    const bool is_int32 = dat_format == "int32";
+    if (!is_float && !is_ascii && !is_int16 && !is_int32) {
+        throw std::runtime_error("dat format must be float32, int32, int16 or ascii");
     }
     const std::string& rev = record.revision;
     if (rev != "1991" && rev != "1999" && rev != "2013") {
         throw std::runtime_error("COMTRADE revision must be 1991, 1999 or 2013, not '" + rev + "'");
     }
-    if (is_float && rev != "2013") {
-        throw std::runtime_error("FLOAT32 samples are C37.111-2013's: with --rev " + rev
-                                 + ", --dat int16 or ascii");
+    if ((is_float || is_int32) && rev != "2013") {
+        throw std::runtime_error(std::string(is_float ? "FLOAT32" : "BINARY32") + " samples are C37.111-2013's: with --rev "
+                                 + rev + ", --dat int16 or ascii");
     }
     const bool r1991 = rev == "1991";
+    // the largest integer a sample may be: -limit - 1 marks a missing one
+    const double limit = is_int32 ? 2147483647.0 : 32767.0;
+    auto note = [&](const std::string& n) { if (notes) notes->push_back(n); };
 
+    // A text field as C37.111 lets it be: no comma (the separator) and no
+    // line end, and in 2013 no longer than its field
+    auto field = [&](const std::string& text, std::size_t max, const std::string& what) {
+        std::string out;
+        for (char c : text) out += c == ',' ? '_' : (c == '\r' || c == '\n') ? ' ' : c;
+        if (rev == "2013" && out.size() > max) out.resize(max);
+        if (out != text) note(what + " '" + text + "' written as '" + out + "'");
+        return out;
+    };
     const std::size_t A = record.analog.size();
     const std::size_t D = record.digital.size();
     const long N = record.samples;
@@ -82,8 +96,8 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
         Scale s;
         if (is_float) {
             s.a = 1.0; s.b = 0.0;
-            s.rmin = static_cast<long>(std::floor(mn));
-            s.rmax = static_cast<long>(std::ceil(mx));
+            s.rmin = static_cast<long long>(std::floor(std::max(mn, -1e15)));
+            s.rmax = static_cast<long long>(std::ceil(std::min(mx, 1e15)));
         } else {
             const Json& c = record.analog[k].comtrade;
             // a raw channel keeps its a,b (an exact round trip) where its
@@ -92,7 +106,7 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
             // the store's float32 rounding.
             const double a = c.getDouble("a", 0.0), b = c.getDouble("b", 0.0);
             bool fits = c.getValue("a") != nullptr && a != 0.0
-                        && std::abs((mn - b) / a) <= 32767.0 && std::abs((mx - b) / a) <= 32767.0;
+                        && std::abs((mn - b) / a) <= limit && std::abs((mx - b) / a) <= limit;
             for (std::size_t i = 0; fits && i < record.analog[k].values.size(); ++i) {
                 const double v = record.analog[k].values[i];
                 if (std::isnan(v)) continue;
@@ -104,11 +118,11 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
                 s.b = b;
             } else {                            // derived: quantize over the range
                 const double range = mx - mn;
-                s.a = range > 0 ? range / 65534.0 : 1.0;
+                s.a = range > 0 ? range / (2.0 * (limit - 1.0)) : 1.0;
                 s.b = (mx + mn) / 2.0;
             }
-            s.rmin = std::lround((mn - s.b) / s.a);
-            s.rmax = std::lround((mx - s.b) / s.a);
+            s.rmin = std::llround((mn - s.b) / s.a);
+            s.rmax = std::llround((mx - s.b) / s.a);
         }
         scales[k] = s;
     }
@@ -122,7 +136,7 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
     // a and b scale every int16 sample: 6 digits would move the values
     cfg.precision(12);
     // 1991 has no revision year on its first line
-    cfg << record.station << "," << record.device;
+    cfg << field(record.station, 64, "station") << "," << field(record.device, 64, "device");
     if (!r1991) cfg << "," << record.revision;
     cfg << EOL;
     cfg << (A + D) << "," << A << "A," << D << "D" << EOL;
@@ -130,9 +144,9 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
         const WriteChannel& ch = record.analog[k];
         const Json& c = ch.comtrade;
         const Scale& s = scales[k];
-        cfg << (k + 1) << "," << ch.name << ","
-            << c.getString("ph", "") << "," << c.getString("ccbm", "") << ","
-            << (ch.unit.empty() ? c.getString("uu", "") : ch.unit) << ","
+        cfg << (k + 1) << "," << field(ch.name, 64, "channel") << ","
+            << field(c.getString("ph", ""), 2, "phase") << "," << field(c.getString("ccbm", ""), 64, "ccbm") << ","
+            << field(ch.unit.empty() ? c.getString("uu", "") : ch.unit, 32, "unit") << ","
             << s.a << "," << s.b << "," << c.getDouble("skew", 0.0) << ","
             << s.rmin << "," << s.rmax;
         // the ratio and P/S are from 1999 on; a source without them, 1:1, P
@@ -145,8 +159,9 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
     for (std::size_t k = 0; k < D; ++k) {
         const WriteDigital& d = record.digital[k];
         const Json& c = d.comtrade;
-        cfg << (k + 1) << "," << d.name << ",";  // Dn counts the status channels from 1
-        if (!r1991) cfg << c.getString("ph", "") << "," << c.getString("ccbm", "") << ",";  // from 1999
+        cfg << (k + 1) << "," << field(d.name, 64, "channel") << ",";  // Dn counts the status channels from 1
+        if (!r1991)  // from 1999
+            cfg << field(c.getString("ph", ""), 2, "phase") << "," << field(c.getString("ccbm", ""), 64, "ccbm") << ",";
         cfg << static_cast<int>(c.getDouble("y", 0.0)) << EOL;
     }
     // the rates to a float's 7 digits: a .pl4 step of 1e-5 in float32 is not
@@ -162,8 +177,16 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
     const std::string trigger = record.trigger.empty() ? first : record.trigger;
     cfg << (r1991 ? date1991(first) : first) << EOL;
     cfg << (r1991 ? date1991(trigger) : trigger) << EOL;
-    cfg << (is_ascii ? "ASCII" : is_float ? "FLOAT32" : "BINARY") << EOL;
-    if (!r1991) cfg << 1 << EOL;  // timemult, from 1999 on
+    cfg << (is_ascii ? "ASCII" : is_float ? "FLOAT32" : is_int32 ? "BINARY32" : "BINARY") << EOL;
+    // A stamp counts microseconds times timemult in 32 bits: a record past
+    // 71 minutes needs a multiplier, the least power of ten that fits it
+    double timemult = 1.0;
+    const double last_us = N > 1 ? (N - 1) * step * 1e6 : 0.0;
+    while (last_us / timemult > 4294967294.0) timemult *= 10.0;
+    if (timemult > 1.0 && r1991)
+        throw std::runtime_error("the record lasts " + std::to_string(last_us * 1e-6)
+                                 + " s: 1991's time stamps, with no multiplier, end at 4294 s; --rev 1999 or 2013");
+    if (!r1991) cfg << timemult << EOL;  // timemult, from 1999 on
     if (record.revision == "2013") {
         // time_code,local_code: the stamps' offset from UTC, the source's
         // where it gave them (a 2013 record), else 0; tmq_code,leapsec:
@@ -181,14 +204,14 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
         std::ofstream dat(dat_out, std::ios::binary);
         if (!dat.is_open()) throw std::runtime_error("cannot write " + dat_out);
         for (long i = 0; i < N; ++i) {
-            const long t_us = std::lround(i * step * 1e6);
-            dat << (i + 1) << "," << t_us;
+            const long long stamp = std::llround(i * step * 1e6 / timemult);
+            dat << (i + 1) << "," << stamp;
             for (std::size_t k = 0; k < A; ++k) {
                 const double v = static_cast<std::size_t>(i) < record.analog[k].values.size()
                                      ? record.analog[k].values[i] : 0.0;
                 // a missing value: an empty field, 99999 in 1991
                 if (std::isnan(v)) dat << (r1991 ? ",99999" : ",");
-                else dat << "," << std::lround((v - scales[k].b) / scales[k].a);
+                else dat << "," << std::llround((v - scales[k].b) / scales[k].a);
             }
             for (std::size_t k = 0; k < D; ++k) {
                 const int st = static_cast<std::size_t>(i) < record.digital[k].states.size()
@@ -204,18 +227,19 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
     if (!dat.is_open()) throw std::runtime_error("cannot write " + dat_out);
     for (long i = 0; i < N; ++i) {
         put<uint32_t>(dat, static_cast<uint32_t>(i + 1));
-        put<uint32_t>(dat, static_cast<uint32_t>(std::lround(i * step * 1e6)));
+        put<uint32_t>(dat, static_cast<uint32_t>(std::llround(i * step * 1e6 / timemult)));
         for (std::size_t k = 0; k < A; ++k) {
             const double v = static_cast<std::size_t>(i) < record.analog[k].values.size()
                                  ? record.analog[k].values[i] : 0.0;
             if (is_float) {
                 put<float>(dat, static_cast<float>(v));
-            } else if (std::isnan(v)) {
-                put<int16_t>(dat, static_cast<int16_t>(-32768));  // 0x8000: missing
+            } else if (std::isnan(v)) {  // missing: 0x8000, 0x80000000
+                if (is_int32) put<int32_t>(dat, std::numeric_limits<int32_t>::min());
+                else put<int16_t>(dat, static_cast<int16_t>(-32768));
             } else {
-                long raw = std::lround((v - scales[k].b) / scales[k].a);
-                raw = std::max<long>(-32767, std::min<long>(32767, raw));
-                put<int16_t>(dat, static_cast<int16_t>(raw));
+                const double r = std::max(-limit, std::min(limit, std::round((v - scales[k].b) / scales[k].a)));
+                if (is_int32) put<int32_t>(dat, static_cast<int32_t>(r));
+                else put<int16_t>(dat, static_cast<int16_t>(r));
             }
         }
         for (std::size_t w = 0; w < words; ++w) {
@@ -233,13 +257,12 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
 }
 
 void writeCff(const std::string& path, const WriteRecord& record, const std::string& dat_format,
-              const std::string& hdr) {
-    if (dat_format == "ascii") throw std::runtime_error("a .cff here carries binary samples: --dat float32 or int16");
+              const std::string& hdr, std::vector<std::string>* notes) {
     WriteRecord rec = record;
     rec.revision = "2013";  // CFF exists from C37.111-2013 on
     const std::string tmp = path + ".part";
     std::string cfg_path, dat_path;
-    writeComtrade(tmp, rec, dat_format, cfg_path, dat_path);
+    writeComtrade(tmp, rec, dat_format, cfg_path, dat_path, notes);
     auto slurp = [](const std::string& p) {
         std::ifstream in(p, std::ios::binary);
         return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -262,8 +285,13 @@ void writeCff(const std::string& path, const WriteRecord& record, const std::str
         }
         if (!line.empty()) out << line << EOL;
     }
-    out << "--- file type: DAT " << (dat_format == "float32" ? "FLOAT32" : "BINARY") << ": "
-        << dat.size() << " ---" << EOL;
+    // an ASCII DAT is text to the end; a binary one says its bytes
+    if (dat_format == "ascii")
+        out << "--- file type: DAT ASCII ---" << EOL;
+    else
+        out << "--- file type: DAT "
+            << (dat_format == "float32" ? "FLOAT32" : dat_format == "int32" ? "BINARY32" : "BINARY") << ": "
+            << dat.size() << " ---" << EOL;
     out.write(dat.data(), static_cast<std::streamsize>(dat.size()));
 }
 

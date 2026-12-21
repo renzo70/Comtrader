@@ -1165,7 +1165,16 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   valores son múltiplos enteros de `a` que caben en 16 bits; si no (un canal leído de FLOAT32,
   con `a = 1`), se cuantiza sobre su rango, como una derivada.
 - **Faltantes (NaN)** se escriben como la revisión los marca: campo vacío en ASCII (1999, 2013),
-  `99999` en ASCII de 1991, `0x8000` en BINARY; en FLOAT32, NaN.
+  `99999` en ASCII de 1991, `0x8000` en BINARY, `0x80000000` en BINARY32; en FLOAT32, NaN.
+- **Los cuatro tipos de `.dat`** (2026-12-21): `--dat float32|int32|int16|ascii`; FLOAT32 y
+  BINARY32 solo en 2013. Un `.cff` lleva cualquiera de los cuatro (`DAT ASCII` sin cuenta de
+  bytes).
+- **Campos de texto:** sin comas (el separador; se cambian por `_`) ni fines de línea, y en 2013
+  no más largos que su campo (64 en estación, equipo, canal y `ccbm`; 2 en fase; 32 en unidad).
+  Cada cambio se avisa.
+- **Registros largos:** una estampa cuenta microsegundos por `timemult` en 32 bits; pasados 71
+  minutos se escribe el menor multiplicador potencia de diez que alcanza. 1991 no tiene
+  multiplicador: un registro así se rechaza con `--rev 1991`.
 - **Nombres de un store en COMTRADE:** el canal conserva su nombre del store, así que
   se llama igual en el store, en el COMTRADE y en Comtrader (`M.a.v` → `r.M.a.v`). Los campos
   propios de COMTRADE llevan lo demás: `ch_id` = el nombre (`M.a.v`), `ph` = la fase (`A`),
