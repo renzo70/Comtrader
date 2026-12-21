@@ -52,6 +52,8 @@ written directly, the fonts read from their own bytes and embedded as
 subsets (the text stays text), the anti-aliased rasterizer and the
 compression the PNG needs. There is no plotting or drawing library, no
 font library, no JSON library, no numerical library and no Boost.
+So it builds wherever a C++20 compiler does: Linux, macOS and Windows,
+checked on each push, and the same code runs in the browser as WebAssembly.
 
 **Output that leaves the project.** COMTRADE records (2013 or 1999, float32
 or int16) for relay test sets and other tools, CSV, and figures for a paper
