@@ -976,8 +976,25 @@ módulo (`comtrader_engine.js`, con el `.wasm` dentro; `web/build.js` lo escribe
 - **Compilar.** El nativo no necesita Emscripten: toma la página ya hecha de `web/dist/` y la
   lleva dentro del binario (como las fuentes). Rehacerla:
   `emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release && cmake --build build-wasm`,
-  y luego compilar el nativo otra vez. `ctest` en `build-wasm` corre `engine` y `viewer`
-  (este abre la página en un Firefox sin ventana, `tests/web/bidi.js`, y la maneja).
+  y luego compilar el nativo otra vez. `ctest` en `build-wasm` corre `engine`, `viewer` y `demo`
+  (abren la página en un Firefox sin ventana, `tests/web/bidi.js`, y la manejan).
+- **[hecho 2026-12-21] El demostrador: una terminal junto al visor.** `web/build.js --demo` arma
+  `build-wasm/demo/index.html` (no va en el repositorio: es lo que se publica) con
+  `web/demo.html`, `web/demo.css`, `web/terminal.js`, el mismo visor y el registro de
+  `examples/1-comtrade` dentro. Al abrir, la terminal muestra `comtrader init` y `comtrader open
+  sel421_ag_fault.cfg --as sel` corridos, y comandos para probar con un clic. Lo escrito corre en
+  el motor (`ct_run`) sobre el proyecto en memoria; la terminal parte la línea como un shell
+  (comillas, `\`), con historial, Tab y Ctrl-C, y solo corre `comtrader` (más `ls` y `clear`).
+  Después de cada comando compara los archivos del proyecto (tamaño y hora): si cambiaron, el
+  visor lo lee otra vez (`comtraderViewer.follow`), como sigue un proyecto con `view`. `view
+  [REC...]` dice qué registros muestra el visor (y `--spec`). Lo que un comando escribe fuera
+  de `.comtrader/` (un PDF, un COMTRADE) aparece como enlace para descargar. Un registro soltado en
+  la página se escribe en el directorio y la terminal corre, a la vista, `open` y `view`.
+  `tests/demo.js` compara el texto de `phasor`, `soe --summary` y `analyze` con el del nativo.
+- **[abierto]** En la página, `phasor`, `export`, `samples` y otros no piden `select` después de
+  `open`: el visor ya guardó todos los canales en el proyecto. En una terminal sí lo piden
+  (`impedance`, `soe` y `report` no). Por eso los comandos que el demostrador sugiere son de los
+  que funcionan igual en los dos.
 
 ### 14.3 En vivo: el anillo de OpenHIL (BORRADOR v1)
 

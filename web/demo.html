@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The demonstrator: a terminal with comtrader beside its viewer, both in
+     this page. Nothing is loaded from anywhere and nothing is sent anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:">
+<meta name="description" content="Comtrader reads, measures and plots COMTRADE records from the command line, for you and for your agent. Try it here, in the page.">
+<title>Comtrader: COMTRADE records from the command line</title>
+<link rel="icon" href="data:,">
+<style>/*{{css}}*/</style>
+<style>/*{{demo-css}}*/</style>
+</head>
+<body class="viz-root embed demo">
+<header id="site">
+  <span id="site-name">Comtrader</span>
+  <span id="site-tag">COMTRADE records from the command line, for you and for your agent</span>
+  <span class="grow"></span>
+  <a href="https://github.com/renzo70/Comtrader#install" target="_blank" rel="noopener">Install</a>
+  <a href="https://github.com/renzo70/Comtrader" target="_blank" rel="noopener">Source</a>
+</header>
+<div id="row">
+  <section id="term" aria-label="A terminal with comtrader">
+    <div class="hd">comtrader, running in this page: your files stay here</div>
+    <div id="t-scroll">
+      <div id="t-log" role="log" aria-live="polite"></div>
+      <div id="t-line" hidden><span class="pr">~ $ </span><input id="t-in" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Command" placeholder="comtrader help"></div>
+    </div>
+  </section>
+  <div id="pane">
+<!--{{viewer-body}}-->
+  </div>
+</div>
+<script>/*{{engine-module}}*/</script>
+<script>/*{{engine}}*/</script>
+<script>/*{{viewer}}*/</script>
+<script>/*{{example}}*/</script>
+<script>/*{{terminal}}*/</script>
+</body>
+</html>

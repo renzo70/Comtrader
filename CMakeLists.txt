@@ -145,6 +145,22 @@ if(EMSCRIPTEN)
         COMMENT "Putting the page together")
     add_custom_target(comtrader_page ALL DEPENDS ${VIEWER_PAGE})
 
+    # The demonstrator: a terminal with comtrader beside the same viewer, the
+    # record of examples/1-comtrade open in it. Built here, not kept in the
+    # repository: it is what is published as a web page.
+    set(DEMO_PAGE ${CMAKE_BINARY_DIR}/demo/index.html)
+    set(DEMO_EXAMPLE ${CMAKE_SOURCE_DIR}/examples/1-comtrade)
+    add_custom_command(
+        OUTPUT ${DEMO_PAGE}
+        COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/web/build.js --demo
+                $<TARGET_FILE:comtrader_engine> ${DEMO_PAGE}
+        DEPENDS comtrader_engine ${CMAKE_SOURCE_DIR}/web/build.js ${CMAKE_SOURCE_DIR}/web/viewer.html
+                ${CMAKE_SOURCE_DIR}/web/viewer.css ${CMAKE_SOURCE_DIR}/web/viewer.js ${CMAKE_SOURCE_DIR}/web/engine.js
+                ${CMAKE_SOURCE_DIR}/web/demo.html ${CMAKE_SOURCE_DIR}/web/demo.css ${CMAKE_SOURCE_DIR}/web/terminal.js
+                ${DEMO_EXAMPLE}/sel421_ag_fault.cfg ${DEMO_EXAMPLE}/sel421_ag_fault.dat
+        COMMENT "Putting the demonstrator together")
+    add_custom_target(comtrader_demo ALL DEPENDS ${DEMO_PAGE})
+
     # Its tests run against the native command (the same answers, and the
     # one that serves the page): -DCOMTRADER_NATIVE=path/to/comtrader, by
     # default the one in build/. The page's needs a Firefox.
@@ -160,6 +176,9 @@ if(EMSCRIPTEN)
             add_test(NAME viewer COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/tests/viewer.js
                      ${VIEWER_PAGE} ${COMTRADER_NATIVE} ${CMAKE_SOURCE_DIR}/examples ${NATIVE_DIR}/test_ring_writer)
             set_tests_properties(viewer PROPERTIES ENVIRONMENT "FIREFOX=${FIREFOX}" TIMEOUT 300)
+            add_test(NAME demo COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/tests/demo.js
+                     ${DEMO_PAGE} ${COMTRADER_NATIVE} ${CMAKE_SOURCE_DIR}/examples)
+            set_tests_properties(demo PROPERTIES ENVIRONMENT "FIREFOX=${FIREFOX}" TIMEOUT 300)
         endif()
     endif()
     return()

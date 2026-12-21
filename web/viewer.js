@@ -83,6 +83,7 @@
     phasors: null,     // {t, ref, values} of the cycle to cursor A
     dirty: true,
     nextIn: 1,
+    dropTo: null,      // a page that holds the viewer and takes the files dropped on it (the demonstrator's terminal)
   };
 
   function status(text, bad) {
@@ -2133,7 +2134,8 @@
     wirePlot();
     $('b-open').addEventListener('click', () => $('f-open').click());
     $('b-open2').addEventListener('click', () => $('f-open').click());
-    $('f-open').addEventListener('change', (e) => { openFiles(e.target.files).catch((err) => status(err.message, true)); e.target.value = ''; });
+    const take = (files) => (S.dropTo ? Promise.resolve(S.dropTo(Array.from(files))) : openFiles(files)).catch((err) => status(err.message, true));
+    $('f-open').addEventListener('change', (e) => { take(e.target.files); e.target.value = ''; });
     $('tabs').addEventListener('keydown', tabKey);
     $('b-fit').addEventListener('click', showAll);
     $('b-fault').addEventListener('click', showFault);
@@ -2162,7 +2164,7 @@
       depth = 0;
       document.body.classList.remove('over');
       if (S.served && S.served.mode !== 'files') return;
-      if (e.dataTransfer && e.dataTransfer.files) openFiles(e.dataTransfer.files).catch((err) => status(err.message, true));
+      if (e.dataTransfer && e.dataTransfer.files) take(e.dataTransfer.files);
     });
     status('starting…');
     S.ct = await Comtrader.create(ComtraderEngine);
@@ -2176,6 +2178,10 @@
   }
 
   // what a test, or a curious reader with the console open, may look at
-  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setLayout, tabTo, goTo, showSignal, hasSignal };
-  boot().catch((e) => { status(e && e.message ? e.message : String(e), true); document.body.dataset.ready = 'failed'; });
+  // A page that holds the viewer and changes the project in the engine (the
+  // demonstrator's terminal) has it read again with follow(show): the
+  // records named in show, or as `comtrader view` chooses.
+  const follow = (show) => loadServed({ mode: 'project', show: show || [] });
+  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setLayout, tabTo, goTo, showSignal, hasSignal, follow };
+  window.comtraderViewer.ready = boot().catch((e) => { status(e && e.message ? e.message : String(e), true); document.body.dataset.ready = 'failed'; });
 })();

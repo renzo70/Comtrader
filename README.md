@@ -201,7 +201,7 @@ needs [Emscripten](https://emscripten.org) (and node, which comes with it):
 
 ```
 emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release
-cmake --build build-wasm            # web/dist/comtrader.html
+cmake --build build-wasm            # web/dist/comtrader.html, and the demonstrator: build-wasm/demo/index.html
 cmake --build build                 # the program, with the new page
 ```
 

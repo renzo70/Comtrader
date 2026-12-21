@@ -3,29 +3,52 @@
 // viewer.html with its styles, the engine (the WebAssembly inside it), its
 // wrapper and the viewer written into it. The file opens from the disk, with
 // no server, and is what `comtrader view` serves.
+//
+//     node web/build.js --demo build-wasm/comtrader_engine.js OUT.html
+// The demonstrator: demo.html, a terminal with comtrader beside the same
+// viewer, and the record of examples/1-comtrade open in it.
 'use strict';
 const fs = require('fs');
 const path = require('path');
 
-const [engine, out] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const demo = argv[0] === '--demo';
+const [engine, out] = demo ? argv.slice(1) : argv;
 if (!engine || !out) {
-  console.error('usage: node web/build.js ENGINE.js OUT.html');
+  console.error('usage: node web/build.js [--demo] ENGINE.js OUT.html');
   process.exit(2);
 }
 const here = __dirname;
 const read = (f) => fs.readFileSync(f, 'utf8');
 // a script written into a page must not hold the tag that ends it
 const script = (text) => text.replace(/<\/(script)/gi, '<\\/$1');
+const viewer = read(path.join(here, 'viewer.html'));
 const parts = {
   'css': read(path.join(here, 'viewer.css')),
   'engine-module': script(read(engine)),
   'engine': script(read(path.join(here, 'engine.js'))),
   'viewer': script(read(path.join(here, 'viewer.js'))),
 };
-let html = read(path.join(here, 'viewer.html'));
+let html = viewer;
+if (demo) {
+  // the viewer's own markup, from viewer.html: what is between <body> and its scripts
+  const body = /<body[^>]*>([\s\S]*?)<script>/.exec(viewer);
+  if (!body) throw new Error('viewer.html: no <body> before its scripts');
+  const ex = path.join(here, '..', 'examples', '1-comtrade');
+  const files = {};
+  for (const name of ['sel421_ag_fault.cfg', 'sel421_ag_fault.dat']) {
+    files[name] = fs.readFileSync(path.join(ex, name)).toString('base64');
+  }
+  html = read(path.join(here, 'demo.html')).split('<!--{{viewer-body}}-->').join(body[1].trim());
+  Object.assign(parts, {
+    'demo-css': read(path.join(here, 'demo.css')),
+    'example': 'window.comtraderExample = ' + JSON.stringify({ files }) + ';',
+    'terminal': script(read(path.join(here, 'terminal.js'))),
+  });
+}
 for (const [name, text] of Object.entries(parts)) {
   const mark = '/*{{' + name + '}}*/';
-  if (html.indexOf(mark) < 0) throw new Error('viewer.html has no ' + mark);
+  if (html.indexOf(mark) < 0) throw new Error((demo ? 'demo.html' : 'viewer.html') + ' has no ' + mark);
   html = html.split(mark).join(text);
 }
 fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
