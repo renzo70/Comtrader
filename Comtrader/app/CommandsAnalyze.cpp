@@ -652,7 +652,12 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
                 const auto& s3 = set == 0 ? in.p->vseq : in.p->iseq;
                 const auto& names = set == 0 ? vch : ich;
                 Json o = Json::object();
-                for (std::size_t p = 0; p < 3; ++p) o.put(names[p], phasorJson(x3[p], in.p->ref));
+                const auto& r3 = set == 0 ? in.p->vres : in.p->ires;
+                for (std::size_t p = 0; p < 3; ++p) {
+                    Json pj = phasorJson(x3[p], in.p->ref);
+                    if (!std::isnan(r3[p])) pj.put("residual_pct", 100.0 * r3[p]);
+                    o.put(names[p], pj);
+                }
                 e.put(set == 0 ? "v" : "i", o);
                 const char q = set == 0 ? 'v' : 'i';
                 e.put(std::string(1, q) + "1", phasorJson(s3[1], in.p->ref));
@@ -704,6 +709,19 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
             row(q + "0", unit, set, 0, true);
         }
         if (!par_name.empty()) row(par_name, iunit, 2, 0, false);
+        // a cycle that is not one sine: its phasor, approximate
+        for (const Inst& in : insts) {
+            if (!in.p->has) continue;
+            for (int set = 0; set < 2; ++set) {
+                if ((set == 0 && !has_v) || (set == 1 && !has_i)) continue;
+                const auto& r3 = set == 0 ? in.p->vres : in.p->ires;
+                const auto& names = set == 0 ? vch : ich;
+                for (std::size_t p = 0; p < 3; ++p)
+                    if (r3[p] > kNotSine)
+                        put(wrapped(IN, IN + "  ", names[p] + " " + (in.p == &r.during ? "in the fault" : in.title) +
+                                                       ": " + notSine(r3[p])));
+            }
+        }
     }
 
     // ---- the largest currents, the lowest voltages

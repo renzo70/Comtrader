@@ -202,6 +202,18 @@ inline bool refIs(const app::Project& project, const std::string& token,
     return r.record == record && r.channel == channel;
 }
 
+// Over this, a cycle is not one sine (measure::sineResidual): its phasor is
+// approximate. A clean cycle leaves under 1 %; 5 % each of the 3rd, 5th and
+// 7th harmonics, 8.7 %; a cycle that holds a fault's start, 20 % and more.
+constexpr double kNotSine = 0.10;
+
+inline std::string notSine(double residual) {
+    char b[160];
+    std::snprintf(b, sizeof b, "%.0f %% of its cycle is not a sine (a change, a fast dc, harmonics, noise, "
+                               "a CT saturating): its phasor is approximate", 100.0 * residual);
+    return b;
+}
+
 // The fundamental, Hz: --freq, or the record's own. Never a guess: a 60 Hz
 // record measured at 50 Hz gives plausible wrong phasors.
 inline double fundamentalHz(const std::string& freq_arg, const Json& meta) {

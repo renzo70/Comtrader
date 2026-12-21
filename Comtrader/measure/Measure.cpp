@@ -84,6 +84,59 @@ std::complex<double> fitPhasor(const std::vector<double>& x, double sample_rate,
     return {A, -B};
 }
 
+double sineResidual(const std::vector<double>& x, double sample_rate, double f0, std::size_t i0, std::size_t i1) {
+    constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+    i1 = std::min(i1, x.size());
+    i0 = std::min(i0, i1);
+    const std::size_t n = i1 - i0;
+    if (n < 5 || !(sample_rate > 0) || !(f0 > 0)) return kNaN;
+    // x[k] = c0 + c1 u + c2 cos + c3 sin, u from -1 to 1 over the stretch
+    const double w = 2.0 * kPi * f0 / sample_rate, mid = 0.5 * static_cast<double>(i0 + i1 - 1);
+    const double half = std::max(1.0, 0.5 * static_cast<double>(n - 1));
+    auto basis = [&](std::size_t k, double b[4]) {
+        const double t = static_cast<double>(k);
+        b[0] = 1.0;
+        b[1] = (t - mid) / half;
+        b[2] = std::cos(w * (t - mid));
+        b[3] = std::sin(w * (t - mid));
+    };
+    double m[4][5] = {};
+    for (std::size_t k = i0; k < i1; ++k) {
+        if (std::isnan(x[k])) return kNaN;
+        double b[4];
+        basis(k, b);
+        for (int p = 0; p < 4; ++p) {
+            for (int q = 0; q < 4; ++q) m[p][q] += b[p] * b[q];
+            m[p][4] += b[p] * x[k];
+        }
+    }
+    // Gauss-Jordan, the largest pivot first
+    for (int p = 0; p < 4; ++p) {
+        int best = p;
+        for (int r = p + 1; r < 4; ++r)
+            if (std::abs(m[r][p]) > std::abs(m[best][p])) best = r;
+        if (!(std::abs(m[best][p]) > 1e-12 * static_cast<double>(n))) return kNaN;
+        for (int c = 0; c < 5; ++c) std::swap(m[p][c], m[best][c]);
+        for (int r = 0; r < 4; ++r) {
+            if (r == p) continue;
+            const double f = m[r][p] / m[p][p];
+            for (int c = p; c < 5; ++c) m[r][c] -= f * m[p][c];
+        }
+    }
+    double coef[4];
+    for (int p = 0; p < 4; ++p) coef[p] = m[p][4] / m[p][p];
+    double sumsq = 0.0;
+    for (std::size_t k = i0; k < i1; ++k) {
+        double b[4];
+        basis(k, b);
+        const double e = x[k] - (coef[0] * b[0] + coef[1] * b[1] + coef[2] * b[2] + coef[3] * b[3]);
+        sumsq += e * e;
+    }
+    const double sine = std::hypot(coef[2], coef[3]) / std::sqrt(2.0);
+    if (!(sine > 0.0)) return kNaN;
+    return std::sqrt(sumsq / static_cast<double>(n)) / sine;
+}
+
 PhasorResult phasor(const std::vector<double>& values, double sample_rate, double f0,
                     std::size_t i0, std::size_t i1) {
     i1 = std::min(i1, values.size());

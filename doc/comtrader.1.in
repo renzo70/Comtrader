@@ -78,6 +78,8 @@ Each command's options:
 .B analyze
 A fault read from a record: its type, onset and clearing, the trip, the
 phasors before, in and after it, the largest currents, the loop's impedance.
+A phasor whose cycle is not one sine (over 10 % left by the fit) is said
+to be approximate.
 .TP
 .B look
 A first look: the record's channels on a page and the fault on a second
@@ -153,7 +155,8 @@ Append a conclusion to
 Scalar measurements of analog signals: peaks, RMS and others.
 .TP
 .B phasor
-The fundamental phasor (or a harmonic) at a time, or as a series.
+The fundamental phasor (or a harmonic) at a time, or as a series. With
+\-\-at, it says when the cycle is not one sine.
 .TP
 .B sequence
 Symmetrical components of a three-phase group.

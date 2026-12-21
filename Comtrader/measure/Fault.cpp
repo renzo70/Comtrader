@@ -324,8 +324,14 @@ FaultAnalysis analyzeFault(const std::vector<double>& va, const std::vector<doub
         ph.has = true;
         ph.t = static_cast<double>(n1) / fs;
         for (std::size_t p = 0; p < 3; ++p) {
-            if (r.has_v) ph.v[p] = cyclePhasor(*v[p], fs, f0, n1, N);
-            if (r.has_i) ph.i[p] = cyclePhasor(*c[p], fs, f0, n1, N);
+            if (r.has_v) {
+                ph.v[p] = cyclePhasor(*v[p], fs, f0, n1, N);
+                ph.vres[p] = measure::sineResidual(*v[p], fs, f0, n1 - N, n1);
+            }
+            if (r.has_i) {
+                ph.i[p] = cyclePhasor(*c[p], fs, f0, n1, N);
+                ph.ires[p] = measure::sineResidual(*c[p], fs, f0, n1 - N, n1);
+            }
         }
         if (par != nullptr) {
             ph.has_par = true;
@@ -362,6 +368,9 @@ FaultAnalysis analyzeFault(const std::vector<double>& va, const std::vector<doub
                 for (std::size_t p = 0; p < 3; ++p) {
                     r.during.v[p] += e.v[p];
                     r.during.i[p] += e.i[p];
+                    // (std::max drops a NaN on its right)
+                    if (!std::isnan(r.during.vres[p])) r.during.vres[p] = std::max(r.during.vres[p], e.vres[p]);
+                    if (!std::isnan(r.during.ires[p])) r.during.ires[p] = std::max(r.during.ires[p], e.ires[p]);
                 }
                 r.during.par += e.par;
             }
@@ -595,6 +604,23 @@ FaultAnalysis analyzeFault(const std::vector<double>& va, const std::vector<doub
             r.after = phasorsAt(na);
             withSequences(r.after);
         }
+    }
+
+    // ---- a channel's residual where it has a sine to measure it against:
+    // over 5 % of the largest of its kind in the three instants
+    {
+        double vmax = 0.0, imax = 0.0;
+        for (const FaultPhasors* ph : {&r.before, &r.during, &r.after})
+            if (ph->has)
+                for (std::size_t p = 0; p < 3; ++p) {
+                    vmax = std::max(vmax, std::abs(ph->v[p]));
+                    imax = std::max(imax, std::abs(ph->i[p]));
+                }
+        for (FaultPhasors* ph : {&r.before, &r.during, &r.after})
+            for (std::size_t p = 0; p < 3; ++p) {
+                if (!(std::abs(ph->v[p]) >= 0.05 * vmax)) ph->vres[p] = NAN;
+                if (!(std::abs(ph->i[p]) >= 0.05 * imax)) ph->ires[p] = NAN;
+            }
     }
 
     // ---- the direction the angles are told from: V1's (I1's without

@@ -326,7 +326,25 @@ int samples(const Args& args) {
         return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "samples"), json);
     }
     try {
-        const std::string record = activeRecord(*project);
+        // --ch: REC.CH, or a bare CH of the active record (REC.A,B: B of REC
+        // too); one record, the one they name. Else the selection's
+        // channels of the active record.
+        std::string record = activeRecord(*project);
+        std::vector<std::string> channels;
+        {
+            std::string last;
+            for (const std::string& token : splitCsv(args.value("--ch", ""))) {
+                cmdutil::ChannelRef r = cmdutil::parseRef(*project, token);
+                // a bare name after REC.CH is of that record, as elsewhere
+                if (!last.empty() && token.find_first_of(".:") == std::string::npos) r = {last, token};
+                last = r.record;
+                if (channels.empty()) record = r.record;
+                else if (r.record != record)
+                    throw std::runtime_error("samples writes one record: " + token + " is of " + r.record + ", "
+                                             + channels.front() + " of " + record);
+                channels.push_back(r.channel);
+            }
+        }
         if (record.empty()) {
             return cli::emit(cli::fail("no active record", "samples"), json);
         }
@@ -334,9 +352,20 @@ int samples(const Args& args) {
         if (entry == nullptr) {
             return cli::emit(cli::fail("record not found: " + record, "samples"), json);
         }
+        // a name the record does not have: said, with the ones it has
+        auto check = [&](const std::vector<std::string>& has) {
+            for (const std::string& ch : channels) {
+                if (std::find(has.begin(), has.end(), ch) != has.end()) continue;
+                // (a few named; more, where to see them: a line within 80 columns)
+                std::string list;
+                for (std::size_t k = 0; k < has.size(); ++k) list += (k ? ", " : "") + has[k];
+                throw std::runtime_error("no channel " + ch + " in " + record + "; " +
+                                         (has.size() <= 4 ? "it has " + list
+                                                          : "comtrader channels " + record + " lists its " +
+                                                                std::to_string(has.size())));
+            }
+        };
 
-        // Channels: --ch overrides; else the selection's analog for this record.
-        std::vector<std::string> channels = splitCsv(args.value("--ch", ""));
         if (channels.empty()) {
             const Json* selection = project->session().getValue("selection");
             if (selection != nullptr) {
@@ -365,12 +394,10 @@ int samples(const Args& args) {
         // on time relative to the first sample; pl4 has no trigger).
         if (!entry->getString("pl4", "").empty()) {
             const io::Pl4Data data = io::Pl4Reader::read(entry->getString("pl4", ""));
+            check(data.names);
             std::vector<std::size_t> cols;
             for (const auto& ch : channels) {
                 const auto it = std::find(data.names.begin(), data.names.end(), ch);
-                if (it == data.names.end()) {
-                    return cli::emit(cli::fail("channel not in pl4: " + ch, "samples"), json);
-                }
                 cols.push_back(static_cast<std::size_t>(it - data.names.begin()));
             }
             std::ostringstream rows;
@@ -410,6 +437,7 @@ int samples(const Args& args) {
 
         Comtrade comtrade(entry->getString("cfg", ""), entry->getString("dat", ""));
         comtrade.read_cfg();
+        check(comtrade.getAnalogChannelIds());
 
         std::ostringstream sink_digital;
         if (output_path.empty() || output_path == "-") {

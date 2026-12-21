@@ -721,6 +721,61 @@ $ comtrader stats relayA:IAW --metric abs_max,argmax_t --json
 {"ok":true,"relayA:IAW":{"abs_max":2174.76,"unit":"A","argmax_t":0.0123}}
 ```
 
+### Cuánto creerle a un fasor (2026-12-21)
+
+`measure::sineResidual` ajusta por mínimos cuadrados un nivel, una rampa y la senoide a f0 sobre
+el ciclo, y devuelve el RMS de lo que queda dividido por el RMS de la senoide. El nivel y la rampa
+no cuentan en contra: un offset y un DC lento los maneja el filtro.
+
+Valores medidos:
+- un ciclo limpio deja menos de 1 % (0,1 a 0,3 % en el ejemplo 1; 0,23 % como máximo en las 95
+  fallas de `accuracy`);
+- 5 % de cada armónico 3, 5 y 7 deja 8,7 %, que es √3 · 5 %;
+- un ciclo que contiene el inicio o el despeje deja 20 % o más.
+
+Sobre 10 % (`kNotSine`), `analyze` y `phasor --at` dicen que el fasor es aproximado. En texto es
+solo ese aviso, y la salida normal no cambia. En `--json` va `residual_pct` en cada fasor.
+
+En `analyze`:
+- en la falla promediada se toma el mayor de los cuatro ciclos;
+- no se informa en un canal bajo el 5 % del mayor de su tipo (una corriente después del despeje
+  es ruido, no hay senoide contra la cual medir).
+
+Lo que mostró: en el ejemplo 2 (a-b), los ciclos de 0,09 a 0,15 s quedan entre 6 y 38 %, y desde
+0,17 s bajan de 2,5 %. `analyze` toma la falla en el ciclo hasta 0,14 s, todavía deformado, y
+avisa por ICW (16 %).
+
+Queda abierto elegir para la falla el ciclo más limpio entre los que hay. Cambiaría el lazo del
+ejemplo 2.
+
+### Precisión verificada (2026-12-21)
+
+`tests/accuracy.cpp` (ctest `accuracy`) trabaja 95 fallas en una línea radial de 132 kV con
+componentes simétricas, así que cada respuesta se conoce exactamente. Las escribe como COMTRADE con
+`io::ComtradeStream` y se las pasa al programa (`analyze`, `locate`) como un usuario. Por cada
+caso mide el error del tipo, el inicio, el despeje, el lazo (magnitud y ángulo), la corriente y
+la tensión en la falla, y la ubicación por reactancia y por Takagi.
+
+Grupos de casos:
+- los diez tipos, al 10, 50 y 90 % de la línea;
+- sin offset;
+- de 1000 a 10 000 Hz, a 50 y 60 Hz;
+- ruido de 1 y 5 %;
+- armónicos 3, 5 y 7;
+- resistencia de falla de 5 y 20 Ω.
+
+Imprime la tabla del README y falla si un caso pasa su límite.
+
+Lo que mostró:
+- Sin offset, todo da 0,00 %. El error que queda (hasta 0,6 % en el lazo y la corriente) es el DC
+  decreciente que el promedio de cuatro ciclos no cancela del todo.
+- El inicio sale hasta 0,74 ms tarde: la corriente de falla parte de la de carga sin escalón.
+- Con armónicos, el despeje sale hasta 1,1 muestras antes. Por eso su límite es de dos muestras.
+- La reactancia con 20 Ω de falla y carga erra 6 % de la línea: es el error del método. Takagi
+  queda en 0,6 %.
+- El ruido de la prueba usa `std::normal_distribution`, que da otros números en otra biblioteca
+  estándar (macOS). Los límites tienen margen para eso.
+
 ---
 
 ## 10. Findings — el formato de interacción con el agente

@@ -2,6 +2,7 @@
 #define COMTRADER_MEASURE_FAULT_HPP
 
 #include <array>
+#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <string>
@@ -30,6 +31,11 @@ struct FaultPhasors {
     Complex ref{1.0, 0.0};      // the direction the angles are told from: that of V1 (of I1 without voltages)
     bool has_par = false;
     Complex par;                // the residual current of the parallel line (FaultOptions::parallel)
+    // How much of each channel's cycle is not a sine (measure::sineResidual;
+    // of the four averaged, the most): over 0.1, its phasor is approximate.
+    // NaN where not told: a channel under 5 % of the largest of its kind in
+    // the three instants (a current after the clearing) is noise, no sine.
+    std::array<double, 3> vres{NAN, NAN, NAN}, ires{NAN, NAN, NAN};
 };
 
 // One phase's current through the fault.

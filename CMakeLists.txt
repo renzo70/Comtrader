@@ -325,6 +325,15 @@ if(NOT WIN32)
     set_tests_properties(library_package PROPERTIES TIMEOUT 300)
 endif()
 
+# how close the answers are to the truth: faults worked out here, written as
+# COMTRADE and handed to the command (the table in README.md)
+add_executable(test_accuracy tests/accuracy.cpp)
+target_link_libraries(test_accuracy PRIVATE comtrade_format)
+if(NOT WIN32)
+    add_test(NAME accuracy COMMAND test_accuracy $<TARGET_FILE:comtrader>)
+    set_tests_properties(accuracy PROPERTIES TIMEOUT 600)
+endif()
+
 # the library alone, as another program would use it
 add_executable(test_library_use tests/library_use.cpp)
 target_link_libraries(test_library_use PRIVATE comtrader_lib)

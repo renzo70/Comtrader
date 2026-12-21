@@ -27,6 +27,15 @@ Json stats(const std::vector<double>& values, double sample_rate, double start,
 std::complex<double> fitPhasor(const std::vector<double>& x, double sample_rate, double f0,
                                std::size_t i0, std::size_t i1, double ref);
 
+// How much of samples [i0, i1) is not a sine at f0: the RMS of what a least
+// squares fit of a level, a ramp and the sine leaves, over the sine's RMS. A
+// level and a slow change (a decaying dc) are not counted against it: a
+// phasor's filter meets them. A clean cycle leaves 0.001 to 0.005; one that
+// holds a change (a fault's start, a pole opening), harmonics, noise or a
+// saturated CT, more (0.1: a tenth of the sine). NaN with fewer than five
+// samples, a missing one (NaN), or no sine at all.
+double sineResidual(const std::vector<double>& x, double sample_rate, double f0, std::size_t i0, std::size_t i1);
+
 // Fundamental phasor (fitPhasor) over samples [i0, i1), its angle as of i0.
 // Magnitude is RMS.
 struct PhasorResult {

@@ -992,6 +992,11 @@ int phasor(const Args& args) {
             m.put("frequency", ph.frequency);
             freq.put(m);
             m.put("unit", col.unit);
+            // of one cycle (--at), how much of it is not a sine
+            if (h == 1 && !at.empty()) {
+                const double res = measure::sineResidual(col.values, col.sample_rate, f0, i0, i1);
+                if (!std::isnan(res)) m.put("residual_pct", 100.0 * res);
+            }
             results.put(qualify(cr.record, cr.channel), m);
 
             if (save) {
@@ -1016,6 +1021,8 @@ int phasor(const Args& args) {
             if (const std::string on = m.getString("frequency_measured_on", ""); !on.empty())
                 std::cout << ", measured on " << (name.size() > on.size() && name.compare(name.size() - on.size(), on.size(), on) == 0 ? "it" : on);
             std::cout << ")\n";
+            if (const double res = m.getDouble("residual_pct", 0.0) / 100.0; res > kNotSine)
+                for (const std::string& l : wrapped("  ", "  ", notSine(res))) std::cout << l << '\n';
         }
         return 0;
     } catch (const std::exception& ex) {

@@ -295,7 +295,17 @@ sel421_ab_1705   50 Hz, sampled at 2000 Hz   voltages VAY VBY VCY
 ```
 
 Under them, the phasors and the sequence components before, in and after
-the fault, the largest currents and the lowest voltages. `--json` gives the
+the fault, the largest currents and the lowest voltages.
+
+Each phasor says how much of its cycle is not a sine: what a fit of a
+level, a ramp and the sine leaves. A clean cycle leaves under 1 %. A
+cycle with a fault's start or a pole opening, a fast offset, noise or a
+saturating CT leaves more. Over 10 %, `analyze` and `phasor --at` warn
+that the phasor is approximate. In the a-b record above, phase c's
+current in the fault leaves 16 %: the cycles there are still bent, and
+from 0.17 s on they are clean. `--json` gives it as `residual_pct`.
+
+`--json` gives the
 same as data, with the loop's path on the R-X plane; `--z1 MAG,DEG --z0
 MAG,DEG` (or `--k0`) give a ground loop the line's compensation; `--save`
 keeps the result as a finding of the project.
@@ -339,6 +349,63 @@ in their places. `Record::open(file, dir, rate)` reads one of them.
 axes, scales a channel to per unit, sets tick spacing, plots one column
 against another or as a distribution, and marks positions along the x axis.
 [DESIGN.md](DESIGN.md) describes the formats and the conventions.
+
+## How accurate
+
+`ctest` checks it on every change. [tests/accuracy.cpp](tests/accuracy.cpp)
+works out 95 faults on a 132 kV line by symmetrical components, so each
+answer is known exactly. It writes them as COMTRADE records, hands them to
+`comtrader analyze` and `comtrader locate` as a user would, and measures
+every error. The cases cover:
+
+- **every type:** the ten types of fault, near the relay, in the middle and
+  at the far end, at 4800 Hz and 60 Hz;
+- **no offset:** the same faults without their decaying offset;
+- **1 to 10 kHz:** a-g, b-c and three-phase faults at eight sampling rates
+  from 1000 to 10 000 Hz, at 50 and 60 Hz, with whole and broken numbers of
+  samples per cycle;
+- **noise:** white noise of 1 and 5 % of the load's current and of the
+  voltage;
+- **harmonics:** 5 % each of the 3rd, 5th and 7th in the currents;
+- **fault resistance:** faults through 5 and 20 Ω with 600 A of load.
+
+| worst error | every type | no offset | 1 to 10 kHz | noise | harmonics | fault resistance |
+|---|---|---|---|---|---|---|
+| type | all right | all right | all right | all right | all right | all right |
+| onset (late by) | 0.74 ms | 0.12 ms | 0.74 ms | 1.78 ms | 0.12 ms | 0.12 ms |
+| clearing | -0.21 ms | -0.21 ms | -0.52 ms | -0.01 ms | -0.23 ms | 0.00 ms |
+| loop impedance | -0.53 % | 0.00 % | -0.61 % | -1.96 % | -0.41 % | -0.37 % |
+| loop angle | 0.29 deg | 0.00 deg | 0.31 deg | -0.55 deg | 0.25 deg | 0.26 deg |
+| current in the fault | 0.51 % | 0.00 % | 0.58 % | 0.28 % | 0.40 % | 0.35 % |
+| voltage in the fault | 0.00 % | 0.00 % | 0.00 % | 2.86 % | 0.00 % | 0.00 % |
+| reactance | 0.33 % of line | 0.00 % of line | 0.38 % of line | -1.55 % of line | 0.18 % of line | -6.00 % of line |
+| Takagi | 0.32 % of line | 0.00 % of line | 0.33 % of line | -1.60 % of line | 0.16 % of line | 0.62 % of line |
+| not a sine, in the fault | 0.22 % | 0.00 % | 0.23 % | 15.10 % | 8.72 % | 0.22 % |
+
+How to read the table:
+
+- **Onset:** a fault's current starts from the load's without a step, so its
+  start shows a little later.
+- **Clearing:** within two samples.
+- **The rest, with no noise:** the error is what the decaying offset leaves
+  after the four averaged cycles.
+- **Reactance with fault resistance:** −6 % at 20 Ω is the method's own
+  error, which Takagi's corrects. It is not a measurement error.
+- **Not a sine:** the most of a fault's cycle that is not a sine (see
+  `analyze` above). Clean faults leave 0.2 %. Three harmonics of 5 % each
+  leave 8.7 %, under the 10 % warning. Noise of 5 % passes it, and is
+  warned of.
+
+The test fails when a figure passes its bound:
+
+- 1 ms for the onset and 2 samples for the clearing;
+- 1 % for the impedance, the current and the voltage;
+- 0.5° for the loop angle;
+- 0.5 % of the line for the location;
+- 5 % for what is not a sine, in clean faults;
+- 1 % for Takagi with fault resistance;
+- with noise: 2 ms for the onset, 3 % for the impedance, the current and the
+  voltage, 1° for the loop angle, and 2 % of the line for the location.
 
 ## As a library
 
