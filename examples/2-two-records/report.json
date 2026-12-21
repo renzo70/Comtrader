@@ -1,11 +1,11 @@
 {
- "title": "",
+ "title": "phase a to phase b fault: zone 1 waits for the direction",
  "page": {
   "width": 560,
   "height": 920
  },
  "facts": {
-  "columns": 4,
+  "columns": 3,
   "items": [
    {
     "k": "IA pre",
@@ -15,36 +15,8 @@
     "unit": "A"
    },
    {
-    "k": "IB pre",
-    "phasor": "IBW",
-    "at": 0.07,
-    "fmt": "%.0f",
-    "unit": "A"
-   },
-   {
-    "k": "IC pre",
-    "phasor": "ICW",
-    "at": 0.07,
-    "fmt": "%.0f",
-    "unit": "A"
-   },
-   {
     "k": "VA pre",
     "phasor": "VAY",
-    "at": 0.07,
-    "fmt": "%.1f",
-    "unit": "kV"
-   },
-   {
-    "k": "VB pre",
-    "phasor": "VBY",
-    "at": 0.07,
-    "fmt": "%.1f",
-    "unit": "kV"
-   },
-   {
-    "k": "VC pre",
-    "phasor": "VCY",
     "at": 0.07,
     "fmt": "%.1f",
     "unit": "kV"
@@ -64,13 +36,6 @@
     "unit": "A"
    },
    {
-    "k": "IC trip",
-    "phasor": "ICW",
-    "at": "TRIP",
-    "fmt": "%.0f",
-    "unit": "A"
-   },
-   {
     "k": "VA trip",
     "phasor": "VAY",
     "at": "TRIP",
@@ -85,8 +50,8 @@
     "unit": "kV"
    },
    {
-    "k": "VC trip",
-    "phasor": "VCY",
+    "k": "V2 trip",
+    "sample": "V2m",
     "at": "TRIP",
     "fmt": "%.1f",
     "unit": "kV"
@@ -99,48 +64,15 @@
     "unit": "A"
    },
    {
-    "k": "V2 trip",
-    "sample": "V2m",
-    "at": "TRIP",
-    "fmt": "%.1f",
-    "unit": "kV"
-   },
-   {
     "k": "mAB trip",
-    "sample": "mAB",
+    "sample": "mABt",
     "at": "TRIP",
     "fmt": "%.2f",
     "unit": "Ω"
    },
    {
-    "k": "mBC trip",
-    "sample": "mBC",
-    "at": "TRIP",
-    "fmt": "%.1f",
-    "unit": "Ω"
-   },
-   {
-    "k": "mCA trip",
-    "sample": "mCA",
-    "at": "TRIP",
-    "fmt": "%.0f",
-    "unit": "Ω"
-   },
-   {
     "k": "32QR",
     "first": "32QR",
-    "fmt": "%.1f",
-    "unit": "ms"
-   },
-   {
-    "k": "Z3P",
-    "first": "Z3P",
-    "fmt": "%.1f",
-    "unit": "ms"
-   },
-   {
-    "k": "Z1P",
-    "first": "Z1P",
     "fmt": "%.1f",
     "unit": "ms"
    },
@@ -155,18 +87,12 @@
     "first": "3PO",
     "fmt": "%.1f",
     "unit": "ms"
-   },
-   {
-    "k": "FIDEN",
-    "first": "FIDEN",
-    "fmt": "%.1f",
-    "unit": "ms"
    }
   ]
  },
  "x": {
   "unit": "ms",
-  "ref": "start"
+  "ref": "trigger"
  },
  "axes": [
   {
@@ -182,12 +108,12 @@
     {
      "ref": "VBY",
      "label": "VB",
-     "color": "#1F4E9A"
+     "color": "#2E86C1"
     },
     {
      "ref": "VCY",
      "label": "VC",
-     "color": "#222222"
+     "color": "#239B56"
     }
    ]
   },
@@ -205,12 +131,12 @@
     {
      "ref": "IBW",
      "label": "IB",
-     "color": "#1F4E9A"
+     "color": "#2E86C1"
     },
     {
      "ref": "ICW",
      "label": "IC",
-     "color": "#222222"
+     "color": "#239B56"
     }
    ]
   },
@@ -317,7 +243,7 @@
   },
   {
    "type": "digital",
-   "height": 2.6,
+   "height": 2.0,
    "signals": [
     {
      "ref": "TRIP",
@@ -382,34 +308,9 @@
      "color": "#1F4E9A"
     },
     {
-     "ref": "27AWI",
-     "label": "27AWI",
-     "color": "#222222"
-    },
-    {
-     "ref": "27BWI",
-     "label": "27BWI",
-     "color": "#7D3C98"
-    },
-    {
      "ref": "FIDEN",
      "label": "FIDEN",
      "color": "#B9770E"
-    },
-    {
-     "ref": "TPA",
-     "label": "TPA",
-     "color": "#1E8449"
-    },
-    {
-     "ref": "TPB",
-     "label": "TPB",
-     "color": "#2E86C1"
-    },
-    {
-     "ref": "TPC",
-     "label": "TPC",
-     "color": "#A04000"
     },
     {
      "ref": "3PO",

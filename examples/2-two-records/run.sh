@@ -42,6 +42,9 @@ for r in f1 f2; do
   for loop in ab bc ca; do
     $ct impedance --loop $loop --mho 76.01 --secondary --v $r.VAY,VBY,VCY --i $r.IAW,IBW,ICW
   done
+  # and the a-b loop at every sample (1/40 cycle), for its m at the trip:
+  # the quarter-cycle series holds a value for 5 ms
+  $ct impedance --loop ab --mho 76.01 --secondary --v $r.VAY,VBY,VCY --i $r.IAW,IBW,ICW --stride 0.025 --as mABt
 done
 
 # m of the a-b loop at each trip, and where it was before

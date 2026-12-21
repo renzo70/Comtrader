@@ -1,5 +1,5 @@
 {
- "title": "",
+ "title": "17:05 and 17:52, aligned on the wave",
  "page": {
   "width": 560,
   "height": 680
@@ -27,7 +27,7 @@
    },
    {
     "k": "17:05 mAB @TRIP",
-    "sample": "f1.mAB",
+    "sample": "f1.mABt",
     "at": "f1.TRIP",
     "fmt": "%.2f",
     "unit": "Ω"
@@ -52,7 +52,7 @@
    },
    {
     "k": "17:52 mAB @TRIP",
-    "sample": "f2.mAB",
+    "sample": "f2.mABt",
     "at": "f2.TRIP",
     "fmt": "%.2f",
     "unit": "Ω"
@@ -61,7 +61,7 @@
  },
  "x": {
   "unit": "ms",
-  "ref": "start"
+  "ref": "trigger"
  },
  "axes": [
   {
@@ -84,7 +84,7 @@
     {
      "ref": "f1.IBW",
      "label": "IB 17:05",
-     "color": "#1F4E9A"
+     "color": "#2E86C1"
     },
     {
      "ref": "f2.IBW",

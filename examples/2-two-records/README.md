@@ -111,12 +111,13 @@ and zone 2 4.58 Ω in front, zone 3 1.25 Ω behind (secondary ohms; CT
 its own m in its compressed event file, not in the COMTRADE; these are
 computed, with a memory of 16 cycles (`--memory`, in seconds).
 
-Each record, as one page: the summary on top (the phasors before the
-fault and at the trip, the sequence components and the m of the three
-loops at the trip, the time each element first picks up), the voltages
-and currents, their sequence components, the m of the three phase
-loops on a signed logarithmic axis, and the elements, each a bar while
-it is active (`soe` gives the instants).
+Each record, as one page: the summary on top (phase a before the
+fault; phases a and b at the trip, with V2 and I0, which say a to b
+without ground; the m of the a-b loop at the trip; when 32QR, TRIP and
+3PO first pick up, from the trigger, as the x axis), the voltages and
+currents, their sequence components, the m of the three phase loops
+on a signed logarithmic axis, and the elements, each a bar while it is
+active (`soe` gives the instants).
 
 ![](out/report_1705.png)
 
@@ -200,10 +201,10 @@ f2 mab: 1.907 ohm secondary (t=0.29818)
 
 What held zone 1 for 75 ms was not the measured distance but the
 direction: the element is supervised by the directional elements, and
-none of them read forward from 90 ms to 298 ms. The memory of the
-polarizing voltage changes when m enters zone 1 (without memory it is
-sooner, with one that never fades, later), but in every case well
-before the trip. The three poles are open 120.0 ms after each trip.
+none of them read forward from 12 ms before the trigger to 197 ms
+after it. The memory of the polarizing voltage changes when m enters
+zone 1 (without memory it is sooner, with one that never fades, later),
+but in every case well before the trip. The three poles are open 120.0 ms after each trip.
 
 ## The two records side by side
 
