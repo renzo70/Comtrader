@@ -66,6 +66,19 @@ Pl4Reader      ─┼──▶   signals/<rec>/digital.json            ├─ Cs
                      Plot / Report (draw/) ─ consumidores del store
 ```
 
+- **Dos bibliotecas** (2026-12-21), ninguna dibuja ni tiene línea de comandos ni proyecto:
+  - `libcomtrade`: COMTRADE solo (`core/`, `io/ComtradeReader`, `io/ComtradeWriter`,
+    `io/ComtradeStream`). Leer y escribir C37.111 1991/1999/2013, un registro completo o muestra
+    a muestra. Es lo que enlaza un fabricante que genera COMTRADE en su equipo, sin nada más de
+    Comtrader.
+  - `libcomtrader`: sobre la anterior, el store, los otros formatos que se leen en él (`.pl4`,
+    `.cev`, y los que vengan: Dewetron, CSV, `.mat`), las mediciones y el análisis de fallas
+    (`lib/Record`, `store/`, `measure/`).
+  - El programa (`app/`, `draw/`, `view/`, la página) va sobre las dos.
+  - `cmake --install build --component library` instala las dos con sus encabezados
+    (`include/comtrader/`) y lo que lee `find_package(Comtrader)`: `Comtrader::comtrade` y
+    `Comtrader::comtrader`. `install.sh` no las instala. `tests/library_package.sh` las instala
+    y compila otro proyecto sobre ellas (`tests/recorder/`).
 - Los lectores mapean su formato nativo al store canónico; los escritores construyen el
   formato destino desde el store.
 - El plotter lee del store; no conoce COMTRADE. Plotear PL4/derivadas sale gratis.
@@ -1282,6 +1295,19 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   línea CR LF o LF: todo lo que el writer emite se relee igual.
 - Combinar señales de distinta tasa en un COMTRADE requiere grilla común (`resample`); derivadas
   intra-registro (misma tasa) no.
+- **Muestra a muestra** (2026-12-21): `io::ComtradeStream`, para un registrador. Los canales se
+  dicen una vez, cada muestra va al `.dat` al llegar y `close()` escribe el `.cfg` con la cuenta
+  final; la memoria es de una muestra. Un `.dat` entero (int16, int32, ASCII) necesita la escala
+  antes de la primera muestra: `a` y `b` (el paso y el offset del conversor), o el rango del
+  canal (`min`, `max`), del que salen como en el writer de registro completo. Un valor fuera del
+  rango se escribe en su extremo y `close()` dice cuántos fueron. El disparo se da como número de
+  muestra, incluso una ya escrita (el pre-disparo de un anillo), y su hora sale de la primera
+  muestra más n/fs. El multiplicador de tiempo se fija al inicio desde `longest`, la duración
+  máxima declarada; una estampa que no cabe se rechaza. Comparte con `writeComtrade` la escritura
+  del `.cfg` (`io/CfgText.hpp`): con el mismo rango, los dos dan los mismos bytes en las ocho
+  combinaciones de revisión y tipo (`tests/comtrade_stream.cpp`). Un escritor para un
+  microcontrolador (sin heap, sin archivos) queda fuera: el enfoque es un equipo con CPU, y lo
+  demás lo hace el fabricante.
 - **[abierto]** ¿Con qué herramientas deben ser compatibles los COMTRADE generados? Define el
   default de `--rev`/`--dat`.
 

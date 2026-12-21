@@ -342,9 +342,40 @@ against another or as a distribution, and marks positions along the x axis.
 
 ## As a library
 
-The program is a command line over `libcomtrader.a` (the readers, the
-store, the measurements), which another C++ program can link with no
-project and no command line:
+Two libraries, one on the other, neither with a command line, a project or
+any drawing:
+
+- **libcomtrade** is COMTRADE alone: C37.111 (1991, 1999, 2013) read and
+  written, a whole record at once or a sample at a time, as a recorder
+  writes it. A maker who needs its equipment to write COMTRADE links this
+  one and nothing else.
+- **libcomtrader** opens a record, in COMTRADE or another format, and
+  measures it: phasors, the fault analysis, the envelopes.
+
+A recorder, writing as it samples:
+
+```cpp
+#include "io/ComtradeStream.hpp"
+
+io::StreamHeader h;
+h.station = "BAY 1";
+h.device = "REC-01";
+h.dat_format = "int16";
+h.line_frequency = 60;
+h.sample_rate = 4800;
+h.first_sample = "15/07/2024,10:00:00.000000";
+h.analog = {{"VA", "kV"}, {"IA", "A"}};
+h.analog[0].min = -150;   h.analog[0].max = 150;    // the converter's full scale
+h.analog[1].min = -20000; h.analog[1].max = 20000;
+h.digital = {{"TRIP"}};
+
+io::ComtradeStream rec("fault", h);    // fault.dat, written as samples come
+for (...) rec.sample({va, ia}, {trip});
+rec.trigger(n);                        // sample n, also one already written
+rec.close();                           // fault.cfg
+```
+
+The same record, opened and analyzed:
 
 ```cpp
 #include "lib/Record.hpp"
@@ -359,6 +390,22 @@ const measure::FaultAnalysis f = measure::analyzeFault(
 // f.type ("AG", "BC", "ABC"), f.onset, f.clearing, f.before, f.during, f.after, f.z
 ```
 
+To build another program on them, install them apart from the command:
+
+```bash
+cmake --install build --component library --prefix /opt/comtrader
+```
+
+and in that program's CMakeLists.txt:
+
+```cmake
+find_package(Comtrader REQUIRED)    # cmake -DCMAKE_PREFIX_PATH=/opt/comtrader
+target_link_libraries(recorder PRIVATE Comtrader::comtrade)    # COMTRADE alone
+target_link_libraries(analysis PRIVATE Comtrader::comtrader)   # and the analysis
+```
+
+[tests/recorder](tests/recorder) is such a program;
+[tests/comtrade_stream.cpp](tests/comtrade_stream.cpp),
 [tests/library_use.cpp](tests/library_use.cpp) and
 [tests/fault_analysis.cpp](tests/fault_analysis.cpp) are the smallest uses.
 

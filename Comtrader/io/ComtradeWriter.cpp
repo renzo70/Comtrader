@@ -1,4 +1,5 @@
 #include "io/ComtradeWriter.hpp"
+#include "io/CfgText.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -9,6 +10,8 @@
 #include <stdexcept>
 
 namespace io {
+
+using namespace detail;
 
 namespace {
 
@@ -31,6 +34,17 @@ void minmax(const std::vector<double>& v, double& mn, double& mx) {
     if (mn > mx) { mn = 0; mx = 0; }
 }
 
+template <typename T>
+void put(std::ofstream& out, T value) {
+    out.write(reinterpret_cast<const char*>(&value), sizeof(T));
+}
+
+}  // namespace
+
+namespace detail {
+
+namespace {
+
 // A date as the rest of the tool keeps it (dd/mm/yyyy,hh:mm:ss.ffffff) the
 // way 1991 writes it: mm/dd/yy.
 std::string date1991(const std::string& date) {
@@ -42,26 +56,13 @@ std::string date1991(const std::string& date) {
     return out;
 }
 
-constexpr const char* EOL = "\r\n";
-
-template <typename T>
-void put(std::ofstream& out, T value) {
-    out.write(reinterpret_cast<const char*>(&value), sizeof(T));
-}
-
 }  // namespace
 
-void writeComtrade(const std::string& prefix, const WriteRecord& record,
-                   const std::string& dat_format, std::string& cfg_out, std::string& dat_out,
-                   std::vector<std::string>* notes) {
-    const bool is_float = dat_format == "float32";
-    const bool is_ascii = dat_format == "ascii";
-    const bool is_int16 = dat_format == "int16";
-    const bool is_int32 = dat_format == "int32";
-    if (!is_float && !is_ascii && !is_int16 && !is_int32) {
+void checkRevision(const std::string& rev, const std::string& dat_format) {
+    const bool is_float = dat_format == "float32", is_int32 = dat_format == "int32";
+    if (!is_float && !is_int32 && dat_format != "ascii" && dat_format != "int16") {
         throw std::runtime_error("dat format must be float32, int32, int16 or ascii");
     }
-    const std::string& rev = record.revision;
     if (rev != "1991" && rev != "1999" && rev != "2013") {
         throw std::runtime_error("COMTRADE revision must be 1991, 1999 or 2013, not '" + rev + "'");
     }
@@ -69,11 +70,24 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
         throw std::runtime_error(std::string(is_float ? "FLOAT32" : "BINARY32") + " samples are C37.111-2013's: with --rev "
                                  + rev + ", --dat int16 or ascii");
     }
-    const bool r1991 = rev == "1991";
-    // the largest integer a sample may be: -limit - 1 marks a missing one
-    const double limit = is_int32 ? 2147483647.0 : 32767.0;
-    auto note = [&](const std::string& n) { if (notes) notes->push_back(n); };
+}
 
+// A stamp counts microseconds times timemult in 32 bits: a record past 71
+// minutes needs a multiplier, the least power of ten that fits it
+double timeMultiplier(double samples, double step, const std::string& rev) {
+    double timemult = 1.0;
+    const double last_us = samples > 1 ? (samples - 1) * step * 1e6 : 0.0;
+    while (last_us / timemult > 4294967294.0) timemult *= 10.0;
+    if (timemult > 1.0 && rev == "1991")
+        throw std::runtime_error("the record lasts " + std::to_string(last_us * 1e-6)
+                                 + " s: 1991's time stamps, with no multiplier, end at 4294 s; --rev 1999 or 2013");
+    return timemult;
+}
+
+void writeCfg(const std::string& path, const CfgText& t, std::vector<std::string>* notes) {
+    const std::string& rev = t.revision;
+    const bool r1991 = rev == "1991";
+    auto note = [&](const std::string& n) { if (notes) notes->push_back(n); };
     // A text field as C37.111 lets it be: no comma (the separator) and no
     // line end, and in 2013 no longer than its field
     auto field = [&](const std::string& text, std::size_t max, const std::string& what) {
@@ -83,6 +97,75 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
         if (out != text) note(what + " '" + text + "' written as '" + out + "'");
         return out;
     };
+    // C37.111 ends every line with CR LF: binary mode and an explicit
+    // "\r\n", so the bytes are the same whatever system writes them
+    std::ofstream cfg(path, std::ios::binary);
+    if (!cfg.is_open()) throw std::runtime_error("cannot write " + path);
+    // a and b scale every int16 sample: 6 digits would move the values
+    cfg.precision(12);
+    // 1991 has no revision year on its first line
+    cfg << field(t.station, 64, "station") << "," << field(t.device, 64, "device");
+    if (!r1991) cfg << "," << rev;
+    cfg << EOL;
+    cfg << (t.analog.size() + t.digital.size()) << "," << t.analog.size() << "A," << t.digital.size() << "D" << EOL;
+    for (std::size_t k = 0; k < t.analog.size(); ++k) {
+        const CfgAnalog& c = t.analog[k];
+        cfg << (k + 1) << "," << field(c.name, 64, "channel") << "," << field(c.ph, 2, "phase") << ","
+            << field(c.ccbm, 64, "ccbm") << "," << field(c.unit, 32, "unit") << "," << c.a << "," << c.b << ","
+            << c.skew << "," << c.rmin << "," << c.rmax;
+        // the ratio and P/S are from 1999 on; a source without them, 1:1, P
+        if (!r1991)
+            cfg << "," << (c.primary > 0 ? c.primary : 1.0) << "," << (c.secondary > 0 ? c.secondary : 1.0) << ","
+                << (c.ps.empty() ? "P" : c.ps);
+        cfg << EOL;
+    }
+    for (std::size_t k = 0; k < t.digital.size(); ++k) {
+        const CfgDigital& d = t.digital[k];
+        cfg << (k + 1) << "," << field(d.name, 64, "channel") << ",";  // Dn counts the status channels from 1
+        if (!r1991)  // from 1999
+            cfg << field(d.ph, 2, "phase") << "," << field(d.ccbm, 64, "ccbm") << ",";
+        cfg << d.y << EOL;
+    }
+    // the rates to a float's 7 digits: a .pl4 step of 1e-5 in float32 is not
+    // a rate of 100000.0025 Hz
+    cfg.precision(7);
+    cfg << t.line_frequency << EOL;
+    cfg << 1 << EOL;  // nrates
+    cfg << t.sample_rate << "," << t.samples << EOL;
+    // a simulation has no wall clock: the .cfg still needs both dates, so
+    // write the epoch (dd/mm/yyyy,hh:mm:ss.ssssss), which reads as "no date"
+    const std::string no_date = "01/01/1970,00:00:00.000000";
+    const std::string first = t.first_sample.empty() ? no_date : t.first_sample;
+    const std::string trigger = t.trigger.empty() ? first : t.trigger;
+    cfg << (r1991 ? date1991(first) : first) << EOL;
+    cfg << (r1991 ? date1991(trigger) : trigger) << EOL;
+    cfg << t.dat_type << EOL;
+    if (!r1991) cfg << t.timemult << EOL;  // timemult, from 1999 on
+    if (rev == "2013") {
+        // time_code,local_code: the stamps' offset from UTC, the source's
+        // where it gave them (a 2013 record), else 0; tmq_code,leapsec:
+        // the source's, else no quality reported and no leap second
+        auto or0 = [](const std::string& v) { return v.empty() ? std::string("0") : v; };
+        cfg << or0(t.time_code) << "," << or0(t.local_code) << EOL;
+        cfg << or0(t.tmq_code) << "," << or0(t.leapsec) << EOL;
+    }
+    if (!cfg.good()) throw std::runtime_error("cannot write " + path);
+}
+
+}  // namespace detail
+
+void writeComtrade(const std::string& prefix, const WriteRecord& record,
+                   const std::string& dat_format, std::string& cfg_out, std::string& dat_out,
+                   std::vector<std::string>* notes) {
+    const bool is_float = dat_format == "float32";
+    const bool is_ascii = dat_format == "ascii";
+    const bool is_int32 = dat_format == "int32";
+    const std::string& rev = record.revision;
+    checkRevision(rev, dat_format);
+    const bool r1991 = rev == "1991";
+    // the largest integer a sample may be: -limit - 1 marks a missing one
+    const double limit = is_int32 ? 2147483647.0 : 32767.0;
+
     const std::size_t A = record.analog.size();
     const std::size_t D = record.digital.size();
     const long N = record.samples;
@@ -127,75 +210,40 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
         scales[k] = s;
     }
 
+    const double timemult = timeMultiplier(N, step, rev);
+
     // --- .cfg ---
-    cfg_out = prefix + ".cfg";
-    // C37.111 ends every line with CR LF: binary mode and an explicit
-    // "\r\n", so the bytes are the same whatever system writes them
-    std::ofstream cfg(cfg_out, std::ios::binary);
-    if (!cfg.is_open()) throw std::runtime_error("cannot write " + cfg_out);
-    // a and b scale every int16 sample: 6 digits would move the values
-    cfg.precision(12);
-    // 1991 has no revision year on its first line
-    cfg << field(record.station, 64, "station") << "," << field(record.device, 64, "device");
-    if (!r1991) cfg << "," << record.revision;
-    cfg << EOL;
-    cfg << (A + D) << "," << A << "A," << D << "D" << EOL;
+    CfgText t;
+    t.station = record.station;
+    t.device = record.device;
+    t.revision = rev;
+    t.line_frequency = record.line_frequency;
+    t.sample_rate = record.sample_rate;
+    t.samples = N;
+    t.first_sample = record.first_sample;
+    t.trigger = record.trigger;
+    t.dat_type = is_ascii ? "ASCII" : is_float ? "FLOAT32" : is_int32 ? "BINARY32" : "BINARY";
+    t.timemult = timemult;
+    t.time_code = record.time_code;
+    t.local_code = record.local_code;
+    t.tmq_code = record.tmq_code;
+    t.leapsec = record.leapsec;
     for (std::size_t k = 0; k < A; ++k) {
         const WriteChannel& ch = record.analog[k];
         const Json& c = ch.comtrade;
         const Scale& s = scales[k];
-        cfg << (k + 1) << "," << field(ch.name, 64, "channel") << ","
-            << field(c.getString("ph", ""), 2, "phase") << "," << field(c.getString("ccbm", ""), 64, "ccbm") << ","
-            << field(ch.unit.empty() ? c.getString("uu", "") : ch.unit, 32, "unit") << ","
-            << s.a << "," << s.b << "," << c.getDouble("skew", 0.0) << ","
-            << s.rmin << "," << s.rmax;
-        // the ratio and P/S are from 1999 on; a source without them, 1:1, P
-        if (!r1991)
-            cfg << "," << (c.getDouble("primary", 1.0) > 0 ? c.getDouble("primary", 1.0) : 1.0) << ","
-                << (c.getDouble("secondary", 1.0) > 0 ? c.getDouble("secondary", 1.0) : 1.0) << ","
-                << (c.getString("ps", "P").empty() ? "P" : c.getString("ps", "P"));
-        cfg << EOL;
+        t.analog.push_back({ch.name, c.getString("ph", ""), c.getString("ccbm", ""),
+                            ch.unit.empty() ? c.getString("uu", "") : ch.unit, s.a, s.b, c.getDouble("skew", 0.0),
+                            s.rmin, s.rmax, c.getDouble("primary", 1.0), c.getDouble("secondary", 1.0),
+                            c.getString("ps", "P")});
     }
     for (std::size_t k = 0; k < D; ++k) {
-        const WriteDigital& d = record.digital[k];
-        const Json& c = d.comtrade;
-        cfg << (k + 1) << "," << field(d.name, 64, "channel") << ",";  // Dn counts the status channels from 1
-        if (!r1991)  // from 1999
-            cfg << field(c.getString("ph", ""), 2, "phase") << "," << field(c.getString("ccbm", ""), 64, "ccbm") << ",";
-        cfg << static_cast<int>(c.getDouble("y", 0.0)) << EOL;
+        const Json& c = record.digital[k].comtrade;
+        t.digital.push_back({record.digital[k].name, c.getString("ph", ""), c.getString("ccbm", ""),
+                             static_cast<int>(c.getDouble("y", 0.0))});
     }
-    // the rates to a float's 7 digits: a .pl4 step of 1e-5 in float32 is not
-    // a rate of 100000.0025 Hz
-    cfg.precision(7);
-    cfg << record.line_frequency << EOL;
-    cfg << 1 << EOL;  // nrates
-    cfg << record.sample_rate << "," << N << EOL;
-    // a simulation has no wall clock: the .cfg still needs both dates, so
-    // write the epoch (dd/mm/yyyy,hh:mm:ss.ssssss), which reads as "no date"
-    const std::string no_date = "01/01/1970,00:00:00.000000";
-    const std::string first = record.first_sample.empty() ? no_date : record.first_sample;
-    const std::string trigger = record.trigger.empty() ? first : record.trigger;
-    cfg << (r1991 ? date1991(first) : first) << EOL;
-    cfg << (r1991 ? date1991(trigger) : trigger) << EOL;
-    cfg << (is_ascii ? "ASCII" : is_float ? "FLOAT32" : is_int32 ? "BINARY32" : "BINARY") << EOL;
-    // A stamp counts microseconds times timemult in 32 bits: a record past
-    // 71 minutes needs a multiplier, the least power of ten that fits it
-    double timemult = 1.0;
-    const double last_us = N > 1 ? (N - 1) * step * 1e6 : 0.0;
-    while (last_us / timemult > 4294967294.0) timemult *= 10.0;
-    if (timemult > 1.0 && r1991)
-        throw std::runtime_error("the record lasts " + std::to_string(last_us * 1e-6)
-                                 + " s: 1991's time stamps, with no multiplier, end at 4294 s; --rev 1999 or 2013");
-    if (!r1991) cfg << timemult << EOL;  // timemult, from 1999 on
-    if (record.revision == "2013") {
-        // time_code,local_code: the stamps' offset from UTC, the source's
-        // where it gave them (a 2013 record), else 0; tmq_code,leapsec:
-        // the source's, else no quality reported and no leap second
-        auto or0 = [](const std::string& v) { return v.empty() ? std::string("0") : v; };
-        cfg << or0(record.time_code) << "," << or0(record.local_code) << EOL;
-        cfg << or0(record.tmq_code) << "," << or0(record.leapsec) << EOL;
-    }
-    cfg.close();
+    cfg_out = prefix + ".cfg";
+    writeCfg(cfg_out, t, notes);
 
     // --- .dat ---
     dat_out = prefix + ".dat";

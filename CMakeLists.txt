@@ -23,9 +23,31 @@ if(EMSCRIPTEN)
     add_link_options(-fwasm-exceptions)
 endif()
 
-# The library: readers, the canonical store, writers and measurements. No
-# command line, no project state, no drawing: what another program links to
-# read a record and measure it (tests/library_use.cpp is the smallest one).
+# Two libraries, one on the other; neither draws, and neither has the
+# command line or a project's state.
+#
+# libcomtrade: COMTRADE itself (C37.111, 1991, 1999 and 2013), read and
+# written, a record at once or a sample at a time as a recorder writes it
+# (io/ComtradeStream.hpp). What a recorder's maker links, with nothing else
+# of Comtrader in it (tests/comtrade_stream.cpp is the smallest use).
+add_library(comtrade_format STATIC
+        Comtrader/core/Comtrade.cpp
+        Comtrader/core/cfg_analog.cpp
+        Comtrader/core/cfg_digital.cpp
+        Comtrader/core/Signal.cpp
+        Comtrader/core/SignalFile.cpp
+        Comtrader/core/Limits.cpp
+        Comtrader/io/ComtradeReader.cpp
+        Comtrader/io/ComtradeWriter.cpp
+        Comtrader/io/ComtradeStream.cpp)
+set_target_properties(comtrade_format PROPERTIES OUTPUT_NAME comtrade EXPORT_NAME comtrade)
+target_include_directories(comtrade_format PUBLIC $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Comtrader>
+                                                  $<INSTALL_INTERFACE:include/comtrader>)
+
+# libcomtrader: a record opened and measured -- the canonical store, the
+# other formats read into it (ATP .pl4, SEL .cev), the measurements and the
+# fault analysis -- on libcomtrade. What another program links to read a
+# record and measure it (tests/library_use.cpp is the smallest one).
 add_library(comtrader_lib STATIC
         Comtrader/lib/Record.cpp
         Comtrader/store/Store.cpp
@@ -33,20 +55,10 @@ add_library(comtrader_lib STATIC
         Comtrader/measure/Fault.cpp
         Comtrader/measure/Envelope.cpp
         Comtrader/measure/Pwm.cpp
-        # Reused core (parser), headless-safe (no drawing)
-        Comtrader/core/Comtrade.cpp
-        Comtrader/core/cfg_analog.cpp
-        Comtrader/core/cfg_digital.cpp
-        Comtrader/core/Signal.cpp
-        Comtrader/core/SignalFile.cpp
-        Comtrader/core/Limits.cpp
-        # IO layer
-        Comtrader/io/ComtradeReader.cpp
-        Comtrader/io/ComtradeWriter.cpp
         Comtrader/io/Pl4Reader.cpp
         Comtrader/io/CevReader.cpp)
-set_target_properties(comtrader_lib PROPERTIES OUTPUT_NAME comtrader)
-target_include_directories(comtrader_lib PUBLIC Comtrader)
+set_target_properties(comtrader_lib PROPERTIES OUTPUT_NAME comtrader EXPORT_NAME comtrader)
+target_link_libraries(comtrader_lib PUBLIC comtrade_format)
 
 # The figures (plot) are drawn by Comtrader/draw/: PDF, SVG and PNG written
 # here, no library. Their two fonts go into the binary as byte arrays, read
@@ -230,6 +242,35 @@ target_include_directories(comtrader PRIVATE Comtrader)
 include(GNUInstallDirs)
 install(TARGETS comtrader RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
+# The libraries, for another program to build on, apart from the command
+# (install.sh does not put them in):
+#     cmake --install build --component library --prefix DIR
+# DIR/lib/libcomtrade.a and libcomtrader.a, their headers in
+# DIR/include/comtrader/, and what CMake's find_package(Comtrader) reads:
+#     target_link_libraries(app PRIVATE Comtrader::comtrade)    # COMTRADE alone
+#     target_link_libraries(app PRIVATE Comtrader::comtrader)   # and the analysis
+install(TARGETS comtrade_format comtrader_lib EXPORT ComtraderTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT library EXCLUDE_FROM_ALL)
+install(DIRECTORY Comtrader/core/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/comtrader/core
+        COMPONENT library EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.hpp")
+install(FILES Comtrader/io/ComtradeReader.hpp Comtrader/io/ComtradeWriter.hpp Comtrader/io/ComtradeStream.hpp
+              Comtrader/io/Pl4Reader.hpp Comtrader/io/CevReader.hpp
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/comtrader/io COMPONENT library EXCLUDE_FROM_ALL)
+foreach(part store lib measure)
+    install(DIRECTORY Comtrader/${part}/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/comtrader/${part}
+            COMPONENT library EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.hpp")
+endforeach()
+install(EXPORT ComtraderTargets NAMESPACE Comtrader:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Comtrader
+        COMPONENT library EXCLUDE_FROM_ALL)
+include(CMakePackageConfigHelpers)
+file(WRITE ${CMAKE_BINARY_DIR}/ComtraderConfig.cmake
+     "include(\"\${CMAKE_CURRENT_LIST_DIR}/ComtraderTargets.cmake\")\n")
+# (before 1.0, a minor version may change what the headers say)
+write_basic_package_version_file(${CMAKE_BINARY_DIR}/ComtraderConfigVersion.cmake
+                                 VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+install(FILES ${CMAKE_BINARY_DIR}/ComtraderConfig.cmake ${CMAKE_BINARY_DIR}/ComtraderConfigVersion.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Comtrader COMPONENT library EXCLUDE_FROM_ALL)
+
 # man comtrader (doc/comtrader.1.in, with the version and the date written
 # in), in DIR/share/man/man1: where man looks for a command in DIR/bin. Not
 # on Windows, which has no man (comtrader help COMMAND there).
@@ -269,6 +310,20 @@ add_test(NAME envelope COMMAND test_envelope)
 add_executable(test_frequency tests/frequency.cpp)
 target_link_libraries(test_frequency PRIVATE comtrader_lib)
 add_test(NAME frequency COMMAND test_frequency)
+
+# libcomtrade alone, as a recorder's program uses it: a record written a
+# sample at a time, against the same written at once
+add_executable(test_comtrade_stream tests/comtrade_stream.cpp)
+target_link_libraries(test_comtrade_stream PRIVATE comtrade_format)
+add_test(NAME comtrade_stream COMMAND test_comtrade_stream)
+# the two installed, and a program of another project built on them: a
+# recorder that writes with libcomtrade, an analysis that reads it with
+# libcomtrader, and the command reading what the recorder wrote
+if(NOT WIN32)
+    add_test(NAME library_package COMMAND sh ${CMAKE_SOURCE_DIR}/tests/library_package.sh ${CMAKE_COMMAND}
+             ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}/tests/recorder ${CMAKE_CXX_COMPILER} $<TARGET_FILE:comtrader>)
+    set_tests_properties(library_package PROPERTIES TIMEOUT 300)
+endif()
 
 # the library alone, as another program would use it
 add_executable(test_library_use tests/library_use.cpp)
