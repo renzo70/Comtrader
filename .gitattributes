@@ -11,3 +11,5 @@
 *.f64 binary
 *.cff -text
 *.CFF -text
+# GitHub writes the commit into it when it makes an archive (cmake/Version.cmake)
+.git_archival.txt export-subst

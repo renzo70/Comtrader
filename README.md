@@ -294,5 +294,10 @@ const measure::FaultAnalysis f = measure::analyzeFault(
 
 ## License
 
-GNU General Public License, version 3 ([LICENSE](LICENSE)). The
-fonts in `Comtrader/app/fonts` keep their own licenses, given beside them.
+Copyright (C) 2026 Renzo Fabian <renzo.fe@ieee.org>. GNU General Public License, version 3
+([LICENSE](LICENSE)). The fonts in `Comtrader/app/fonts` keep their own
+licenses, given beside them.
+
+Bugs: [issues](https://github.com/renzo70/Comtrader/issues). `comtrader
+version` says which version and which commit a program was built from:
+give it with a report.

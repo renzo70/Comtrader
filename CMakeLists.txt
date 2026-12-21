@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.17)
 project(Comtrader VERSION 0.2.0 LANGUAGES CXX)
 
+# What `comtrader version` says: this number, with -dev between releases (a
+# release: the suffix taken off, the commit tagged vX.Y.Z, the suffix put
+# back on the next), and the commit it is built from (cmake/Version.cmake).
+set(COMTRADER_VERSION "${PROJECT_VERSION}-dev")
+
 # With no build type said, the fast one: a record of a million samples takes
 # ten times longer without it.
 get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -61,9 +66,24 @@ endfunction()
 embed_font(kFontSans ${CMAKE_SOURCE_DIR}/Comtrader/app/fonts/DejaVuSans.ttf ${FONT_GEN_DIR}/font_sans.cpp)
 embed_font(kFontMono ${CMAKE_SOURCE_DIR}/Comtrader/app/fonts/JetBrainsMono-Regular.ttf ${FONT_GEN_DIR}/font_mono.cpp)
 
+# The version and the commit, written again at each build (only when they
+# change: a commit made, or changes made to the source).
+set(VERSION_GEN ${FONT_GEN_DIR}/version.cpp)
+# (the page's engine says the number alone: the page is kept in the
+# repository, and a commit in it would change with every commit)
+if(EMSCRIPTEN)
+    set(VERSION_NOCOMMIT -DNOCOMMIT=1)
+endif()
+set(VERSION_ARGS -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${VERSION_GEN} -DVERSION=${COMTRADER_VERSION} ${VERSION_NOCOMMIT}
+                 -P ${CMAKE_SOURCE_DIR}/cmake/Version.cmake)
+execute_process(COMMAND ${CMAKE_COMMAND} ${VERSION_ARGS})
+add_custom_target(comtrader_version COMMAND ${CMAKE_COMMAND} ${VERSION_ARGS} BYPRODUCTS ${VERSION_GEN}
+                  COMMENT "The version and the commit")
+
 # The commands, all but the fault locators: what the command line and the
 # web page's engine both hold.
 set(COMTRADER_COMMAND_SOURCES
+        ${VERSION_GEN}
         Comtrader/main.cpp
         Comtrader/app/Project.cpp
         Comtrader/app/CommandsCore.cpp
@@ -102,6 +122,7 @@ if(EMSCRIPTEN)
     target_compile_definitions(comtrader_engine PRIVATE COMTRADER_NO_MAIN)
     target_include_directories(comtrader_engine PRIVATE Comtrader)
     target_link_libraries(comtrader_engine PRIVATE comtrader_lib)
+    add_dependencies(comtrader_engine comtrader_version)
     target_link_options(comtrader_engine PRIVATE
             --no-entry
             -sMODULARIZE=1 -sEXPORT_NAME=ComtraderEngine -sSINGLE_FILE=1
@@ -151,6 +172,7 @@ add_executable(comtrader
         Comtrader/app/CommandsView.cpp
         Comtrader/app/CommandsCapture.cpp)
 target_link_libraries(comtrader PRIVATE comtrader_lib)
+add_dependencies(comtrader comtrader_version)
 
 # The page of `comtrader view` (web/dist/comtrader.html, made by the web
 # build: see comtrader_engine above) goes into the binary when it is there.
@@ -232,6 +254,8 @@ if(WIN32)
              $<TARGET_FILE:comtrader> ${CMAKE_SOURCE_DIR}/examples)
 endif()
 if(NOT WIN32)
+    add_test(NAME version COMMAND sh ${CMAKE_SOURCE_DIR}/tests/version.sh $<TARGET_FILE:comtrader>
+             ${CMAKE_COMMAND} ${CMAKE_SOURCE_DIR})
     add_test(NAME analyze_file COMMAND sh ${CMAKE_SOURCE_DIR}/tests/analyze_file.sh $<TARGET_FILE:comtrader>
              ${CMAKE_SOURCE_DIR}/examples)
     # C37.111's records, as each revision allows them

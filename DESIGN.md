@@ -1243,6 +1243,20 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
 
 ## 19. Decisiones abiertas y fases futuras
 
+- **[hecho 2026-12-21] Versión y autoría.** `comtrader version` dice el número, el commit con que
+  se compiló, el autor con su correo como contacto (Renzo Fabian <renzo.fe@ieee.org>), la
+  licencia, sin garantía, y el repositorio; `help` termina con una línea de autor. Texto solo ASCII (una consola de Windows sin
+  UTF-8). Versionado semántico, en 0.x mientras la interfaz pueda cambiar: los comandos, sus
+  flags, el `--json` (del que dependen los agentes) y el formato de `.comtrader/`; en 0.x la
+  cifra menor sube con un cambio incompatible de eso, el parche con las correcciones. El número
+  está solo en `CMakeLists.txt` (`project(... VERSION)`, más `-dev` entre versiones); una
+  versión: quitar `-dev`, etiquetar `vX.Y.Z` en master, volver a ponerlo. El commit lo escribe
+  `cmake/Version.cmake` en cada compilación: de git (con `-dirty` si hay cambios sin commit), o
+  de `.git_archival.txt`, que GitHub completa al armar un archivo del repositorio
+  (`export-subst`), como el que descargan `install.sh` e `install.ps1`. El motor de la página
+  dice solo el número: la página va en el repositorio y un commit dentro cambiaría con cada
+  commit. **[pendiente]** licencia Apache 2.0 cuando salga el demostrador.
+
 - **[hecho 2026-12-21] Instalar compilando en la máquina del usuario.** El demostrador
   (GitHub Pages, la terminal en el centro) invita a descargar; lo que se descarga es el código,
   y un script lo compila e instala: `install.sh` (Linux, macOS; g++ o clang) e `install.ps1`

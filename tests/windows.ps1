@@ -28,6 +28,8 @@ try {
     Copy-Item "$sel.dat" rel.dat
 
     # ---- the command
+    $r = Run @('version')
+    Check ($r.code -eq 0 -and $r.out -match '^comtrader \d+\.\d+\.\d+(-dev)?( \([0-9a-f]{7}(-dirty)?\))?\r?\n' -and $r.out -match 'Renzo Fabian' -and $r.out -notmatch '[^\x00-\x7f]') 'version: the number, the commit, the author, ASCII only' $r.out
     Check ((Run @('init')).code -eq 0) 'init'
     $r = Run @('open', "$sel.cfg", '--as', 'sel')
     Check ($r.code -eq 0) "open by its full name ($sel.cfg)" $r.out

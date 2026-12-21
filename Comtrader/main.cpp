@@ -10,9 +10,23 @@
 using cli::Args;
 using ctjson::Json;
 
+// The number and the commit built from (cmake/Version.cmake writes them)
+extern const char kComtraderVersion[];
+extern const char kComtraderCommit[];
+
 namespace {
 
-constexpr const char* kVersion = "0.2.0-dev";
+const char* const kVersion = kComtraderVersion;
+constexpr const char* kAuthor = "Renzo Fabian";
+constexpr const char* kEmail = "renzo.fe@ieee.org";
+constexpr const char* kUrl = "https://github.com/renzo70/Comtrader";
+constexpr const char* kLicense = "GPL-3.0";
+
+// 0.2.0-dev (a7cb8c8), or the number alone when the commit is not known
+std::string versionText() {
+    const std::string commit = kComtraderCommit;
+    return std::string(kVersion) + (commit.empty() ? "" : " (" + commit + ")");
+}
 
 struct CommandSpec {
     const char* name;
@@ -111,18 +125,20 @@ int runHelp(bool json_mode) {
         }
         Json response = cli::ok();
         response.put("version", kVersion);
+        response.put("commit", kComtraderCommit);
         response.put("commands", commands);
         std::cout << response.dump() << '\n';
         return 0;
     }
 
-    std::cout << "comtrader " << kVersion << " - COMTRADE waveform workbench\n\n"
+    std::cout << "comtrader " << versionText() << " - COMTRADE waveform workbench\n\n"
               << "Usage: comtrader <command> [options]\n\n"
               << "Commands:\n";
     for (const auto& spec : catalog()) {
         std::cout << "  " << spec.usage << '\n'
                   << "      " << spec.summary << (spec.implemented ? "\n" : "   [not implemented]\n");
     }
+    std::cout << "\nComtrader " << kVersion << ", by " << kAuthor << ": " << kUrl << " (comtrader version: its license)\n";
     return 0;
 }
 
@@ -130,9 +146,19 @@ int runVersion(bool json_mode) {
     if (json_mode) {
         Json response = cli::ok();
         response.put("version", kVersion);
+        response.put("commit", kComtraderCommit);
+        response.put("author", kAuthor);
+        response.put("email", kEmail);
+        response.put("license", kLicense);
+        response.put("url", kUrl);
         return cli::emit(response, true);
     }
-    std::cout << kVersion << '\n';
+    std::cout << "comtrader " << versionText() << "\n"
+              << "Copyright (C) 2026 " << kAuthor << " <" << kEmail << ">\n"
+              << "License GPLv3: GNU GPL version 3 <https://gnu.org/licenses/gpl.html>\n"
+              << "This is free software: you are free to change and redistribute it.\n"
+              << "There is NO WARRANTY, to the extent permitted by law.\n"
+              << kUrl << "\n";
     return 0;
 }
 
