@@ -1,5 +1,5 @@
 {
- "title": "",
+ "title": "phase a to ground on a test set: 32Q reads forward",
  "page": {
   "width": 560,
   "height": 860
@@ -17,13 +17,13 @@
     "fmt": "%.0f"
    },
    {
-    "k": "IA_PF",
+    "k": "IA before",
     "meta": "er.cev.IA_PF",
     "fmt": "%.0f",
     "unit": "A"
    },
    {
-    "k": "VA_PF",
+    "k": "VA before",
     "meta": "er.cev.VA_PF",
     "fmt": "%.0f",
     "unit": "kV"
@@ -73,7 +73,7 @@
     "value": ""
    },
    {
-    "k": "IA_PF",
+    "k": "IA before",
     "phasor": "er.IA",
     "at": 0.09,
     "gain": 1.41421356,
@@ -81,7 +81,7 @@
     "unit": "A"
    },
    {
-    "k": "VA_PF",
+    "k": "VA before",
     "phasor": "er.VA",
     "at": 0.09,
     "gain": 1.41421356,
@@ -151,8 +151,7 @@
     "k": "PMV05 ang",
     "sample": "er.PMV05",
     "at": 0.4,
-    "fmt": "%.1f",
-    "unit": "deg"
+    "fmt": "%.1f°"
    },
    {
     "k": "PMV06 X2",
@@ -172,8 +171,7 @@
     "k": "ang calc",
     "sample": "er.Z2_ang",
     "at": 0.4,
-    "fmt": "%.1f",
-    "unit": "deg"
+    "fmt": "%.1f°"
    },
    {
     "k": "X2 calc",
@@ -217,12 +215,12 @@
     {
      "ref": "er.VB_mag",
      "label": "VB",
-     "color": "#1F4E9A"
+     "color": "#2E86C1"
     },
     {
      "ref": "er.VC_mag",
      "label": "VC",
-     "color": "#222222"
+     "color": "#239B56"
     }
    ]
   },
@@ -239,12 +237,12 @@
     {
      "ref": "er.IB_mag",
      "label": "IB",
-     "color": "#1F4E9A"
+     "color": "#2E86C1"
     },
     {
      "ref": "er.IC_mag",
      "label": "IC",
-     "color": "#222222"
+     "color": "#239B56"
     },
     {
      "ref": "er.IG_mag",
