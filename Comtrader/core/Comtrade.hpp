@@ -87,6 +87,7 @@ private:
     int endsamp;
     vector<pair<double, long>> rate_table;
     string time_code, local_code, tmq_code, leapsec;
+    vector<string> cfg_warnings;
     string Time1;
     string TimeTrigger;
     int ft = -1; // 0 BINARY (int16), 1 ASCII, 2 BINARY32 (int32), 3 FLOAT32
@@ -136,6 +137,8 @@ public:
     // the .dat's data type: 0 BINARY, 1 ASCII, 2 BINARY32, 3 FLOAT32
     int getFileType() const { return ft; }
     double getTimeMultiplier() const { return timemult; }
+    // what read_cfg found off the standard and read anyway
+    const vector<string>& getWarnings() const { return cfg_warnings; }
     // C37.111-2013's last two lines, as written ("" before 2013)
     string getTimeCode() const { return time_code; }
     string getLocalCode() const { return local_code; }

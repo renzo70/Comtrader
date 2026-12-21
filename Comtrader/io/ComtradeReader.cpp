@@ -415,6 +415,36 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
     digital.put("file", "digital.json");
     digital.put("channels", digital_channels);
 
+    // What was found off the standard and read anyway; and the .dat
+    // against the samples the .cfg counts
+    std::vector<std::string> warnings = comtrade.getWarnings();
+    long samples = comtrade.getEndSample();
+    if (!paths.dat.empty() && fs::exists(paths.dat)) {
+        long have = 0;
+        if (comtrade.getFileType() == 1) {
+            std::ifstream in(paths.dat, std::ios::binary);
+            std::string l;
+            while (std::getline(in, l))
+                if (l.find_first_not_of(" \t\r") != std::string::npos) ++have;
+        } else {
+            const long bytes = 8 + comtrade.getAnalogChannelCount() * (comtrade.getFileType() == 0 ? 2 : 4)
+                               + 2 * ((comtrade.getDigitalChannelCount() + 15) / 16);
+            std::error_code ec;
+            const auto size = fs::file_size(paths.dat, ec);
+            have = ec ? samples : static_cast<long>(size / static_cast<std::uintmax_t>(bytes));
+            if (!ec && size % static_cast<std::uintmax_t>(bytes) != 0)
+                warnings.push_back("the .dat's size is not a whole number of samples of " + std::to_string(bytes)
+                                   + " bytes: the .cfg's channels or type may not be the .dat's");
+        }
+        if (have < samples) {
+            warnings.push_back("the .dat holds " + std::to_string(have) + " samples, the .cfg counts "
+                               + std::to_string(samples) + ": read " + std::to_string(have));
+            samples = have;
+        }
+    } else if (!paths.dat.empty()) {
+        warnings.push_back("no " + paths.dat);
+    }
+
     const double rate = comtrade.getSampleRate();
     Json time = Json::object();
     if (comtrade.getNumRates() == 0) {
@@ -427,7 +457,7 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
         time.put("type", "uniform");
         time.put("start", 0.0);
         time.put("step", rate > 0 ? 1.0 / rate : 0.0);
-        time.put("samples", comtrade.getEndSample());
+        time.put("samples", static_cast<double>(samples));
         time.put("unit", "s");
     } else {
         // `open` makes a record of each rate; read as one, it says them
@@ -453,6 +483,11 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
     source.put("revision", comtrade.getRevisionYear());
     source.put("cfg", paths.cfg);
     source.put("dat", paths.dat);
+    if (!warnings.empty()) {
+        Json w = Json::array();
+        for (const std::string& x : warnings) w.push(x);
+        source.put("warnings", w);
+    }
 
     Json timestamps = Json::object();
     const std::string rev = comtrade.getRevisionYear();
@@ -486,8 +521,8 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
     meta.put("device", comtrade.getRecordingDeviceId());
     meta.put("line_frequency", comtrade.getNominalFrequency());
     meta.put("sample_rate", rate);
-    meta.put("samples", comtrade.getEndSample());
-    meta.put("duration", comtrade.getDurationSeconds());
+    meta.put("samples", static_cast<double>(samples));
+    meta.put("duration", samples > 1 && rate > 0 ? static_cast<double>(samples - 1) / rate : 0.0);
     meta.put("time", time);
     meta.put("timestamps", timestamps);
     meta.put("alignment", alignment);

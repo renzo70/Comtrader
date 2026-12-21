@@ -5,6 +5,7 @@
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -363,6 +364,13 @@ int open(const Args& args) {
                 parts.emplace_back(alias, meta, entry);
             }
 
+            // what the file has off the standard, read anyway: said once
+            std::set<std::string> said;
+            for (auto& [a, m, e] : parts) {
+                if (const Json* src = m.getValue("source"))
+                    for (const std::string& w : src->getStringArray("warnings"))
+                        if (said.insert(w).second) std::cerr << "warning: " << opened_path << ": " << w << '\n';
+            }
             for (auto& [a, m, e] : parts) {
                 const fs::path record_dir = project->signalsDir() / a;
                 fs::create_directories(record_dir);

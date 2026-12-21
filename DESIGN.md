@@ -213,6 +213,14 @@ Reglas:
   códigos del registro; sin ellos, `0`. Las horas se comparan sin zona horaria ni horario de
   verano, al nanosegundo (`core/CivilTime.hpp`): `abs-time`, `trigger`, `--clock` y el desfase del
   disparo.
+- **Lo que la norma deja vacío o viejo** (2026-12-21): el lector exige solo los campos críticos
+  (en un canal analógico `An`, `a`, `b`; en uno de estado `Dn`; los conteos, las frecuencias y el
+  tipo del `.dat`). Un campo no crítico vacío toma su valor por defecto (`skew` 0, razón 1:1, P/S
+  desconocido, frecuencia de la red desconocida). Una línea de canal con los campos de 1991 se lee
+  como de 1991 aunque el archivo diga 1999 o 2013; una primera línea sin año es de 1991. La
+  estampa y el número de muestra binarios son enteros sin signo. Lo que se sale de la norma y se
+  lee igual -- `TT` distinto de `A + D`, una revisión desconocida, un `.dat` más corto que lo que
+  cuenta el `.cfg` (se leen las muestras que hay) -- queda en `source.warnings` y `open` lo avisa.
 - **Datos faltantes** (2026-12-19): lo que C37.111 marca como faltante -- un campo vacío en
   ASCII (1999, 2013), `99999` en ASCII de 1991, `0x8000` en BINARY, `0x80000000` en BINARY32 --
   se guarda como NaN en el store. `select` avisa cuántos hay por canal y `meta.analog[ch].missing`

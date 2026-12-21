@@ -4,35 +4,36 @@
 
 #include "cfg_digital.hpp"
 #include <sstream>
+#include <stdexcept>
+#include <cstdlib>
 
+// A status channel's line: Dn,ch_id,ph,ccbm,y from 1999 on, Dn,ch_id,y in
+// 1991. By its fields: a line of three is 1991's whatever the revision.
 cfg_digital::cfg_digital(string line, string rev_year) {
-
-    string token;
-    istringstream ss(line);
-
-    getline(ss,token,',');
-    Dn=stoi(token);
-    //cout<<Dn<<endl;
-
-    getline(ss,token,',');
-    ch_id=token;
-    //cout<<ch_id<<endl;
-
-    // 1999 and 2013 carry ph and ccbm; only the 1991 line (no year) lacks them
-    if(rev_year!="1991"){
-        getline(ss,token,',');
-        ph=token;
-        //cout<<ph<<endl;
-        getline(ss,token,',');
-        ccbm=token;
-        //cout<<ccbm<<endl;
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    vector<string> f;
+    {
+        string x;
+        istringstream ss(line);
+        while (getline(ss, x, ',')) f.push_back(x);
+        if (!line.empty() && line.back() == ',') f.emplace_back();
     }
-
-    getline(ss,token,',');
-    y=stoi(token);
-    //cout<<y<<endl;
-
-    ss.clear();
+    auto blank = [](const string& x) { return x.find_first_not_of(" \t") == string::npos; };
+    if (f.empty() || blank(f[0])) throw std::runtime_error("a .cfg status line lacks its number: '" + line + "'");
+    try {
+        Dn = stoi(f[0]);
+    } catch (const std::exception&) {
+        throw std::runtime_error("a .cfg status line has '" + f[0] + "' where its number goes: '" + line + "'");
+    }
+    ch_id = f.size() > 1 ? f[1] : string();
+    const bool r1991 = rev_year == "1991" || f.size() <= 3;
+    if (!r1991) {
+        ph = f.size() > 2 ? f[2] : string();
+        ccbm = f.size() > 3 ? f[3] : string();
+    }
+    // the normal state, 0 or 1; empty, 0
+    const string ys = r1991 ? (f.size() > 2 ? f[2] : string()) : (f.size() > 4 ? f[4] : string());
+    y = blank(ys) ? 0 : (std::atoi(ys.c_str()) != 0 ? 1 : 0);
 }
 
 cfg_digital::~cfg_digital() {

@@ -126,6 +126,11 @@ void Comtrade::read_cfg() {
     trim_in_place(station_name);
     trim_in_place(rec_dev_id);
     trim_in_place(rev_year);
+    cfg_warnings.clear();
+    // no revision year is 1991's first line
+    if (rev_year.empty()) rev_year = "1991";
+    else if (rev_year != "1991" && rev_year != "1999" && rev_year != "2013")
+        cfg_warnings.push_back("revision '" + rev_year + "' is none of C37.111's (1991, 1999, 2013): read as 1999");
 
     ss.clear();
 
@@ -133,48 +138,73 @@ void Comtrade::read_cfg() {
     //cout<<rec_dev_id<<endl;
     //cout<<rev_year<<endl;
 
-    getline(fileCFG,token,',');
-    TT=stoi(token);
-    //cout<<TT<<endl;
-
-    getline(fileCFG,token,',');
-    A=stoi(token);
-    //cout<<A<<endl;
-
-    getline(fileCFG,token);
-    D=stoi(token);
-    //cout<<D<<endl;
+    // TT,##A,##D
+    auto need = [&](bool got, const string& what) {
+        if (!got) throw std::runtime_error(filenameCFG + ": cut short before " + what);
+    };
+    auto count_of = [&](const string& field, const string& what) {
+        try {
+            return stoi(field);
+        } catch (const std::exception&) {
+            throw std::runtime_error(filenameCFG + ": '" + field + "' is not " + what);
+        }
+    };
+    need(static_cast<bool>(getline(fileCFG, line)), "the channel counts");
+    {
+        istringstream counts(line);
+        string tt, aa, dd;
+        getline(counts, tt, ',');
+        getline(counts, aa, ',');
+        getline(counts, dd);
+        TT = count_of(tt, "the number of channels");
+        A = count_of(aa, "the number of analog channels");
+        D = count_of(dd, "the number of status channels");
+        if (A < 0 || D < 0) throw std::runtime_error(filenameCFG + ": a negative number of channels");
+        if (TT != A + D)
+            cfg_warnings.push_back("it counts " + to_string(TT) + " channels, " + to_string(A) + " analog and "
+                                   + to_string(D) + " status: read as " + to_string(A + D));
+    }
     LOG_INFO("Total signals: "+to_string(TT)+". ("+to_string(A)+" analog, "+to_string(D)+" digital)");
     for(int i=0; i<A; ++i){
-        getline(fileCFG,line);
+        need(static_cast<bool>(getline(fileCFG,line)), "analog channel " + to_string(i + 1));
         //cout<<line<<endl;
         analog_var.emplace_back(line, rev_year);
         //analog_var.push_back(analog_buff);
     }
 
     for(int i=0; i<D; ++i){
-        getline(fileCFG, line);
+        need(static_cast<bool>(getline(fileCFG, line)), "status channel " + to_string(i + 1));
         //cout<<line<<endl;
         digital_var.emplace_back(line,rev_year);
         //digital_var.push_back(digital_buff);
     }
 
-    getline(fileCFG,token);
-    If=stod(token);
-    //cout<<"If="<<If<<endl;
+    // the line frequency: non-critical, an empty one is unknown (0)
+    need(static_cast<bool>(getline(fileCFG,token)), "the line frequency");
+    trim_in_place(token);
+    If = 0.0;
+    if (!token.empty()) {
+        try { If = stod(token); } catch (const std::exception&) {
+            cfg_warnings.push_back("line frequency '" + token + "' is not a number: taken as unknown");
+        }
+    }
 
-    getline(fileCFG,token);
-    nrates=stoi(token);
+    need(static_cast<bool>(getline(fileCFG,token)), "the number of sampling rates");
+    nrates = count_of(token, "the number of sampling rates");
 
     // one "samp,endsamp" line per rate; with nrates 0 (no fixed rate, the
     // .dat stamps give the times) still one line, "0,endsamp". endsamp is
     // the number of the last sample at that rate, counted from the first.
     rate_table.clear();
     for (int k = 0; k < std::max(nrates, 1); ++k) {
-        getline(fileCFG,token,',');
-        const double rate = stod(token);
-        getline(fileCFG,token);
-        rate_table.push_back({rate, stol(token)});
+        need(static_cast<bool>(getline(fileCFG,line)), "sampling rate " + to_string(k + 1));
+        const auto comma = line.find(',');
+        try {
+            rate_table.push_back({stod(line.substr(0, comma)),
+                                  comma == string::npos ? throw std::runtime_error("") : stol(line.substr(comma + 1))});
+        } catch (const std::exception&) {
+            throw std::runtime_error(filenameCFG + ": '" + line + "' is not a sampling rate and its last sample");
+        }
     }
     samp = rate_table.front().first;
     endsamp = static_cast<int>(rate_table.back().second);
@@ -1265,7 +1295,7 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
     double last_relative_time = 0.0;
     bool has_window_sample = false;
 
-    auto process_sample = [&](int sample_number, double now_time, const vector<double>& analog_values,
+    auto process_sample = [&](long long sample_number, double now_time, const vector<double>& analog_values,
                               const vector<int>& digital_values) {
         if (!in_window(now_time)) {
             return;
@@ -1322,7 +1352,7 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
             for (int sample = 0; sample < endsamp && getline(fileDAT, line); ++sample) {
                 istringstream ss(line);
                 getline(ss, token, ',');
-                const int sample_number = stoi(token);
+                const long long sample_number = blank(token) ? sample + 1 : stoll(token);
                 getline(ss, token, ',');
                 // with a rate the stamp is not needed, and 2013 lets it be empty
                 double now_time = 0.0;
@@ -1360,13 +1390,18 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
             int ibuff = 0;
             const int digital_words = static_cast<int>(ceil(D / 16.0));
             for (int sample = 0; sample < endsamp; ++sample) {
-                int sample_number = 0;
+                // the sample's number and stamp: unsigned 32-bit integers
+                uint32_t sample_number = 0, stamp = 0;
                 fileDAT.read(reinterpret_cast<char*>(&sample_number), 4);
-                fileDAT.read(reinterpret_cast<char*>(&ibuff), 4);
+                fileDAT.read(reinterpret_cast<char*>(&stamp), 4);
                 if (!fileDAT) {
                     break;
                 }
-                const double now_time = sampleTime(sample, ibuff);
+                // 0xFFFFFFFF: no stamp (2013), which a rate makes needless
+                if (!by_rate && stamp == 0xFFFFFFFFu)
+                    throw std::runtime_error(filenameDAT + ": sample " + to_string(sample_number)
+                                             + " has no time stamp, and the .cfg gives no sampling rate");
+                const double now_time = sampleTime(sample, static_cast<double>(stamp));
 
                 vector<double> analog_values(A, 0.0);
                 for (int j = 0; j < A; ++j) {

@@ -10,8 +10,8 @@ fail() { echo "FAIL $*"; exit 1; }
 crlf() { sed 's/$/\r/'; }   # C37.111 ends every line with CR LF
 # an integer as N little-endian bytes: le VALUE N
 le() {
-    n=$1; i=0
-    while [ $i -lt "$2" ]; do printf "\\$(printf %03o $((n & 255)))"; n=$((n >> 8)); i=$((i + 1)); done
+    _n=$1; _k=0   # names of its own: sh has no local variables
+    while [ $_k -lt "$2" ]; do printf "\\$(printf %03o $((_n & 255)))"; _n=$((_n >> 8)); _k=$((_k + 1)); done
 }
 # a one-analog, one-status .cfg: one NAME REV TYPE [RATE,LAST]
 one() {
@@ -185,3 +185,52 @@ grep -q 'warning: e, w tell their clocks' out.txt || fail "mixed clocks not said
 [ "$(tr -d '\r' < ee.cfg | tail -n 2 | head -n 1)" = "-5,-5" ] || fail "time_code not written back: $(tail -n 2 ee.cfg)"
 cd ..
 echo "ok    2013's time_code: records aligned in UTC, and written back"
+
+# ---- what the standard lets be empty, and lines older than the revision
+mkdir p7 && cd p7
+crlf > old.cfg <<'X'
+ST,DEV,1999
+3,2A,1D
+1,VA,A,,V,1,0,,,
+2,VB,B,,V,2,0,0,-32767,32767,,,
+1,TRIP,0
+
+1
+1000,4
+15/07/2024,10:00:00.000000
+15/07/2024,10:00:00.000000
+ASCII
+1
+X
+printf '1,0,1,2,0\r\n2,1000,2,3,1\r\n3,2000,3,4,1\r\n4,3000,4,5,0\r\n' > old.dat
+"$ct" open old.cfg --as o > out.txt 2>&1 || fail "empty fields, 1991 lines in 1999: $(cat out.txt)"
+"$ct" select o -a VA,VB -d TRIP > /dev/null 2>&1
+"$ct" samples -o s.csv > /dev/null
+[ "$(tail -n +2 s.csv | cut -d, -f5 | tr '\n' ' ')" = "4 6 8 10 " ] || fail "VB (a = 2): $(cat s.csv)"
+"$ct" events o | grep -q 'TRIP (initial 0): \[0.001,1\] \[0.003,0\]' || fail "1991's status line in 1999: $("$ct" events o)"
+# TT is not A + D; the .dat is short; a first line with an empty revision is 1991's
+crlf > cut.cfg <<'X'
+ST,DEV,
+5,1A,1D
+1,VA,A,,V,1,0,0,-32767,32767
+1,TRIP,0
+60
+1
+1000,6
+07/15/24,10:00:00.000000
+07/15/24,10:00:00.000000
+BINARY
+X
+{ for i in 0 1 2 3; do le $((i + 1)) 4; le $((i * 1000)) 4; le $((i * 10)) 2; le 0 2; done; } > cut.dat
+"$ct" open cut.cfg --as c > out.txt 2>&1 || fail "a short .dat: $(cat out.txt)"
+grep -q 'warning: .*counts 5 channels, 1 analog and 1 status' out.txt || fail "TT not said: $(cat out.txt)"
+grep -q 'warning: .*the .dat holds 4 samples, the .cfg counts 6: read 4' out.txt || fail "short .dat not said: $(cat out.txt)"
+"$ct" info c | grep -q 'revision: *1991' || fail "empty revision: $("$ct" info c)"
+grep -q 'opened c: .* 4 samples' out.txt || fail "short .dat's samples: $(cat out.txt)"
+# stamps past 2^31 microseconds (a 36-minute record): unsigned
+one big 1999 BINARY 0,3
+{ for i in 0 1 2; do le $((i + 1)) 4; le $((3000000000 + i * 1000)) 4; le $((i + 1)) 2; le 0 2; done; } > big.dat
+"$ct" open big.cfg --as g > out.txt 2>&1 || fail "stamps past 2^31: $(cat out.txt)"
+grep -q 'opened g: .* 3 samples @ 1000 Hz' out.txt || fail "stamps past 2^31: $(cat out.txt)"
+cd ..
+echo "ok    empty non-critical fields, 1991's lines in later files, a short .dat, unsigned stamps"
