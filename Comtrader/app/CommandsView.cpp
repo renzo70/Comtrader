@@ -49,13 +49,24 @@
 #include "core/Json.hpp"
 #include "io/ComtradeReader.hpp"
 
-#ifndef _WIN32
+#include <chrono>
+#include <thread>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
-#include <csignal>
 #include <netinet/in.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
-#include <thread>
 #include <unistd.h>
 #endif
 
@@ -73,17 +84,40 @@ using ctjson::Json;
 using io::ComtradeReader;
 using io::RecordPaths;
 
-#ifdef _WIN32
-
-int view(const Args& args) {
-    return cli::emit(cli::fail("view is not available on Windows yet", "view"), args.json());
-}
-
-#else
-
 namespace {
 
 namespace fs = std::filesystem;
+
+// ---- the sockets of this computer: the same calls on Windows (Winsock) and
+// elsewhere, but for a few names
+#ifdef _WIN32
+using Socket = SOCKET;
+const Socket kNoSocket = INVALID_SOCKET;
+void closeSocket(Socket s) {
+    ::shutdown(s, SD_BOTH);
+    ::closesocket(s);
+}
+#else
+using Socket = int;
+const Socket kNoSocket = -1;
+void closeSocket(Socket s) {
+    ::shutdown(s, SHUT_RDWR);
+    ::close(s);
+}
+#endif
+
+void nap(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+// The page has gone away: the other end closed (a read would end at once).
+bool hungUp(Socket s) {
+    fd_set in;
+    FD_ZERO(&in);
+    FD_SET(s, &in);
+    timeval now{};
+    if (::select(static_cast<int>(s) + 1, &in, nullptr, nullptr, &now) <= 0) return false;
+    char probe;
+    return ::recv(s, &probe, 1, MSG_PEEK) == 0;
+}
 
 struct Listed {
     std::string path;
@@ -110,7 +144,9 @@ struct Subject {
 bool listOne(const fs::path& p, std::vector<Listed>& out, std::set<std::string>& seen) {
     std::error_code ec;
     if (!fs::is_regular_file(p, ec) || ec) return false;
-    const std::string path = p.string();
+    // with / between the names, on Windows too: the page's own files take
+    // them so (C:/data/fault.cfg)
+    const std::string path = p.generic_string();
     if (!seen.insert(path).second) return true;
     Listed l;
     l.path = path;
@@ -145,8 +181,10 @@ std::vector<Listed> listFiles(const Subject& subject) {
             for (const auto& [name, entry] : records->objectItems()) {
                 (void)name;
                 for (const char* key : {"cfg", "dat", "pl4", "cev", "cff"}) {
-                    const std::string file = entry.getString(key, "");
-                    if (!file.empty()) listOne(fs::path(file), out, seen);
+                    // a file opened by a relative name is the project's
+                    // directory's: the page works there
+                    const fs::path file(entry.getString(key, ""));
+                    if (!file.empty()) listOne((file.is_absolute() ? file : subject.root / file).lexically_normal(), out, seen);
                 }
             }
         }
@@ -185,7 +223,7 @@ std::string stampNow(const Subject& subject) {
     if (subject.live.empty()) files = listFiles(subject);
     if (!subject.layout.empty()) {
         std::set<std::string> seen;
-        if (!listOne(subject.layout, files, seen)) files.push_back({subject.layout.string(), 0, "gone"});
+        if (!listOne(subject.layout, files, seen)) files.push_back({subject.layout.generic_string(), 0, "gone"});
     } else if (!subject.live.empty()) {
         return "live";
     }
@@ -210,6 +248,9 @@ Json manifest(const Subject& subject) {
     const std::vector<Listed> files = listFiles(subject);
     Json j = cli::ok();
     putLayout(subject, j);
+#ifdef _WIN32
+    j.put("paths", "windows");   // the records' own names (C:\\data\\fault.cfg): the page takes them as this computer does
+#endif
     if (!subject.live.empty()) {
         // a live run: no file to hand out, the frames come by /api/live/stream
         j.put("mode", "live");
@@ -226,14 +267,14 @@ Json manifest(const Subject& subject) {
         return j;
     }
     j.put("mode", subject.files ? "files" : "project");
-    j.put("root", subject.files ? std::string() : subject.root.string());
+    j.put("root", subject.files ? std::string() : subject.root.generic_string());
     j.put("title", subject.files ? (subject.open.empty() ? std::string() : fs::path(subject.open.front().path).filename().string())
                                  : subject.root.filename().string());
     j.put("show", toArray(subject.show));
     Json open = Json::array();
     for (const Opened& o : subject.open) {
         Json e = Json::object();
-        e.put("path", o.path);
+        e.put("path", fs::path(o.path).generic_string());
         e.put("as", o.as);
         open.push(e);
     }
@@ -284,9 +325,14 @@ std::map<std::string, std::string> queryOf(const std::string& query) {
     return out;
 }
 
-bool sendAll(int fd, const char* data, std::size_t n) {
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0   // (Windows has no SIGPIPE; macOS: SO_NOSIGPIPE, on each socket)
+#endif
+
+bool sendAll(Socket fd, const char* data, std::size_t n) {
     while (n > 0) {
-        const ssize_t w = ::send(fd, data, n, MSG_NOSIGNAL);
+        const int part = static_cast<int>(std::min<std::size_t>(n, 1 << 20));
+        const auto w = ::send(fd, data, part, MSG_NOSIGNAL);
         if (w <= 0) return false;
         data += w;
         n -= static_cast<std::size_t>(w);
@@ -294,7 +340,7 @@ bool sendAll(int fd, const char* data, std::size_t n) {
     return true;
 }
 
-bool sendHead(int fd, int code, const char* what, const char* type, std::uintmax_t length) {
+bool sendHead(Socket fd, int code, const char* what, const char* type, std::uintmax_t length) {
     std::ostringstream head;
     head << "HTTP/1.1 " << code << ' ' << what << "\r\n"
          << "Content-Type: " << type << "\r\n"
@@ -307,11 +353,13 @@ bool sendHead(int fd, int code, const char* what, const char* type, std::uintmax
     return sendAll(fd, s.data(), s.size());
 }
 
-void answer(int fd, int code, const char* what, const char* type, const std::string& body) {
+void answer(Socket fd, int code, const char* what, const char* type, const std::string& body) {
     if (sendHead(fd, code, what, type, body.size())) sendAll(fd, body.data(), body.size());
 }
 
 // ---- a live run (LiveRing.hpp): what it is, and its frames as they come
+// (its ring is POSIX shared memory: not on Windows)
+#ifndef _WIN32
 
 std::string hex64(std::uint64_t v) {
     char b[24];
@@ -378,7 +426,7 @@ Json liveInfo(const live::Ring& ring) {
 // while none does. `first` not following the block before, or another
 // `run`: frames were skipped (the page asked too late, or the program
 // started again).
-void liveStream(const std::string& path, int fd, double back) {
+void liveStream(const std::string& path, Socket fd, double back) {
     std::unique_ptr<live::Ring> ring;
     try {
         ring = std::make_unique<live::Ring>(path);
@@ -453,10 +501,10 @@ void liveStream(const std::string& path, int fd, double back) {
                 }
             }
         }
-        timespec nap{0, 20000000L};
-        ::nanosleep(&nap, nullptr);
+        nap(20);
     }
 }
+#endif  // _WIN32
 
 struct Server {
     Subject subject;
@@ -465,12 +513,12 @@ struct Server {
     int port = 0;
 };
 
-void handle(const Server& server, int fd) {
+void handle(const Server& server, Socket fd) {
     // the request's head
     std::string req;
     char buf[4096];
     while (req.find("\r\n\r\n") == std::string::npos && req.size() < 32768) {
-        const ssize_t r = ::recv(fd, buf, sizeof buf, 0);
+        const auto r = ::recv(fd, buf, sizeof buf, 0);
         if (r <= 0) break;
         req.append(buf, static_cast<std::size_t>(r));
     }
@@ -515,6 +563,9 @@ void handle(const Server& server, int fd) {
 
     if (path == "/api/live/info" || path == "/api/live/stream") {
         if (server.subject.live.empty()) return answer(fd, 404, "Not Found", "text/plain", "no live run was asked for\n");
+#ifdef _WIN32
+        return answer(fd, 404, "Not Found", "text/plain", "no live run on Windows\n");
+#else
         if (path == "/api/live/stream") {
             double back = 0.0;
             try {
@@ -531,15 +582,15 @@ void handle(const Server& server, int fd) {
             // not started yet: the page asks again
             return answer(fd, 200, "OK", "application/json", cli::fail(ex.what(), "view").dump());
         }
+#endif
     }
 
     if (path == "/api/wait") {
         const std::string have = param("v");
         std::string now = stampNow(server.subject);
         for (int k = 0; k < 100 && now == have; ++k) {   // up to 25 s, then the page asks again
-            ::usleep(250000);
-            char probe;
-            if (::recv(fd, &probe, 1, MSG_PEEK | MSG_DONTWAIT) == 0) return;   // the page went away
+            nap(250);
+            if (hungUp(fd)) return;   // the page went away
             now = stampNow(server.subject);
         }
         Json j = cli::ok();
@@ -601,11 +652,15 @@ int view(const Args& args) {
 
         // ---- a live run: the ring of a real-time program (OpenHIL), by its name or its path
         if (args.has("--live")) {
+#ifdef _WIN32
+            throw std::runtime_error("--live: a live run is not available on Windows");
+#else
             subject.live_name = args.value("--live", "");
             if (subject.live_name.empty() || subject.live_name.rfind("--", 0) == 0)
                 throw std::runtime_error("--live takes the run's name (openhil.NAME in /dev/shm) or its ring's path");
             if (!names.empty()) throw std::runtime_error("view shows records or a live run, not the two together");
             subject.live = live::ringPath(subject.live_name);
+#endif
         }
 
         // ---- what to show: files, or the project's records
@@ -631,6 +686,7 @@ int view(const Args& args) {
         std::size_t nrecords = 0;
         std::string live_said;
         if (!subject.live.empty()) {
+#ifndef _WIN32
             try {
                 const live::Ring ring(subject.live);
                 const live::RingHeader& h = ring.header();
@@ -645,6 +701,7 @@ int view(const Args& args) {
                 if (const std::size_t v = why.find(": the ring there is of version"); v != std::string::npos)
                     live_said += " (" + why.substr(v + 2) + ")";
             }
+#endif
         } else if (subject.files) {
             if (subject.open.size() != names.size())
                 throw std::runtime_error("view takes records of the project, or records' files, not the two together");
@@ -693,22 +750,31 @@ int view(const Args& args) {
         // --port 0: any free one
         const int want = args.value("--port", "").empty() ? 8765 : std::stoi(args.value("--port", ""));
         if (want < 0 || want > 65535) throw std::runtime_error("--port takes a number from 0 (any free one) to 65535");
-        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-        if (fd < 0) throw std::runtime_error("cannot make a socket");
+#ifdef _WIN32
+        {
+            WSADATA wsa;
+            if (::WSAStartup(MAKEWORD(2, 2), &wsa) != 0) throw std::runtime_error("cannot start the sockets (Winsock)");
+        }
+#endif
+        const Socket fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd == kNoSocket) throw std::runtime_error("cannot make a socket");
+#ifndef _WIN32
+        // (on Windows SO_REUSEADDR would let two take the same port)
         const int yes = 1;
         ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+#endif
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         addr.sin_port = htons(static_cast<std::uint16_t>(want));
         if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
             if (!args.value("--port", "").empty()) {
-                ::close(fd);
+                closeSocket(fd);
                 throw std::runtime_error("port " + std::to_string(want) + " is taken: give another with --port");
             }
             addr.sin_port = 0;   // the usual one is taken: any free one
             if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
-                ::close(fd);
+                closeSocket(fd);
                 throw std::runtime_error("cannot listen on 127.0.0.1");
             }
         }
@@ -716,7 +782,7 @@ int view(const Args& args) {
         ::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len);
         server.port = ntohs(addr.sin_port);
         if (::listen(fd, 16) != 0) {
-            ::close(fd);
+            closeSocket(fd);
             throw std::runtime_error("cannot listen on 127.0.0.1");
         }
         const std::string url = "http://127.0.0.1:" + std::to_string(server.port) + "/?k=" + server.key;
@@ -742,37 +808,45 @@ int view(const Args& args) {
                       << "  Ctrl-C ends it" << std::endl;
         }
         if (!args.has("--no-browser")) {
-#ifdef __APPLE__
-            const std::string opener = "open";
-#else
-            const std::string opener = "xdg-open";
-#endif
             // (the address holds digits and letters only)
-            const int rc = std::system((opener + " '" + url + "' >/dev/null 2>&1 &").c_str());
+#if defined(_WIN32)
+            const std::string line = "start \"\" \"" + url + "\"";
+#elif defined(__APPLE__)
+            const std::string line = "open '" + url + "' >/dev/null 2>&1 &";
+#else
+            const std::string line = "xdg-open '" + url + "' >/dev/null 2>&1 &";
+#endif
+            const int rc = std::system(line.c_str());
             (void)rc;
         }
 
         for (;;) {
-            const int c = ::accept(fd, nullptr, nullptr);
-            if (c < 0) continue;
+            const Socket c = ::accept(fd, nullptr, nullptr);
+            if (c == kNoSocket) continue;
+#ifdef _WIN32
+            const DWORD tv = 10000;   // ms
+            ::setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof tv);
+#else
             timeval tv{};
             tv.tv_sec = 10;
             ::setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+#endif
+#ifdef SO_NOSIGPIPE
+            const int on = 1;   // (macOS: a page gone away is no SIGPIPE)
+            ::setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
             std::thread([&server, c] {
                 try {
                     handle(server, c);
                 } catch (const std::exception&) {
                     // a request that cannot be answered is dropped
                 }
-                ::shutdown(c, SHUT_RDWR);
-                ::close(c);
+                closeSocket(c);
             }).detach();
         }
     } catch (const std::exception& ex) {
         return cli::emit(cli::fail(ex.what(), "view"), json);
     }
 }
-
-#endif  // _WIN32
 
 }  // namespace commands

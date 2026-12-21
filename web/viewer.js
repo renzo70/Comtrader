@@ -1353,6 +1353,7 @@
 
   async function mirror(man) {
     const sv = S.served, ct = S.ct;
+    if (man.paths === 'windows') ct.windowsPaths();   // C:\data\fault.cfg, as the program there names it
     let fetched = 0;
     for (const f of man.files) {
       const have = sv.cache.get(f.path);

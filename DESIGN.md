@@ -877,8 +877,16 @@ JavaScript, ni bibliotecas de terceros en la página.
   `/api/file?path=` un archivo de esa lista; `/api/wait?v=SELLO` responde cuando el proyecto
   cambia (espera larga, 25 s). La página copia esos archivos a la memoria del motor, en las
   mismas rutas del disco: los nombres de registro y los comandos son los de la terminal.
-  Desde otra máquina, por túnel SSH (`ssh -L`); no hay `--listen` a la red. En Windows
-  `view` aún no existe (la página desde el disco sí funciona).
+  Desde otra máquina, por túnel SSH (`ssh -L`); no hay `--listen` a la red.
+- **`view` en Windows** (2026-12-21): el mismo servidor sobre Winsock (`WSAStartup`,
+  `closesocket`; el navegador se abre con `start`). El modo en vivo no: su anillo es memoria
+  compartida POSIX. Las rutas: el manifiesto las da con `/` (`C:/datos/falla.cfg`) y dice
+  `"paths":"windows"`; la página entonces toma, en su motor, `\` como `/` y una unidad (`C:`)
+  como un directorio en la raíz (`/C:/...`), dondequiera que aparezca en la ruta: así un
+  registro abierto como `C:\datos\falla.cfg` o `..\datos\falla.cfg` se lee en la página tal
+  como `session.json` lo nombra. Un archivo abierto con nombre relativo se lista en el
+  directorio del proyecto (antes, en cualquier sistema, la página lo ponía en la raíz y
+  `select` en la página fallaba con "cannot open").
 - **Límites de hoy.** La página copia todos los archivos del proyecto al abrir (un store
   enorme tarda). Un COMTRADE pasa por texto camino al store (herencia del lector): 2 millones
   de muestras × 6 canales tardan ~18 s en la página y ~27 s en el nativo de depuración; después
@@ -1235,6 +1243,18 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
 
 ## 19. Decisiones abiertas y fases futuras
 
+- **[hecho 2026-12-21] Instalar compilando en la máquina del usuario.** El demostrador
+  (GitHub Pages, la terminal en el centro) invita a descargar; lo que se descarga es el código,
+  y un script lo compila e instala: `install.sh` (Linux, macOS; g++ o clang) e `install.ps1`
+  (Windows, g++ de MinGW-w64; si falta g++ o CMake ofrece instalarlos con `winget` y pregunta
+  antes). Un binario compilado en la máquina no lleva la marca de "descargado", así que ni
+  Gatekeeper ni SmartScreen lo detienen, sin firmas. Van a `~/.local/bin` o
+  `%LOCALAPPDATA%\Programs\comtrader\bin` (`cmake --install`). En MinGW el `.exe` se enlaza
+  estático: solo depende de DLL del sistema. El CI (`.github/workflows/ci.yml`) corre esos
+  mismos scripts con `--test` en Linux, macOS y Windows, y arma la página con Emscripten
+  7.0.5. **[pendiente]** binarios firmados en Releases (Apple Developer ID; en Windows
+  Artifact Signing o un certificado), para quien no quiera compilar.
+
 - **[abierto]** Default de revisión/formato del COMTRADE writer (§16).
 - **[abierto]** Alcance de eventos SOE: solo digitales vs. umbrales analógicos / anotaciones (§7).
 - **[hecho 2026-07-11]** `Pl4Reader` (ATP/EMTP), analógicas: `io/Pl4Reader.{hpp,cpp}` lee
@@ -1255,7 +1275,7 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
 - **[hecho 2026-12-15]** Un `meta.json` sin bloque `source` es un store nativo (una corrida de
   CTP, un tramo congelado): `select`, `analyze` y los digitales lo tratan como tal. Antes
   `select` sobre un store de CTP fallaba buscando un `.cfg` que no existe.
-- **[pendiente]** Del visor: disparo y captura desde la terminal (§14.3); `view` en Windows;
+- **[pendiente]** Del visor: disparo y captura desde la terminal (§14.3);
   copiar al navegador solo los canales que se piden; el camino binario del `.dat` al store.
 - **[fase futura]** `resample` para aritmética inter-registro de distinta tasa.
 - **[fase futura]** `ctplot` standalone sobre la biblioteca de plot.

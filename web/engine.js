@@ -59,8 +59,30 @@
     }
 
     // ---- the engine's files
+    // A project served from Windows (comtrader view there) names its files
+    // as Windows does: C:\data\fault.cfg, or ..\data\fault.cfg. From here
+    // on the engine takes them so: \ as /, and a drive (C:) as a directory
+    // at the top, /C:/data/fault.cfg, wherever in a path it comes (a name
+    // of a drive joined to the working directory starts again there).
+    windowsPaths() {
+      const FS = this.m.FS;
+      if (FS._windowsPaths) return;
+      const look = FS.lookupPath;
+      const drive = /(?:^|\/)([A-Za-z]):(?=\/|$)/g;
+      const local = (p) => {
+        if (typeof p !== 'string') return p;
+        const q = p.replace(/\\/g, '/');
+        let at = -1;
+        for (let m; (m = drive.exec(q)) !== null;) at = m.index + (m[0][0] === '/' ? 1 : 0);
+        if (at < 0) return q;
+        return '/' + q[at].toUpperCase() + q.slice(at + 1);
+      };
+      FS.lookupPath = function (path, opts) { return look.call(FS, local(path), opts); };
+      FS._windowsPaths = local;
+    }
     mkdirs(dir) {
       const FS = this.m.FS;
+      if (FS._windowsPaths) dir = FS._windowsPaths(dir);
       let cur = '';
       for (const part of dir.split('/')) {
         if (part === '') continue;

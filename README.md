@@ -70,12 +70,38 @@ output with one script (`run.sh`), and keeps that output beside it.
 | [**4. From `.pl4` to COMTRADE**](examples/4-pl4-to-comtrade): the same run converted to a COMTRADE record and checked: all 36 channels identical to the `.pl4`, sample by sample. | |
 | [**5. A SEL `.CEV` file**](examples/5-sel-cev): a relay's compressed event report, read with its summary, its own quantities and its settings: an SEL-421 on a test set, checking its negative-sequence directional element. The Z2 the relay computed and the Z2 Comtrader computes from the same samples agree to the third digit (2.42 Ω at −91°); the event is then written as COMTRADE and read back identical. | ![](examples/5-sel-cev/out/sel421_er.png) |
 
+## Install
+
+Comtrader is built on your own computer from its source, in about a
+minute: it needs a C++20 compiler and CMake, nothing else. A script checks
+for them, builds, and installs the command for you alone.
+
+Linux and macOS (g++ 11 or clang 14, or newer; on macOS
+`xcode-select --install` and `brew install cmake`):
+
+```
+curl -fsSL https://raw.githubusercontent.com/renzo70/Comtrader/master/install.sh | sh
+```
+
+Windows, in PowerShell (g++ from MinGW-w64; when g++ or CMake is missing
+the script offers to install it with `winget`, and asks first):
+
+```
+irm https://raw.githubusercontent.com/renzo70/Comtrader/master/install.ps1 | iex
+```
+
+The command goes to `~/.local/bin` (on Windows
+`%LOCALAPPDATA%\Programs\comtrader\bin`, put in your PATH). From a copy of
+this repository, `sh install.sh` or `.\install.ps1` builds that copy;
+`--test` (`-Test`) runs the tests first. Or build it by hand, as below.
+
 ## Build
 
 Comtrader builds and runs on Linux and on Windows, and gives the same
 results on both: the same measurements, and the same COMTRADE files byte
 for byte. It needs a C++20 compiler and CMake. Nothing else. The fonts
 are built into the program, so a figure looks the same on every system.
+`cmake --install build --prefix DIR` puts the command in `DIR/bin`.
 
 ### Linux
 
@@ -117,8 +143,9 @@ cmake --build build                 # the program, with the new page
 ```
 
 `ctest` in `build-wasm` checks the engine against the native program, and
-drives the page in a Firefox with no window. `view` itself and
-`capture` are not on Windows yet; the page from the disk is.
+drives the page in a Firefox with no window. `view` serves the page on
+Windows too; `capture` and `view --live` are not on Windows (a live run's
+ring is POSIX shared memory).
 
 ## Use
 

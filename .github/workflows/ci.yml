@@ -1,0 +1,77 @@
+# Comtrader built from its source and tested where its users build it:
+# Linux (g++), macOS (Apple's clang) and Windows (g++, MinGW-w64), each by
+# the install script a user runs (install.sh, install.ps1), with its tests.
+# And the page (web/): built with Emscripten, its engine tested under node
+# and the viewer in Firefox.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.sh --test
+        run: COMTRADER_PREFIX="$RUNNER_TEMP/prefix" sh install.sh --test
+      - name: the installed command
+        run: |
+          "$RUNNER_TEMP/prefix/bin/comtrader" help | head -1
+          cd "$RUNNER_TEMP" && "$RUNNER_TEMP/prefix/bin/comtrader" analyze "$GITHUB_WORKSPACE/examples/1-comtrade/sel421_ag_fault.cfg" | head -4
+
+  windows:
+    name: windows-latest (g++)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+      - name: install.ps1 -Test
+        shell: powershell
+        run: |
+          $env:Path = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;" + $env:Path
+          $env:COMTRADER_PREFIX = "$env:RUNNER_TEMP\prefix"
+          .\install.ps1 -Test -Yes
+      - name: the installed command
+        shell: powershell
+        run: |
+          & "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" help | Select-Object -First 1
+          Set-Location $env:RUNNER_TEMP
+          & "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" analyze "$env:GITHUB_WORKSPACE\examples\1-comtrade\sel421_ag_fault.cfg" | Select-Object -First 4
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  page:
+    name: page (Emscripten 7.0.5)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Emscripten 7.0.5
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk "$RUNNER_TEMP/emsdk"
+          cd "$RUNNER_TEMP/emsdk" && ./emsdk install 7.0.5 && ./emsdk activate 7.0.5
+      - name: the page, then the command, and their tests
+        run: |
+          . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-wasm
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j4
+          ctest --test-dir build --output-on-failure
+          # (again, now that build/comtrader is there: the page's tests run against it)
+          emcmake cmake -S . -B build-wasm
+          ctest --test-dir build-wasm --output-on-failure

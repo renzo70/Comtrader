@@ -170,12 +170,23 @@ if(EXISTS ${VIEWER_PAGE})
 else()
     message(STATUS "web/dist/comtrader.html not found: 'comtrader view' will need --page FILE")
 endif()
-if(NOT WIN32)
-    find_package(Threads REQUIRED)
-    target_link_libraries(comtrader PRIVATE Threads::Threads)
+find_package(Threads REQUIRED)
+target_link_libraries(comtrader PRIVATE Threads::Threads)
+if(WIN32)
+    target_link_libraries(comtrader PRIVATE ws2_32)   # view's sockets (Winsock)
+endif()
+if(MINGW)
+    # g++ on Windows: its own libraries inside the .exe, so it runs where it
+    # is copied to, with no DLL beside it
+    target_link_options(comtrader PRIVATE -static)
 endif()
 
 target_include_directories(comtrader PRIVATE Comtrader)
+
+# cmake --install build [--prefix DIR]: the command alone, in DIR/bin (the
+# page and the fonts are inside it). install.sh and install.ps1 use it.
+include(GNUInstallDirs)
+install(TARGETS comtrader RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 # tests: ctest in the build directory
 enable_testing()
@@ -215,6 +226,11 @@ add_test(NAME library_use COMMAND test_library_use
          ${CMAKE_SOURCE_DIR}/examples/1-comtrade/sel421_ag_fault.cfg)
 
 # analyze on the examples' records, as files and in a project
+# on Windows: the command, and view serving a project (Winsock)
+if(WIN32)
+    add_test(NAME windows COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_SOURCE_DIR}/tests/windows.ps1
+             $<TARGET_FILE:comtrader> ${CMAKE_SOURCE_DIR}/examples)
+endif()
 if(NOT WIN32)
     add_test(NAME analyze_file COMMAND sh ${CMAKE_SOURCE_DIR}/tests/analyze_file.sh $<TARGET_FILE:comtrader>
              ${CMAKE_SOURCE_DIR}/examples)

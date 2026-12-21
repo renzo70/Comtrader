@@ -15,7 +15,8 @@ started() {
     done
     return 1
 }
-tmp=$(mktemp -d)
+# (its real path: on macOS /var is /private/var, the path a project has)
+tmp=$(cd "$(mktemp -d)" && pwd -P)
 pid=
 cd "$tmp" || exit 1
 
@@ -24,6 +25,10 @@ printf '<!DOCTYPE html><title>t</title>the page\n' > page.html
 
 "$ct" init >/dev/null
 "$ct" open "$examples/1-comtrade/sel421_ag_fault.cfg" --as sel >/dev/null
+# and one opened by a relative name: the page has it in the project's directory
+cp "$examples/1-comtrade/sel421_ag_fault.cfg" rel.cfg
+cp "$examples/1-comtrade/sel421_ag_fault.dat" rel.dat
+"$ct" open rel.cfg >/dev/null
 
 # outside a project and with no file: said, not served (a directory of its
 # own: one inside the project would find it)
@@ -33,7 +38,7 @@ away=$(mktemp -d)
 grep -q "no record's file given" err.txt || fail "the reason, with nothing to show" "$(cat err.txt)"
 ( "$ct" view nosuch --no-browser --page page.html >/dev/null 2>err.txt </dev/null & p=$!
   ( sleep 5; kill $p 2>/dev/null ) & wait $p ) && fail "view of an unknown record should fail"
-grep -q "it has: sel" err.txt || fail "an unknown record: the ones there are" "$(cat err.txt)"
+grep -q "it has: rel, sel" err.txt || fail "an unknown record: the ones there are" "$(cat err.txt)"
 
 rm -f out.txt
 "$ct" view --no-browser --json --port 0 --page page.html > out.txt 2>err.txt &
@@ -53,6 +58,7 @@ man=$(curl -s "$base/api/manifest?k=$key")
 echo "$man" | grep -q '"mode":"project"' || fail "manifest: a project" "$man"
 echo "$man" | grep -q "$tmp/.comtrader/session.json" || fail "manifest: session.json" "$man"
 echo "$man" | grep -q "sel421_ag_fault.dat" || fail "manifest: the record's .dat" "$man"
+echo "$man" | grep -q "\"path\":\"$tmp/rel.cfg\"" || fail "manifest: a file opened by a relative name, in the project's directory" "$man"
 stamp=$(echo "$man" | sed -n 's/.*"stamp":"\([0-9a-f]\{16\}\)".*/\1/p')
 [ -n "$stamp" ] || fail "manifest: a stamp" "$man"
 

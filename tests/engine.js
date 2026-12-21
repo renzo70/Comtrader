@@ -148,6 +148,30 @@ function nativeJson(args, cwd) {
   ct.forget();
   check(ct.column('sel', 'IAW').size === ia.size, 'forget, and read again');
 
+  // ---- a project served from Windows (comtrader view there): its files as
+  // the page is handed them (C:/...), the records as the project names them
+  // (C:\..., ..\...), in an engine of its own
+  const win = await Comtrader.create(ComtraderEngine);
+  win.windowsPaths();
+  const bytes = (ext) => fs.readFileSync(sel + ext);
+  win.writeFile('C:/data/fault.cfg', bytes('.cfg'));
+  win.writeFile('C:/data/fault.dat', bytes('.dat'));
+  win.writeFile('C:/Users/r/proj/rel.cfg', bytes('.cfg'));
+  win.writeFile('C:/Users/r/proj/rel.dat', bytes('.dat'));
+  win.chdir('/');
+  win.chdir('C:/Users/r/proj');
+  check(win.run(['init']).code === 0 && win.exists('/C:/Users/r/proj/.comtrader'), 'Windows paths: the project at C:/Users/r/proj');
+  const opens = [['C:\\data\\fault.cfg', 'abs'], ['c:\\data\\fault.cfg', 'lower'], ['..\\proj\\rel.cfg', 'back'], ['rel.cfg', 'rel']];
+  for (const [file, as] of opens) {
+    const r = win.run(['open', file, '--as', as, '--json']);
+    check(r.code === 0, 'Windows paths: open ' + file + (r.code === 0 ? '' : ': ' + r.err));
+  }
+  const sw = win.run(['select', 'abs', '-a', 'IAW', '--json']);
+  check(sw.code === 0, 'Windows paths: select reads C:\\data\\fault.dat' + (sw.code === 0 ? '' : ': ' + sw.err));
+  const aw = win.run(['analyze', 'back', '--json']);
+  check(aw.code === 0 && aw.json.records.back.fault.type === 'AG', 'Windows paths: analyze a record opened as ..\\proj\\rel.cfg');
+  check(!ct.m.FS._windowsPaths && ct.run(['status']).code === 0, 'Windows paths: only in the engine asked to');
+
   console.log(failed === 0 ? 'all passed' : failed + ' FAILED');
   process.exit(failed === 0 ? 0 : 1);
 })().catch((e) => { console.log('FAIL  ' + (e && e.stack ? e.stack : e)); process.exit(1); });
