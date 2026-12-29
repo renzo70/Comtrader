@@ -6,7 +6,8 @@
 //
 //     node web/build.js --demo build-wasm/comtrader_engine.js OUT.html
 // The demonstrator: demo.html, a terminal with comtrader beside the same
-// viewer, and the record of examples/1-comtrade open in it.
+// viewer, the record of examples/1-comtrade open in it, and an agent's
+// session on that record (demo-flow.json) to play.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -29,6 +30,11 @@ const parts = {
   'engine': script(read(path.join(here, 'engine.js'))),
   'viewer': script(read(path.join(here, 'viewer.js'))),
 };
+// what the page plays of a recorded session: the questions, the commands, the answers
+const flowOf = (f) => ({
+  recorded: f.recorded,
+  steps: f.steps.map((s) => ({ question: s.question, commands: s.commands, answer: s.answer })),
+});
 let html = viewer;
 if (demo) {
   // the viewer's own markup, from viewer.html: what is between <body> and its scripts
@@ -43,6 +49,8 @@ if (demo) {
   Object.assign(parts, {
     'demo-css': read(path.join(here, 'demo.css')),
     'example': 'window.comtraderExample = ' + JSON.stringify({ files }) + ';',
+    // an agent's session on that record (its checks are tests/flow.js's)
+    'flow': 'window.comtraderFlow = ' + script(JSON.stringify(flowOf(JSON.parse(read(path.join(here, 'demo-flow.json')))))) + ';',
     'terminal': script(read(path.join(here, 'terminal.js'))),
   });
 }

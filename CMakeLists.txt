@@ -163,7 +163,8 @@ if(EMSCRIPTEN)
     add_custom_target(comtrader_page ALL DEPENDS ${VIEWER_PAGE})
 
     # The demonstrator: a terminal with comtrader beside the same viewer, the
-    # record of examples/1-comtrade open in it. Built here, not kept in the
+    # record of examples/1-comtrade open in it, and an agent's session on it
+    # (web/demo-flow.json) to play. Built here, not kept in the
     # repository: it is what is published as a web page.
     set(DEMO_PAGE ${CMAKE_BINARY_DIR}/demo/index.html)
     set(DEMO_EXAMPLE ${CMAKE_SOURCE_DIR}/examples/1-comtrade)
@@ -175,6 +176,7 @@ if(EMSCRIPTEN)
                 ${CMAKE_SOURCE_DIR}/web/viewer.css ${CMAKE_SOURCE_DIR}/web/viewer.js ${CMAKE_SOURCE_DIR}/web/engine.js
                 ${CMAKE_SOURCE_DIR}/web/demo.html ${CMAKE_SOURCE_DIR}/web/demo.css ${CMAKE_SOURCE_DIR}/web/terminal.js
                 ${DEMO_EXAMPLE}/sel421_ag_fault.cfg ${DEMO_EXAMPLE}/sel421_ag_fault.dat
+                ${CMAKE_SOURCE_DIR}/web/demo-flow.json
         COMMENT "Putting the demonstrator together")
     add_custom_target(comtrader_demo ALL DEPENDS ${DEMO_PAGE})
 

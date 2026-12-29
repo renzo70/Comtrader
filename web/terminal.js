@@ -44,7 +44,7 @@
   function tryLink(cmd) {
     const a = h('a', 'try', cmd);
     a.href = '#';
-    a.addEventListener('click', (e) => { e.preventDefault(); if (!busy) run(cmd); });
+    a.addEventListener('click', (e) => { e.preventDefault(); if (!busy && !playing) run(cmd); });
     return a;
   }
   function reloadLink() {
@@ -322,6 +322,51 @@
     return out;
   }
 
+  // ------------------------------------------------------------- an agent's session, played
+  // window.comtraderFlow (web/demo-flow.json): an agent's session on the
+  // record, recorded once. Its commands run here, now, as they ran then, and
+  // the viewer follows them; its answers are the agent's words as it wrote
+  // them (tests/flow.js holds every number they cite against the engine).
+  const FLOW = window.comtraderFlow || { steps: [] };
+  let playing = false;
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  function questionLink(k) {
+    const a = h('a', 'try', FLOW.steps[k].question);
+    a.href = '#';
+    a.addEventListener('click', (e) => { e.preventDefault(); if (!busy && !playing) play(k); });
+    return a;
+  }
+  async function play(k) {
+    const step = FLOW.steps[k];
+    playing = true;
+    try {
+      print('');
+      printParts([h('span', 'q-n', (k + 1) + '/' + FLOW.steps.length + '  '), step.question], 'q');
+      for (const cmd of step.commands) {
+        await pause(450);
+        await run(cmd);
+        if (stopped) return;
+      }
+      await pause(450);
+      const ans = h('div', 'ans');
+      ans.appendChild(h('div', 'ans-who', 'agent'));
+      for (const para of step.answer.split('\n\n')) ans.appendChild(h('div', 'ans-p', para));
+      add(ans);
+      if (k + 1 < FLOW.steps.length) printParts(['Next: ', questionLink(k + 1)], 'dim');
+      else {
+        const inst = h('a', 'inst', 'Install');
+        inst.href = 'https://github.com/renzo70/Comtrader#install';
+        inst.target = '_blank';
+        inst.rel = 'noopener';
+        printParts(['That was the session. On your computer, your own agent does this on your records: ', inst]);
+      }
+    } finally {
+      playing = false;
+      input.focus();
+      down();
+    }
+  }
+
   // ------------------------------------------------------------- completion
   let COMMANDS = [];
   function complete() {
@@ -356,7 +401,7 @@
   }
 
   input.addEventListener('keydown', (e) => {
-    if (busy) { e.preventDefault(); return; }
+    if (busy || playing) { e.preventDefault(); return; }
     if (e.key === 'Enter') {
       e.preventDefault();
       run(input.value);
@@ -410,6 +455,12 @@
     ];
     const width = Math.max(...tries.map((t) => t[0].length)) + 4;
     for (const [cmd, what] of tries) printParts(['  ', tryLink(cmd), ' '.repeat(width - cmd.length), h('span', 'dim', what)]);
+    if (FLOW.steps.length) {
+      print('');
+      print('Or watch an agent work on it, question by question:');
+      FLOW.steps.forEach((s, k) => printParts(['  ' + (k + 1) + '. ', questionLink(k)], 'hang5'));
+      print('  (a session recorded on ' + FLOW.recorded + ': its commands run here, now; its words are as it wrote them)', 'dim hang3');
+    }
     print('');
     printParts(['Drop your own records here (.cfg with its .dat, .cff, .cev, .pl4, PSCAD .inf with its .out, a PowerFactory export, .csv, .mat). ', tryLink('comtrader help'), ' lists every command.']);
     const inst = h('a', 'inst', 'Install');
@@ -423,5 +474,5 @@
   }
 
   start().catch((e) => { print('error: ' + (e && e.message ? e.message : e), 'err'); document.body.dataset.term = 'failed'; });
-  window.comtraderTerminal = { run, split };
+  window.comtraderTerminal = { run, split, play };
 })();

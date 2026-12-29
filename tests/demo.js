@@ -146,6 +146,24 @@ function check(ok, what) {
     got = (await type('comtrader analyze sel --web')).join('\n');
     check(!/error/.test(got) && (await until('comtraderViewer.S.records.size === 1 && comtraderViewer.S.records.has("sel")')), 'analyze --web: the record beside, no error');
 
+    // an agent's session (web/demo-flow.json): a question clicked plays its
+    // commands here and then the agent's answer; the last one leaves the PDF
+    const flow = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'web', 'demo-flow.json'), 'utf8'));
+    const answers = () => b.json('document.querySelectorAll("#t-log .ans").length');
+    const n0 = await answers();
+    await b.json('(Array.from(document.querySelectorAll("#t-log a.try")).find(a => a.textContent === ' + JSON.stringify(flow.steps[0].question) + ').click(), 1)');
+    check(await until('document.querySelectorAll("#t-log .ans").length > ' + n0 + ' && !document.getElementById("t-line").hidden', 30000), 'a question clicked: the agent\'s answer');
+    got = (await lines()).join('\n');
+    const words = await b.json('Array.from(document.querySelectorAll("#t-log .ans-p")).map(p => p.textContent).join("\\n\\n")');
+    check(got.indexOf('~ $ ' + flow.steps[0].commands[0]) >= 0 && words === flow.steps[0].answer,
+          'its commands ran here, and its words are the recorded ones');
+    check(/Next: What did the relay do/.test(got), 'and the next question offered');
+    const last = flow.steps.length - 1;
+    await b.json('(comtraderTerminal.play(' + last + '), 1)');
+    check(await until('document.querySelectorAll("#t-log .ans").length > ' + (n0 + 1) + ' && !document.getElementById("t-line").hidden', 30000), 'the last question: its answer');
+    got = (await lines()).join('\n');
+    check(/report\.pdf\s+\d+ kB, to download/.test(got) && /That was the session/.test(got), 'and the report, to download');
+
     await b.keys(Array.from('clear').concat(['\uE007']));
     check((await until('document.querySelectorAll("#t-log .l").length === 0')), 'clear');
   } catch (e) {

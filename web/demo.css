@@ -34,6 +34,18 @@
 #term a { color: #7fb8ff; text-decoration: underline; text-decoration-color: #3d5f87; text-underline-offset: 2px; }
 #term a:hover { text-decoration-color: #7fb8ff; }
 #term a.inst { color: #151515; background: #7fb8ff; padding: 0 6px; border-radius: 3px; font-weight: 600; text-decoration: none; }
+/* an agent's session: the question, then (after its commands) its answer */
+#t-log .q { color: #f2d48a; font-weight: 600; margin-top: 6px; }
+#t-log .q-n { color: #a08a50; font-weight: 400; }
+#t-log .ans {
+  margin: 8px 0 6px; padding: 6px 0 6px 12px; border-left: 2px solid #b48ae0;
+  color: #e6e6e6; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+#t-log .ans-who { color: #b48ae0; font-size: 11.5px; margin-bottom: 4px; }
+#t-log .ans-p + .ans-p { margin-top: 0.7em; }
+/* a long line of a list goes on under its own text, not under its number */
+#t-log .hang5 { padding-left: 5ch; text-indent: -5ch; }
+#t-log .hang3 { padding-left: 3ch; text-indent: -3ch; }
 #t-line { display: flex; white-space: pre; margin-top: 4px; }
 #t-line[hidden] { display: none; }
 #t-in {
