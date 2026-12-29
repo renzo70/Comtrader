@@ -970,6 +970,20 @@ ls *.cfg | xargs -n1 comtrader info --json
   se conserva la franja de arriba si el eje tiene unidad (`U/kV`), para que no pise las
   primeras marcas. Por omisión la página sale igual que antes, byte a byte. Renzo lo pidió
   configurable al comparar el visor (leyendas al costado) con el PDF (arriba).
+- **Sin recuadros** (spec, de la figura, 2026-12-29): `"frame": "axes"` dibuja cada eje sin su
+  rectángulo: la línea de la escala a la izquierda, el eje del tiempo por el cero (al pie si el
+  rango no llega a cero) y, bajo el último eje, la línea con los números del tiempo; los ejes van
+  más juntos (0,6 de línea en vez de 1,5). Con la leyenda a la derecha (`"legend_at": "right"`)
+  la franja de arriba queda del alto de la unidad (1,1 de línea en vez de 2). En el report del
+  ejemplo 1 las curvas crecen un 3 % solo sin recuadros, y un 8 % con la leyenda a la derecha.
+  Sin recuadros y con la leyenda a la derecha, va solo la unidad (`kV` de `U/kV`, lo que sigue
+  a la última barra), arriba de la columna de los números de la escala; si la marca de más
+  arriba cae ahí, su número cede el lugar. `ms` va a la derecha del eje del tiempo, en la
+  columna de las leyendas. Arriba no queda franja, el margen no se ensancha y las curvas
+  crecen un 12 %. Renzo lo prefirió así, antes que la unidad encabezando la leyenda o junto
+  al cero (que ensanchaba el margen).
+  `"box"` es lo de antes y la página sale igual byte a byte; otro valor es un error. Renzo lo
+  pidió para que quepa más en vertical.
 - **Marcas del eje y** (spec, por eje): `"scale"` multiplica lo mostrado (V → pu) y las marcas se
   eligen redondas en esa unidad; `"ystep"` fija su separación en la misma unidad (0,5 pu).
 - **Marcas de la secuencia de eventos** (spec, por señal digital): `"mark": true` marca todos

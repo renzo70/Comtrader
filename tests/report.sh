@@ -4,7 +4,8 @@
 # it, and nothing saved (no finding); on a record that gives no ratios (a
 # .pl4), the loop's ohms are named as recorded, neither primary nor secondary,
 # and voltages given in V are drawn in kV when they reach it. Its spec,
-# drawn by plot, with the legend where "legend_at" puts it.
+# drawn by plot, with the legend where "legend_at" puts it, and with or
+# without the boxes ("frame").
 #   report.sh COMTRADER sel421_ag_fault.cfg psrc074.pl4
 set -e
 ct=$1; rec=$2; pl4=$3
@@ -38,6 +39,16 @@ cmp -s right.png none.png && fail "legend_at: right as none"
 sed 's/^{/{"legend_at":"left",/' page.json > left.json
 said=$("$ct" plot --spec left.json -o left.png 2>&1) && fail "legend_at left taken"
 echo "$said" | grep -q 'legend_at: "left": top, right or none' || fail "legend_at left: what it says" "$said"
+# without the boxes: "frame" box (as with none given) or axes; nothing else
+sed 's/^{/{"frame":"box",/' page.json > box.json && "$ct" plot --spec box.json -o box.png >/dev/null && cmp -s again.png box.png ||
+    fail "frame box: the page as without it"
+sed 's/^{/{"frame":"axes",/' page.json > axes.json && "$ct" plot --spec axes.json -o axes.png >/dev/null && [ -s axes.png ] &&
+    ! cmp -s again.png axes.png || fail "frame axes: drawn, and not as box"
+sed 's/^{/{"frame":"axes","legend_at":"right",/' page.json > beside.json && "$ct" plot --spec beside.json -o beside.png >/dev/null &&
+    [ -s beside.png ] && ! cmp -s axes.png beside.png || fail "frame axes, legend right: drawn, and not as with the legend at the top"
+sed 's/^{/{"frame":"open",/' page.json > open.json
+said=$("$ct" plot --spec open.json -o open.png 2>&1) && fail "frame open taken"
+echo "$said" | grep -q 'frame: "open": box or axes' || fail "frame open: what it says" "$said"
 [ ! -s .comtrader/findings.jsonl ] || fail "report saves nothing" "$(cat .comtrader/findings.jsonl)"
 "$ct" open "$pl4" --as s >/dev/null
 "$ct" report s --v V_L3RVTA,V_L3RVTB,V_L3RVTC --i I_L3RCTA_GND,I_L3RCTB_GND,I_L3RCTC_GND --freq 60 -o s.png >/dev/null

@@ -1014,6 +1014,15 @@ int plot(const Args& args) {
                 s = fmtTick(v * ax.yscale / 1000.0) + "k";   // decades: 1k, 10k
             return s;
         };
+        auto unitLeftOfZero = [&](const LAxis& ax) {
+            return ruler && ax.type == "analog" && !ax.analog.empty() && ax.legend_at == "right" && !ax.ylabel.empty()
+                && spec.getString("frame", "box") == "axes";
+        };
+        // "U/kV" -> "kV": what follows the last slash, or all of it
+        auto unitAlone = [](const std::string& l) {
+            const auto k = l.rfind('/');
+            return k == std::string::npos ? l : l.substr(k + 1);
+        };
         double gL = 1.0 * t;
         if (ruler) {
             // Gutter = left pad + N digits + gap + the longest tick mark. Fixed
@@ -1054,6 +1063,15 @@ int plot(const Args& args) {
                 gL = std::max(gL, 0.3 * t + te.x_advance + 0.80 * t + 0.35 * t);
                 useSans();
             }
+            // Without boxes and with the legend beside them, an axis's unit alone
+            // (kV of U/kV) heads its numbers' column, at the top of the scale.
+            if (tickRight && spec.getString("frame", "box") == "axes")
+                for (const LAxis& ax : axes) {
+                    if (!unitLeftOfZero(ax)) continue;
+                    useSans(); cr->set_font_size(fLab);
+                    draw::TextExtents tu; cr->get_text_extents(unitAlone(ax.ylabel), tu);
+                    gL = std::max(gL, 0.3 * t + tu.x_advance + 0.35 * t + 0.80 * t);
+                }
         }
         // A digital row's name goes left of its box, flush right against it, on
         // the row's line: inside the box a bar that starts early covered it.
@@ -1119,8 +1137,12 @@ int plot(const Args& args) {
         const double lgMarkW = 1.8 * t, lgMtGap = 0.55 * t;
         double legW = 0.0;
         cr->set_font_size(fLab);
+        // Without boxes, the column beside them starts with the axis's unit, and
+        // the time's unit goes at the foot of it, after the time axis.
+        const bool unboxedFig = spec.getString("frame", "box") == "axes";
         for (const LAxis& ax : axes) {
             if (ax.legend_at != "right" || ax.type != "analog" || ax.analog.empty()) continue;
+
             for (const LTrace& tr : (ax.has_legend ? ax.legend : ax.analog)) {
                 if (tr.label.empty()) continue;
                 draw::TextExtents te; cr->get_text_extents(tr.label, te);
@@ -1170,7 +1192,15 @@ int plot(const Args& args) {
         const double areaTop = Tm + xmBand, areaBot = H - B, areaL = L, areaR = W - R;
         double weightSum = 0; int autoCount = 0;
         for (const LAxis& ax : axes) if (!ax.has_rect) { weightSum += std::max(0.01, ax.height); ++autoCount; }
-        const double gap = 1.5 * t;
+        // "frame": "box" (the default), each axis in its rectangle; "axes", no
+        // rectangle: the scale's line on the left, the time axis through zero
+        // (at the foot where zero is not shown), and the axes closer together.
+        const std::string frame = spec.getString("frame", "box");
+        if (frame != "box" && frame != "axes")
+            throw std::runtime_error("frame: \"" + frame + "\": box or axes");
+        const bool boxed = frame == "box";
+        auto unitBeside0 = [&](const LAxis& ax) { return tickRight && unitLeftOfZero(ax); };
+        const double gap = boxed ? 1.5 * t : 0.6 * t;
         int firstDigAi = -1;
         for (std::size_t i = 0; i < axes.size(); ++i)
             if (!axes[i].has_rect && axes[i].type == "digital") { firstDigAi = static_cast<int>(i); break; }
@@ -1284,8 +1314,16 @@ int plot(const Args& args) {
             // (the strip is kept for the unit, at its left, when the legend is not
             // in it: the unit would sit on the scale's first marks)
             const bool hasTopLabel = !ax.title.empty() ||
-                (ax.type == "analog" && !ax.analog.empty() && (ax.legend_at == "top" || !ax.ylabel.empty()));
-            const double drawTop = ay0 + (hasTopLabel ? 2.0 * t : 0.45 * t);
+                (ax.type == "analog" && !ax.analog.empty() && (ax.legend_at == "top" || (!ax.ylabel.empty() && !unitBeside0(ax))));
+            // Without a box, and with only the unit up there, the strip is the
+            // unit's height: nothing frames it, and the scale's marks start under it.
+            // (with the legend beside the box, the unit heads that column instead)
+            const bool unitBeside = unitBeside0(ax);
+            const bool unitOnly = !boxed && !unitBeside && ax.title.empty() && ax.legend_at != "top" && !ax.ylabel.empty();
+            const double drawTop = ay0 + (unitOnly ? 1.1 * t : hasTopLabel ? 2.0 * t : 0.45 * t);
+            // (the unit alone, at the top of the scale: its middle, and the
+            // half height within which a tick's number gives way to it)
+            const double unitY = drawTop + 0.45 * fLab, unitHalf = 0.95 * fLab;
 
             // the marks: a line through this axis, the labels above the first one
             for (const XMark& m : xmarks) {
@@ -1339,7 +1377,12 @@ int plot(const Args& args) {
             // Ruler style: "t/unit" lives in the left gutter, left-aligned with the
             // horizontal y-tick values above it (same column, same baseline as the
             // x-tick row).
-            if (bottom && ruler) {
+            if (bottom && ruler && unboxedFig && legW > 0) {
+                // after the time axis, in the legends' column
+                cr->set_source_rgb(0.2, 0.2, 0.2);
+                cr->move_to(ax1 + (anyRight ? gL : 0.0) + 0.8 * t, ay1 + 1.1 * t);
+                cr->show_text(unitAlone(xlab));
+            } else if (bottom && ruler) {
                 cr->set_source_rgb(0.2, 0.2, 0.2);
                 // on the baseline of the x-tick values, and in the column of the
                 // y-tick values (against the ruler when those are)
@@ -1438,6 +1481,7 @@ int plot(const Args& args) {
                         }
                         const std::string s = tickLabel(ax, v);
                         draw::TextExtents te; cr->get_text_extents(s, te);
+                        if (unitBeside && std::abs(y - unitY) < unitHalf) continue;  // the unit's place
                         cr->set_source_rgb(colL.r, colL.g, colL.b);
                         cr->move_to(tickRight ? ax0 - tMaj - 0.35 * t - te.x_advance : labelX,
                                     y - (te.y_bearing + te.height / 2.0));
@@ -1509,9 +1553,12 @@ int plot(const Args& args) {
                 useSans();
                 // Emphasized zero baseline (the horizontal axis through zero) for
                 // bipolar signals — zero crossings, polarity, DC offset.
+                // (without a box it is the time axis, drawn as the scale's line)
                 if (ax.ymin < 0 && ax.ymax > 0) {
                     const double yz = AY(0.0);
-                    cr->set_source_rgb(0.55, 0.55, 0.55); cr->set_line_width(1.1 * lw);
+                    if (boxed) cr->set_source_rgb(0.55, 0.55, 0.55);
+                    else cr->set_source_rgb(0.2, 0.2, 0.2);
+                    cr->set_line_width(1.1 * lw);
                     cr->move_to(ax0, yz); cr->line_to(ax1, yz); cr->stroke();
                 }
                 // a band's label, right of the box at its outer edge (the reach
@@ -1730,6 +1777,7 @@ int plot(const Args& args) {
                     cr->set_font_size(fLab);
                     const double lx = ax1 + (anyRight ? gL : 0.0) + 0.8 * t;
                     double ly = ay0 + 1.4 * t;
+
                     for (const LTrace& tr : (ax.has_legend ? ax.legend : ax.analog)) {
                         if (tr.label.empty()) continue;
                         entry(tr, lx, ly);
@@ -1740,14 +1788,32 @@ int plot(const Args& args) {
 
             // Axis frame.
             cr->set_source_rgb(0.2, 0.2, 0.2); cr->set_line_width(1.1 * lw);
-            cr->rectangle(ax0, ay0, ax1 - ax0, ay1 - ay0); cr->stroke();
+            if (boxed) {
+                cr->rectangle(ax0, ay0, ax1 - ax0, ay1 - ay0); cr->stroke();
+            } else {
+                // the scale's line, where there is a scale; the time axis at the
+                // foot of the last axis (its numbers are under it), and of an
+                // analog axis whose range does not reach zero
+                if (ax.type == "analog") { cr->move_to(ax0, drawTop); cr->line_to(ax0, ay1); cr->stroke(); }
+                if (bottom || (ax.type == "analog" && !(ax.ymin < 0 && ax.ymax > 0))) {
+                    cr->move_to(ax0, ay1); cr->line_to(ax1, ay1); cr->stroke();
+                }
+            }
             // Top-left labels. Ruler mode: the unit label sits in the LEFT gutter,
             // over the y-tick column (left-aligned with the tick values); the axis
             // title stays inside the box. Rotated mode: both stay inside the box
             // (its gutter is too narrow for a horizontal unit label).
             double labx = ax0 + 0.7 * t;
-            const double laby = ay0 + 1.4 * t;
-            if (!ax.ylabel.empty() && ruler) {
+            const double laby = ay0 + (unitOnly ? 0.75 * t : 1.4 * t);
+            if (unitBeside) {
+                // the unit alone, at the top of the numbers' column
+                const std::string u = unitAlone(ax.ylabel);
+                useSans(); cr->set_font_size(fLab);
+                draw::TextExtents tu; cr->get_text_extents(u, tu);
+                cr->set_source_rgb(0.3, 0.3, 0.3);
+                cr->move_to(ax0 - 0.80 * t - 0.35 * t - tu.x_advance, unitY - (tu.y_bearing + tu.height / 2.0));
+                cr->show_text(u);
+            } else if (!ax.ylabel.empty() && ruler) {
                 // Right-aligned against the vertical axis (sits in the gutter, its
                 // right edge flush to ax0, above the y-tick column).
                 cr->set_source_rgb(0.3, 0.3, 0.3); cr->set_font_size(fLab);
