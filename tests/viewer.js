@@ -369,14 +369,29 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       check((await L('S.records.get("bench").live === true && S.A === null')), 'the frozen record is put away');
       const ended = await until('/ended/.test(document.getElementById("live").textContent)', 30000);
       check(ended, 'the run ends: ' + await text('live') + (ended ? '' : ' ' + JSON.stringify(await L('({state: L.state, quiet: performance.now() - L.heard, gone: !!L.gone, size: L.size, t1: L.rec.t1, reads: L.reads, how: L.how, st: document.getElementById("status").textContent})'))));
+      // ended, what the page holds is frozen by itself: a record, analyzed, its fault shown
+      check(await until('comtraderViewer.S.live.frozen && comtraderViewer.S.records.get("bench") && !comtraderViewer.S.records.get("bench").live', 10000) && /^the run ended at/.test(await text('live')),
+            'and the page freezes by itself: ' + await text('live'));
+      // (what it holds, since space followed it again, up to the run's last frame)
+      const held2 = await L('(() => { const r = S.records.get("bench"); return [r.t0, r.t1]; })()');
+      check(held2[0] > frozenAt - 1.01 && Math.abs(held2[1] - 7) < 0.01, 'a record of what it held, to the run\'s end: ' + held2.map((t) => t.toFixed(3)).join(' to ') + ' s');
       // the program starts again, another rate: the page takes the new run
-      const run2 = spawn(writer, [ring, '2000', '3', '-1', '50'], { stdio: 'inherit' });
+      const run2 = spawn(writer, [ring, '2000', '3', '1.0', '50'], { stdio: 'inherit' });
       procs.push(run2);
       const again = await until('comtraderViewer.S.live.dt === 1 / 2000 && comtraderViewer.S.live.size > 500', 30000);
       check(again, 'the program starts again: the page follows the new run' + (again ? '' : ' ' + JSON.stringify(await L('({dt: L.dt, size: L.size, state: L.state, quiet: performance.now() - L.heard, gone: !!L.gone, running: L.running, run: L.info.run, next: L.next})')) + ' | ' + await text('live') + ' | ' + await text('status')));
       check((await L('L.first === 0 && L.rec.t1 < 3.1')), 'from its own beginning');
+      // it ends: frozen by itself, the engine finds its fault, and the page shows it
+      const ended2 = await until('comtraderViewer.S.live.frozen && comtraderViewer.S.live.ended && comtraderViewer.S.records.get("bench") && !comtraderViewer.S.records.get("bench").live', 30000);
+      check(ended2 && /^the run ended at/.test(await text('live')), 'it ends, and the page freezes by itself: ' + await text('live'));
+      const end = await L('(() => { const r = S.records.get("bench"), a = r.analysis || {}; return { fault: a.fault && a.fault.type, onset: a.onset && a.onset.t, cleared: a.clearing && a.clearing.t, view: S.view, said: document.getElementById("status").textContent }; })()');
+      check(end.fault === 'AG' && Math.abs(end.onset - 1.0) < 0.003 && Math.abs(end.cleared - 1.1) < 0.006,
+            'the engine reads it: ' + end.fault + ' at ' + (end.onset || 0).toFixed(4) + ' s, cleared at ' + (end.cleared || 0).toFixed(4) + ' s: ' + end.said);
+      check(end.view[0] < 1.0 && end.view[0] > 0.9 && end.view[1] > 1.1 && end.view[1] < 1.2, 'and shows the fault: ' + end.view.map((t) => t.toFixed(3)).join(' to ') + ' s');
+      await shot('ended');
 
-      // ---- a continuous run that has been going for thirty days (frame numbers past 2^32)
+      // ---- a continuous run that has been going for thirty days (frame numbers past 2^32):
+      // the page, frozen because the last one ended, follows it by itself
       run2.kill();
       const OLD = 2592000, K0 = OLD * 4000;
       const run3 = spawn(writer, [ring, '4000', '8', '1.5', '50', String(OLD)], { stdio: 'inherit' });

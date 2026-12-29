@@ -1330,6 +1330,14 @@ nada de páginas ni de Comtrader.
   prefijo en la unidad (kV, MV) y los números van sin él. Lo mismo para un registro en V (un
   .pl4). Las corrientes bajo diez mil siguen en A, en números enteros (4000). Una unidad
   que no es de esas (pu, %, kV ya con prefijo) sigue con el sufijo en los números.
+- **Al terminar la corrida, el análisis** (2026-12-29): cuando el anillo dice que la corrida
+  terminó y la página la seguía, la página se congela sola: lo que tiene pasa a ser un registro
+  que el motor lee, como con espacio, con sus marcas (inicio, despeje) y la falla encuadrada si
+  la halla. La barra dice "the run ended at T". Una vez por corrida: seguida otra vez a mano, la
+  misma corrida terminada no se congela de nuevo. Si arranca otra corrida, la página la sigue
+  sola. Congelada a mano, nada cambia: la corrida sigue sin la página. `tests/viewer.js` lo ve
+  en la primera corrida (llega hasta el fin) y en una segunda con falla a 1,0 s (la halla y la
+  muestra, de 0,94 a 1,18 s); la tercera la sigue sola.
 - **Congelar** (botón o barra espaciadora): el tramo que la página tiene se escribe como un
   **store** en la memoria del motor (columnas `.f64`, `meta.json` con su tiempo de corrida,
   sus estadísticas y la hora de su primera muestra) y se abre: desde ahí **es un registro como

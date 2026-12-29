@@ -1680,12 +1680,12 @@
     if (L.info && L.running && !L.gone && L.state !== 2 && quiet > 1000 && performance.now() - (L.asked || 0) > 1000) {
       L.asked = performance.now();
       getJson('api/live/info?k=' + L.k).then((info) => {
-        if (info.ok && L.info && info.run === L.info.run && info.state === 'ended') { L.state = 2; liveSay(); }
+        if (info.ok && L.info && info.run === L.info.run && info.state === 'ended') { L.state = 2; liveEnded(L); liveSay(); }
       }, () => {});
     }
     let text, cls = '';
     if (!L.info) text = 'waiting for ' + L.name + ': start the run';
-    else if (!L.running) { text = 'frozen at ' + fmtTime(L.rec.t1); cls = 'frozen'; }
+    else if (!L.running) { text = (L.ended ? 'the run ended at ' : 'frozen at ') + fmtTime(L.rec.t1); cls = 'frozen'; }
     else if (L.state === 2) text = 'the run ended at ' + fmtTime(L.rec.t1);
     else if (performance.now() - L.heard > 1500) text = 'no frame for ' + ((performance.now() - L.heard) / 1000).toFixed(0) + ' s';
     else { text = 'live  ' + (L.rec.t1 >= LONG ? fmtClock(L.rec.t1, 1) : L.rec.t1.toFixed(1) + ' s'); cls = 'on'; }
@@ -1874,6 +1874,20 @@
     // said when it changes, not at the next tick of a timer (a page in the
     // background, or a busy one, has its timers held back)
     if (L.state !== was) liveSay();
+    if (L.state === 2) liveEnded(L);
+  }
+  // The run has ended: what the page holds is frozen by itself, a record the
+  // engine reads, with its fault shown if it finds one. Once a run: followed
+  // again by hand, the same ended run is not frozen again. A new run is
+  // followed by itself (see liveStart).
+  function liveEnded(L) {
+    if (!L.running || !L.info || L.endedRun === L.info.run || L.size < 2) return;
+    L.endedRun = L.info.run;
+    liveToggle();
+    L.ended = true;
+    const made = S.records.get(L.frozen);
+    if (made && made.analysis && made.analysis.found) showFault();
+    liveSay();
   }
 
   // Read the stream until it ends or is stopped. 'stopped': by the page;
@@ -1944,7 +1958,16 @@
     const nap = (ms) => new Promise((done) => setTimeout(done, ms));
     (async () => {
       for (;;) {
-        if (!L.running) { await nap(100); continue; }     // frozen: the run goes on without the page
+        if (!L.running) {
+          // frozen: the run goes on without the page; but frozen because it
+          // ended, a new run is followed by itself
+          if (L.ended && !L.gone) {
+            const info = await getJson('api/live/info?k=' + k).catch(() => null);
+            if (info && info.ok && L.info && info.run !== L.info.run && L.ended) { liveToggle(); L.info = null; continue; }
+            await nap(600);
+          } else await nap(100);
+          continue;
+        }
         let how;
         try {
           if (!L.info) {
@@ -2000,6 +2023,7 @@
       for (const col of L.cols) { col.size = 0; col.lo = Infinity; col.hi = -Infinity; S.ct.sync(col); }
       L.size = 0;
       L.next = -1;
+      L.ended = false;
       S.records.set(L.rec.name, L.rec);
       S.A = S.B = null;
       S.phasors = null;
