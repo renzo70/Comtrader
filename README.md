@@ -9,7 +9,8 @@ on, and drawn.
 SEL compressed event report (`.CEV`, with the relay's own summary,
 quantities and settings), ATP `.pl4` files (binary and ASCII), a PSCAD
 run's output (`.inf` and `.out`), PowerFactory's export of a simulation's
-results, tables of samples in text (CSV) and MATLAB files (`.mat`) are read into one canonical
+results, tables of samples in text (CSV), MATLAB files (`.mat`) and captures of a
+process bus (`.pcap`, `.pcapng`: IEC 61850 Sampled Values and GOOSE) are read into one canonical
 store, one file per channel, in physical units.
 Everything else works on that store, whatever the record came from.
 
@@ -397,7 +398,7 @@ An analysis keeps its records, their alignment and what was found in a
 project (`.comtrader/`), which the first `open` makes:
 
 ```
-comtrader open relay.cfg --as r       # or relay.cff, relay.cev, run.pl4, Run.inf, scope.csv, results.txt, sim.mat, a store
+comtrader open relay.cfg --as r       # or relay.cff, relay.cev, run.pl4, Run.inf, scope.csv, results.txt, sim.mat, bus.pcap, a store
 comtrader channels r
 comtrader look r                      # the same first look, and its spec to start a figure from
 comtrader select r -a VA,VB,VC,IA,IB,IC -d TRIP
@@ -448,6 +449,28 @@ steps are that one, it asks for the results at a constant step. None of
 these formats says the system frequency unless the file does: the commands
 measure it, as for a `.pl4`. `export --comtrade` turns any of them into
 COMTRADE.
+
+A capture of a process bus (`.pcap` or `.pcapng`, as Wireshark or tcpdump
+save it) opens as a record of each Sampled Values stream (IEC 61850-9-2),
+named by the alias, then `ALIAS~2`, `ALIAS~3`..., and one record of its GOOSE
+(IEC 61850-8-1), `ALIAS~goose`. A stream is known by its svID, APPID and
+source; behind VLAN tags too. A stream of eight values is the PhsMeas1 of
+IEC 61869-9: IA IB IC IN in A (sent in mA) and VA VB VC VN in V (sent in
+cV); another is read as counts, S1, S2... The rate is smpRate, or where
+smpCnt wraps, or the capture's times. Each sample goes where its smpCnt
+says: a lost one is NaN, a repeated one is dropped. With smpSynch set, the
+first sample's time is the top of the second smpCnt counts from; without,
+the capture's. A value whose quality is invalid is NaN; questionable, test
+and substituted become digitals (`IA.q.test`) when they ever happen; a
+channel invalid throughout is passed over and said. The quality's bits are
+read in either order, as the 2020 amendment or the 9-2LE guideline numbers
+them. Each GOOSE boolean is a digital (`goID.1`, `goID.3.2` inside a
+structure) that changes at the publisher's time `t`, not at the frame's
+arrival; the other types (a double point, a number) are passed over and
+named. The meta.json of each record keeps what was found: the variant
+(`F4800S2I4U4`), samples lost, repeated and out of order, smpSynch as it
+went, the latency (arrival less the sample's time), and for GOOSE the
+messages, changes of state and lapses past twice the time allowed to live.
 
 `comtrader help` lists every command, `comtrader help analyze` (or
 `comtrader analyze --help`) tells one, and `man comtrader` is the manual

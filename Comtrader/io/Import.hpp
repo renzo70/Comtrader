@@ -24,6 +24,11 @@ struct ImportAnalog {
 struct ImportDigital {
     std::string name;
     std::vector<unsigned char> states;  // 0 or 1, one a sample
+    // Or its changes, each at its own time (s, in the file's time, as
+    // `start`), off any grid: a message's time, not a sample's
+    bool by_change = false;
+    int initial = 0;
+    std::vector<std::pair<double, int>> changes;
 };
 
 struct ImportRecord {
@@ -38,6 +43,10 @@ struct ImportRecord {
     std::vector<ImportAnalog> analog;
     std::vector<ImportDigital> digital;
     Json source = Json::object(); // more about the file, kept in meta.source
+    // The samples of a record whose channels are all by change (it has
+    // none to count them): its span on the grid of sample_rate
+    std::size_t samples = 0;
+    Json more = Json::object();   // blocks of the meta of its own (sv, goose)
 };
 
 // Write the store into record_dir; returns its meta. Channel names are made

@@ -32,10 +32,14 @@ and its
 PowerFactory's export of a simulation's results,
 tables of samples in text
 .RI ( .csv ,
-.IR .tsv )
-and MATLAB files
+.IR .tsv ),
+MATLAB files
 .RI ( .mat ,
 from MATLAB 4 to 7)
+and captures of a process bus
+.RI ( .pcap ,
+.IR .pcapng :
+IEC 61850 Sampled Values and GOOSE)
 into one store, one file per channel, in physical units.
 .PP
 Each command is one short process, as with
@@ -158,8 +162,21 @@ CSV
 .IR .tsv ),
 MATLAB
 .IR .mat ,
+a capture
+.RI ( .pcap ,
+.IR .pcapng ),
 or a store.
 A COMTRADE sampled at several rates opens as a record of each rate.
+A capture opens as a record of each Sampled Values stream
+.RI ( ALIAS ,
+.IR ALIAS~2 ...)
+and one of its GOOSE
+.RI ( ALIAS~goose ).
+A stream of eight values is IEC 61869-9's PhsMeas1 (IA IB IC IN in A,
+VA VB VC VN in V); each sample goes where its smpCnt says, a lost one is
+NaN, an invalid value is NaN, and questionable, test and substituted are
+digitals.
+A GOOSE boolean is a digital that changes at the publisher's time.
 A CSV is read as it comes: its separator, its decimal mark, the names and
 units over its columns, and its time column (in s, ms, us, or dates and
 times) are found; a column of 0 and 1 is a digital channel.

@@ -9,6 +9,7 @@
 #include "io/ComtradeReader.hpp"
 #include "io/CsvReader.hpp"
 #include "io/MatReader.hpp"
+#include "io/PcapReader.hpp"
 #include "io/Pl4Reader.hpp"
 #include "io/PowerFactoryReader.hpp"
 #include "io/PscadReader.hpp"
@@ -81,6 +82,14 @@ Record Record::open(const std::string& file, const fs::path& store_dir, int rate
             r.meta_ = io::CevReader::matches(file)   ? io::CevReader::import(file, stem, r.dir_)
                       : io::CsvReader::matches(file) ? io::CsvReader::import(file, stem, r.dir_, sample_rate)
                                                      : io::MatReader::import(file, stem, r.dir_, sample_rate);
+            writeMeta(r.dir_, r.meta_);
+            return r;
+        }
+        if (io::PcapReader::matches(file)) {
+            // a capture: `rate` picks its record (each stream, then the GOOSE)
+            if (!fs::is_regular_file(file)) throw std::runtime_error("no file '" + file + "'");
+            auto got = io::PcapReader::import(file, stem, [&](const std::string&) { return r.dir_; }, rate);
+            r.meta_ = got.front().meta;
             writeMeta(r.dir_, r.meta_);
             return r;
         }

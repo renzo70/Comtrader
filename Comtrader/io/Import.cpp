@@ -34,7 +34,11 @@ std::string unique(const std::string& name, std::set<std::string>& taken) {
 Json writeStore(ImportRecord r, const fs::path& record_dir) {
     if (!(r.sample_rate > 0)) throw std::runtime_error(r.file + ": no sampling rate");
     if (r.analog.empty() && r.digital.empty()) throw std::runtime_error(r.file + ": no channels");
-    const std::size_t n = !r.analog.empty() ? r.analog.front().values.size() : r.digital.front().states.size();
+    std::size_t n = r.samples;
+    if (!r.analog.empty()) n = r.analog.front().values.size();
+    else
+        for (const ImportDigital& d : r.digital)
+            if (!d.by_change) { n = d.states.size(); break; }
     if (n == 0) throw std::runtime_error(r.file + ": no samples");
     fs::create_directories(record_dir);
 
@@ -70,13 +74,23 @@ Json writeStore(ImportRecord r, const fs::path& record_dir) {
     Json dig = Json::object(), dchannels = Json::object();
     int dn = 0;
     for (ImportDigital& d : r.digital) {
-        if (d.states.size() != n) throw std::runtime_error(r.file + ": " + d.name + " is not as long as the others");
+        if (!d.by_change && d.states.size() != n)
+            throw std::runtime_error(r.file + ": " + d.name + " is not as long as the others");
         d.name = unique(d.name, names);
         Json e = Json::object();
-        int prev = d.states[0] != 0;
+        int prev = d.by_change ? (d.initial != 0) : (d.states[0] != 0);
         e.put("initial", static_cast<double>(prev));
         Json tr = Json::array();
-        for (std::size_t i = 1; i < n; ++i) {
+        for (const auto& [t, v] : d.changes) {
+            const int st = v != 0;
+            if (st == prev) continue;
+            Json p = Json::array();
+            p.push(t);
+            p.push(static_cast<double>(st));
+            tr.push(p);
+            prev = st;
+        }
+        for (std::size_t i = 1; !d.by_change && i < n; ++i) {
             const int s = d.states[i] != 0;
             if (s == prev) continue;
             Json p = Json::array();
@@ -126,6 +140,7 @@ Json writeStore(ImportRecord r, const fs::path& record_dir) {
     digital.put("file", "digital.json");
     digital.put("channels", dchannels);
     meta.put("digital", digital);
+    for (const auto& [k, v] : r.more.objectItems()) meta.put(k, v);
     return meta;
 }
 

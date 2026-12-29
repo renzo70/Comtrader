@@ -43,7 +43,8 @@ bool isRecordFile(const std::string& token) {
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if ((ext == ".inf" || ext == ".out") && io::PscadReader::matches(token)) return true;
     if (ext == ".txt" && io::PowerFactoryReader::matches(token)) return true;
-    if (ext != ".cfg" && ext != ".cff" && ext != ".pl4" && ext != ".cev" && ext != ".csv" && ext != ".tsv" && ext != ".mat") return false;
+    if (ext != ".cfg" && ext != ".cff" && ext != ".pl4" && ext != ".cev" && ext != ".csv" && ext != ".tsv" && ext != ".mat" &&
+        ext != ".pcap" && ext != ".pcapng") return false;
     std::error_code ec;
     return fs::is_regular_file(token, ec);
 }

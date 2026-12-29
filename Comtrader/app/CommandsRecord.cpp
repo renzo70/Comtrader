@@ -23,6 +23,7 @@
 #include "io/CevReader.hpp"
 #include "io/CsvReader.hpp"
 #include "io/MatReader.hpp"
+#include "io/PcapReader.hpp"
 #include "io/PowerFactoryReader.hpp"
 #include "io/PscadReader.hpp"
 
@@ -316,6 +317,7 @@ int open(const Args& args) {
             Json meta;
             Json entry = Json::object();
             std::string opened_path;
+            std::vector<std::pair<std::string, Json>> pcap_more;  // a capture's records past its first
             if (isCanonicalStore(file)) {
                 // native store: adopt it verbatim, no conversion
                 alias = as_alias.empty()
@@ -370,6 +372,37 @@ int open(const Args& args) {
                 meta = io::PscadReader::import(file, alias, record_dir);
                 entry.put("pscad", inf);
                 opened_path = inf;
+            } else if (io::PcapReader::matches(file)) {
+                // a capture of a process bus: a record of each Sampled Values
+                // stream, and one of the GOOSE
+                alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;
+                auto got = io::PcapReader::import(file, alias, [&](const std::string& name) {
+                    return project->signalsDir() / name;
+                });
+                entry.put("pcap", file);
+                opened_path = file;
+                for (std::size_t k = 0; k < got.size(); ++k) {
+                    const Json& m = got[k].meta;
+                    std::string what;
+                    if (const Json* sv = m.getValue("sv")) {
+                        char b[200];
+                        std::snprintf(b, sizeof b, "Sampled Values '%s' (APPID %s, %g Hz, %g samples lost)",
+                                      sv->getString("svID", "").c_str(), sv->getString("APPID", "").c_str(),
+                                      sv->getDouble("smpRate", 0.0), sv->getDouble("lost", 0.0));
+                        what = b;
+                    } else {
+                        what = "GOOSE: " + std::to_string(m.getValue("goose")->arrayItems().size()) + " control blocks";
+                    }
+                    std::cerr << "note: " << file << ": " << got[k].record << " is " << what << '\n';
+                    if (const std::vector<std::string> sk = m.getValue("source")->getStringArray("skipped"); !sk.empty()) {
+                        std::string list;
+                        for (const std::string& x : sk) list += (list.empty() ? "" : ", ") + x;
+                        std::cerr << "note: " << file << ": " << got[k].record << ": passed over " << list << '\n';
+                    }
+                }
+                alias = got.front().record;
+                meta = got.front().meta;
+                for (std::size_t k = 1; k < got.size(); ++k) pcap_more.emplace_back(got[k].record, got[k].meta);
             } else if (io::MatReader::matches(file)) {
                 // a MATLAB file: read once into a store
                 alias = as_alias.empty() ? cmdutil::plainAlias(fs::path(file).stem().string()) : as_alias;
@@ -465,6 +498,7 @@ int open(const Args& args) {
                 }
             } else {
                 parts.emplace_back(alias, meta, entry);
+                for (auto& [a, m] : pcap_more) parts.emplace_back(a, m, entry);
             }
 
             // what the file has off the standard, read anyway: said once

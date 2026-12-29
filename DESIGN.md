@@ -1698,7 +1698,8 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
 
 ## 20. Propuesta: Sampled Values y GOOSE (2026-12-29, por conversar)
 
-**Nada de esto está hecho.** Es la propuesta para conversarla antes de programar.
+Era la propuesta para conversarla antes de programar. Las etapas 1 y 2 (leer una captura) están
+hechas; 20.8 dice cómo quedaron y en qué se apartan de lo propuesto. Lo demás sigue por conversar.
 
 ### 20.1 Qué
 
@@ -1928,3 +1929,45 @@ escribir un analizador propio (sin bibliotecas), así que va en una segunda etap
 4. SCL.
 5. En vivo, leyendo la red (necesita permisos de captura: `CAP_NET_RAW` en Linux), por el mismo
    camino que `view --live` (§14.3).
+
+### 20.8 Lo hecho: etapas 1 y 2 (2026-12-29)
+
+`io/PcapReader` lee `.pcap` (µs y ns, los dos órdenes de bytes) y `.pcapng` (secciones,
+interfaces con su `if_tsresol` y `if_tsoffset`, bloques de paquete), con Ethernet, Linux cooked
+(SLL y SLL2) y etiquetas VLAN (`8100`, `88A8`) delante. `open`, `Record::open` (el registro
+`rate`-ésimo de la captura), `info` y `analyze FILE` la abren. Prueba: `tests/pcap.cpp`, que
+escribe las tramas byte a byte.
+
+- **Registros.** Uno por flujo de SV (clave: `svID`, APPID y MAC de origen), con el alias, luego
+  `ALIAS~2`, `ALIAS~3`...; y **un solo registro con todos los GOOSE** de la captura,
+  `ALIAS~goose` (o `ALIAS` si no hay SV). En la propuesta era un registro por `gocbRef`; uno solo
+  deja `soe` y `select` más cortos, y `meta.goose` guarda cada bloque de control aparte.
+- **Tasa.** `smpRate` si viene; si no, donde `smpCnt` da la vuelta (65535 se lee como 96 kHz);
+  si no, por las horas de la captura, redondeada a una tasa de la tabla 902 si cae a 1 %.
+  `meta.sv.rate_from` dice cuál.
+- **Índice de cada muestra.** Respecto de la última muestra que avanzó: el salto de `smpCnt`
+  (con su vuelta, la de 96 kHz incluida) más los segundos enteros que dice la hora de captura.
+  Lo perdido queda NaN; lo repetido y lo que llega tarde se cuentan (`duplicate`,
+  `out_of_order`). Si el índice da más de 20 veces las muestras recibidas, se rechaza.
+- **Escala.** `PhsMeas1` con escala fija de 61869-9: corriente ×0,001 (mA a A) y tensión ×0,01
+  (cV a V). La propuesta hablaba de la escala de cada TVTR; sin SCL no hay otra, y es la de la
+  norma.
+- **Hora.** Con `smpSynch` ≠ 0 en la primera muestra: el segundo que cuenta `smpCnt` es el de
+  la hora de captura redondeada; sin sincronía, la hora de captura y un aviso. La latencia
+  (llegada de la trama menos la hora de su primera muestra) va en `meta.sv.latency` (mínimo,
+  media, máximo); no se guarda la llegada de cada trama.
+- **Calidad.** El orden de bits se reconoce por flujo (bit 0 primero, como 9-2 Amd 1, o último,
+  como 9-2LE) y se anota. `invalid` es NaN; `questionable`, `test` y `substituted` son
+  binarios `CH.q.questionable`, `CH.q.test`, `CH.q.substituted` solo si alguna vez ocurren; un
+  canal inválido en todas las muestras no se escribe y `open` lo dice.
+- **GOOSE.** Los booleanos de `allData` (también dentro de estructuras y arreglos:
+  `goID.3.2`) son binarios por cambio: estado inicial del primer mensaje y una transición por
+  `stNum` nuevo, en la hora `t` del publicador si su reloj está sincronizado, si no en la
+  llegada (y aviso). Los demás tipos (doble punto, enteros, reales, textos) se saltan y se
+  nombran: esperan a los tipos de la etapa 3. El registro va en una rejilla de 1 kHz sin
+  canales analógicos, solo para tener inicio y duración; las transiciones quedan en su hora,
+  fuera de la rejilla. `meta.goose` guarda por bloque: mensajes, cambios de estado, latencia,
+  `timeAllowedtoLive`, las veces que pasó más de 2·TAL sin mensaje (`lapses`) y `simulation`.
+  La pérdida de asociación se cuenta y se avisa, no se marca como binario.
+- **Alinear.** SV y GOOSE de una captura quedan en la misma hora absoluta: `align --by
+  abs-time` y `soe` los ordenan juntos.

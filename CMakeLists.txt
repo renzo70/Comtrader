@@ -61,6 +61,7 @@ add_library(comtrader_lib STATIC
         Comtrader/io/CsvReader.cpp
         Comtrader/io/Inflate.cpp
         Comtrader/io/MatReader.cpp
+        Comtrader/io/PcapReader.cpp
         Comtrader/io/PscadReader.cpp
         Comtrader/io/PowerFactoryReader.cpp)
 set_target_properties(comtrader_lib PROPERTIES OUTPUT_NAME comtrader EXPORT_NAME comtrader)
@@ -359,6 +360,15 @@ add_executable(test_library_use tests/library_use.cpp)
 target_link_libraries(test_library_use PRIVATE comtrader_lib)
 add_test(NAME library_use COMMAND test_library_use
          ${CMAKE_SOURCE_DIR}/examples/1-comtrade/sel421_ag_fault.cfg)
+
+# a capture of a process bus: Sampled Values and GOOSE, .pcap and .pcapng
+add_executable(test_pcap tests/pcap.cpp)
+target_link_libraries(test_pcap PRIVATE comtrader_lib)
+if(WIN32)
+    add_test(NAME pcap COMMAND test_pcap ${CMAKE_CURRENT_BINARY_DIR}/pcap_test)
+else()
+    add_test(NAME pcap COMMAND test_pcap ${CMAKE_CURRENT_BINARY_DIR}/pcap_test $<TARGET_FILE:comtrader>)
+endif()
 
 # the other formats (CSV, MATLAB), through the library and the command
 add_executable(test_formats tests/formats.cpp Comtrader/draw/Deflate.cpp)
