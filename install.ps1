@@ -1,7 +1,9 @@
 # Comtrader built on this computer, from its source, and installed for this
 # user: Windows, with g++ (MinGW-w64). It needs g++ 11 or newer and CMake
-# 3.17 or newer; when they are missing it offers to install them with winget
-# (WinLibs, a g++ for Windows, and Kitware's CMake), and asks first.
+# 3.17 or newer. When this computer has none, it offers to download one that
+# needs no installing and no administrator: WinLibs, g++ with CMake and Ninja
+# in one zip, checked against the SHA-256 written below, unpacked where the
+# build runs and deleted after it (the program built needs none of it).
 #
 #     powershell -ExecutionPolicy Bypass -File install.ps1      from a copy of the repository: builds that copy
 #     irm https://raw.githubusercontent.com/renzo70/Comtrader/master/install.ps1 | iex
@@ -10,8 +12,11 @@
 # Where it goes: %LOCALAPPDATA%\Programs\comtrader\bin\comtrader.exe, added
 # to this user's PATH ($env:COMTRADER_PREFIX = DIR for DIR\bin).
 # Which source, when it downloads it: master ($env:COMTRADER_REF = a branch or a tag).
-# -Test runs the tests (ctest) before installing; -Yes installs what is missing without asking.
-param([switch]$Test, [switch]$Yes)
+# -Test runs the tests (ctest) before installing; -Yes downloads what is missing without asking;
+# -Portable builds with the downloaded g++ even when this computer has one.
+# ($env:COMTRADER_YES = 1 is -Yes, for irm ... | iex, which takes no switches.)
+param([switch]$Test, [switch]$Yes, [switch]$Portable)
+if ($env:COMTRADER_YES -eq '1') { $Yes = $true }
 # (not Stop: a compiler's line on stderr would end the script in Windows
 # PowerShell; each step is checked instead)
 $ErrorActionPreference = 'Continue'
@@ -21,48 +26,69 @@ $repo = 'https://github.com/renzo70/Comtrader'
 $ref = if ($env:COMTRADER_REF) { $env:COMTRADER_REF } else { 'master' }
 $prefix = if ($env:COMTRADER_PREFIX) { $env:COMTRADER_PREFIX } else { Join-Path $env:LOCALAPPDATA 'Programs\comtrader' }
 
+# The g++ downloaded when this computer has none: this zip and no other (its
+# SHA-256, from WinLibs' release, checked here against the zip downloaded).
+$winlibs = @{
+    Url    = 'https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-14.0.0-ucrt-r2/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64ucrt-14.0.0-r2.zip'
+    Sha256 = 'd5dbafc4a170e762ca6143151ec918fb9e2c72736fb14cd704abebc6bdd5276a'
+    What   = 'g++ 16.2 with CMake 4.4 and Ninja (WinLibs, a 274 MB zip)'
+}
+
 # (throw, not exit: run as irm ... | iex, exit would close the terminal)
 function Fail([string]$why) { throw "install.ps1: $why" }
 function Have([string]$name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
-# the PATH as Windows has it now (a program just installed is in it)
-function Refresh-Path {
-    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-}
-function Offer([string]$what, [string]$id) {
-    if (-not (Have 'winget')) {
-        Fail "$what is not here, and neither is winget to install it. Install $what (winget id $id), then run this again."
-    }
-    if (-not $Yes) {
-        $a = Read-Host "$what is not here. Install it with winget ($id)? [Y/n]"
-        if ($a -and $a -notmatch '^[yY]') { Fail "$what is needed: install it, then run this again." }
-    }
-    winget install --id $id -e --accept-source-agreements --accept-package-agreements
-    if ($LASTEXITCODE -ne 0) { Fail "winget could not install $id" }
-    Refresh-Path
-}
-
-# ---- what building needs
-if (-not (Have 'g++')) {
-    Offer 'g++ (MinGW-w64)' 'BrechtSanders.WinLibs.POSIX.UCRT'
-    if (-not (Have 'g++')) { Fail 'g++ was installed but is not in the PATH yet: open a new terminal and run this again.' }
-}
-if (-not (Have 'cmake')) {
-    Offer 'CMake' 'Kitware.CMake'
-    if (-not (Have 'cmake')) { Fail 'CMake was installed but is not in the PATH yet: open a new terminal and run this again.' }
-}
-$v = [regex]::Match((cmake --version | Select-Object -First 1), '(\d+)\.(\d+)')
-if ([int]$v.Groups[1].Value -lt 3 -or ([int]$v.Groups[1].Value -eq 3 -and [int]$v.Groups[2].Value -lt 17)) {
-    Fail "CMake $($v.Value) is too old: 3.17 or newer is needed (winget upgrade Kitware.CMake)."
-}
-
-$work = Join-Path ([IO.Path]::GetTempPath()) ('comtrader-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory $work | Out-Null
-try {
-    # a g++ that takes C++20 (said now, not after a minute of building)
+# a g++ that takes C++20 (said now, not after a minute of building)
+function Cxx20 {
+    if (-not (Have 'g++')) { return $false }
     $probe = Join-Path $work 't.cpp'
     Set-Content -Encoding ascii $probe "#include <span>`n#include <bit>`nint main() { int a[2] = {1, 2}; std::span<int> s(a); return std::popcount(unsigned(s[0])) - 1; }`n"
-    & g++ -std=c++20 $probe -o (Join-Path $work 't.exe') 2>$null
-    if ($LASTEXITCODE -ne 0) { Fail 'this g++ does not compile C++20: g++ 11 or newer is needed (winget install BrechtSanders.WinLibs.POSIX.UCRT).' }
+    & g++ -std=c++20 $probe -o (Join-Path $work 't.exe') 2>$null | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+# CMake 3.17 or newer
+function CMakeOk {
+    if (-not (Have 'cmake')) { return $false }
+    $v = [regex]::Match((cmake --version | Select-Object -First 1), '(\d+)\.(\d+)')
+    return ([int]$v.Groups[1].Value -gt 3 -or ([int]$v.Groups[1].Value -eq 3 -and [int]$v.Groups[2].Value -ge 17))
+}
+# WinLibs, downloaded and unpacked here, first in this script's PATH only
+function Get-WinLibs([string]$why) {
+    if (-not $Yes) {
+        $a = Read-Host "$why. Download $($winlibs.What), for this build only, no administrator needed? [Y/n]"
+        if ($a -and $a -notmatch '^[yY]') { Fail 'g++ 11 or newer and CMake 3.17 or newer are needed: install them, or run this again and let it download them.' }
+    }
+    Write-Host "downloading $($winlibs.What)"
+    $zip = Join-Path $work 'winlibs.zip'
+    try { Invoke-WebRequest -UseBasicParsing -Uri $winlibs.Url -OutFile $zip -ErrorAction Stop }
+    catch { Fail "cannot download $($winlibs.Url)" }
+    $got = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+    if ($got -ne $winlibs.Sha256) { Fail "the zip downloaded is not the one expected (its SHA-256 is $got, not $($winlibs.Sha256)): not used" }
+    Write-Host 'unpacking it'
+    $tc = Join-Path $work 'tc'
+    New-Item -ItemType Directory $tc | Out-Null
+    # Windows' own tar (10 and later) unpacks a zip in seconds; Expand-Archive takes minutes
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (Test-Path $tar) { & $tar -xf $zip -C $tc; $ok = ($LASTEXITCODE -eq 0) }
+    else { try { Expand-Archive $zip -DestinationPath $tc -ErrorAction Stop; $ok = $true } catch { $ok = $false } }
+    if (-not $ok) { Fail 'cannot unpack the zip' }
+    Remove-Item -Force $zip
+    $env:Path = (Join-Path $tc 'mingw64\bin') + ';' + $env:Path
+    if (-not (Cxx20)) { Fail "the downloaded g++ does not compile C++20 here" }
+    if (-not (CMakeOk)) { Fail "the downloaded CMake does not run here" }
+}
+
+$work = Join-Path ([IO.Path]::GetTempPath()) ('comtrader-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory $work | Out-Null
+try {
+    # ---- what building needs: this computer's, or downloaded
+    $why = if ($Portable) { 'Asked for (-Portable)' }
+           elseif (-not (Have 'g++')) { 'There is no g++ here' }
+           elseif (-not (Cxx20)) { 'This g++ does not compile C++20 (g++ 11 or newer is needed)' }
+           elseif (-not (Have 'cmake')) { 'There is no CMake here' }
+           elseif (-not (CMakeOk)) { 'This CMake is older than 3.17' }
+           else { $null }
+    if ($why) { Get-WinLibs $why }
+    Write-Host ("with " + ((g++ --version | Select-Object -First 1)) + ', ' + ((cmake --version | Select-Object -First 1)))
 
     # ---- the source: this copy, or downloaded
     $here = if ($PSCommandPath) { Split-Path -Parent $PSCommandPath } else { $null }

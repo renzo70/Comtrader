@@ -1,6 +1,7 @@
 # Comtrader built from its source and tested where its users build it:
 # Linux (g++), macOS (Apple's clang) and Windows (g++, MinGW-w64), each by
-# the install script a user runs (install.sh, install.ps1), with its tests.
+# the install script a user runs (install.sh, install.ps1), with its tests;
+# on Windows also with the g++ the script downloads when there is none.
 # And the page (web/): built with Emscripten, its engine tested under node
 # and the viewer in Firefox.
 name: ci
@@ -47,6 +48,27 @@ jobs:
           $env:Path = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;" + $env:Path
           $env:COMTRADER_PREFIX = "$env:RUNNER_TEMP\prefix"
           .\install.ps1 -Test -Yes
+      - name: the installed command
+        shell: powershell
+        run: |
+          & "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" help | Select-Object -First 1
+          Set-Location $env:RUNNER_TEMP
+          & "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" analyze "$env:GITHUB_WORKSPACE\examples\1-comtrade\sel421_ag_fault.cfg" | Select-Object -First 4
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  # What a person without administrator rights gets, or their agent: the g++
+  # install.ps1 downloads (WinLibs, checked against its SHA-256), not the
+  # runner's.
+  windows-portable:
+    name: windows-latest (install.ps1 -Portable)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.ps1 -Portable -Test
+        shell: powershell
+        run: |
+          $env:COMTRADER_PREFIX = "$env:RUNNER_TEMP\prefix"
+          .\install.ps1 -Portable -Test -Yes
       - name: the installed command
         shell: powershell
         run: |

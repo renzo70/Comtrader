@@ -1539,8 +1539,14 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
 - **[hecho 2026-12-21] Instalar compilando en la máquina del usuario.** El demostrador
   (GitHub Pages, la terminal en el centro) invita a descargar; lo que se descarga es el código,
   y un script lo compila e instala: `install.sh` (Linux, macOS; g++ o clang) e `install.ps1`
-  (Windows, g++ de MinGW-w64; si falta g++ o CMake ofrece instalarlos con `winget` y pregunta
-  antes). Un binario compilado en la máquina no lleva la marca de "descargado", así que ni
+  (Windows, g++ de MinGW-w64). Si en Windows falta g++ o CMake, o no sirven, `install.ps1`
+  ofrece descargar WinLibs (g++ 16.2 con CMake 4.4 y Ninja en un zip de 274 MB), sin instalar
+  nada ni pedir administrador: la URL y el SHA-256 del zip están escritos en el script, que lo
+  verifica, lo descomprime donde compila y lo borra al terminar. Desde 2026-12-29 ya no usa
+  `winget`, que puede pedir permisos: así lo puede hacer el agente de un visitante en una
+  máquina de empresa. `-Portable` lo usa aunque haya otro g++; `COMTRADER_YES=1` responde que
+  sí sin preguntar (con `irm ... | iex` no se pasan opciones). El CI lo prueba en un trabajo
+  aparte (`windows-portable`). Un binario compilado en la máquina no lleva la marca de "descargado", así que ni
   Gatekeeper ni SmartScreen lo detienen, sin firmas. Van a `~/.local/bin` o
   `%LOCALAPPDATA%\Programs\comtrader\bin` (`cmake --install`). En MinGW el `.exe` se enlaza
   estático: solo depende de DLL del sistema. El CI (`.github/workflows/ci.yml`) corre esos

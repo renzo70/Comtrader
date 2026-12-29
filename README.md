@@ -126,8 +126,12 @@ In PowerShell:
 irm https://raw.githubusercontent.com/renzo70/Comtrader/master/install.ps1 | iex
 ```
 
-It needs g++ (MinGW-w64) and CMake. When one is missing the script offers
-to install it with `winget` (WinLibs' g++ and Kitware's CMake), and asks
+It needs g++ (MinGW-w64) and CMake. When this computer has none, the script
+offers to download one that needs no installing and no administrator rights:
+[WinLibs](https://winlibs.com)' g++ with CMake and Ninja, a 274 MB zip,
+checked against the SHA-256 written in the script. It is unpacked where the
+build runs and deleted after it: the program built does not need it.
+To answer yes before it asks (an agent, say), set `$env:COMTRADER_YES = 1`
 first. If you use [MSYS2](https://www.msys2.org), the script takes its g++
 instead: install it in the UCRT64 terminal with
 `pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja`
