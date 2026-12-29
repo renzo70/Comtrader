@@ -58,6 +58,23 @@ inline Time parse(const std::string& value) {
     return t;
 }
 
+// A time as C37.111-1999 writes it, dd/mm/yyyy,hh:mm:ss.ffffff: the
+// fraction to the microsecond.
+inline std::string format(const Time& t) {
+    long long sec = t.sec;
+    long long us = static_cast<long long>(t.frac * 1e6 + 0.5);
+    if (us >= 1000000) { ++sec; us -= 1000000; }
+    long long days = sec / 86400, rest = sec % 86400;
+    if (rest < 0) { rest += 86400; --days; }
+    long long y;
+    unsigned m, d;
+    civilFromDays(days, y, m, d);
+    char out[64];
+    std::snprintf(out, sizeof out, "%02u/%02u/%04lld,%02lld:%02lld:%02lld.%06lld", d, m, y, rest / 3600,
+                  rest / 60 % 60, rest % 60, us);
+    return out;
+}
+
 // a - b, in seconds
 inline double between(const Time& a, const Time& b) {
     return static_cast<double>(a.sec - b.sec) + (a.frac - b.frac);

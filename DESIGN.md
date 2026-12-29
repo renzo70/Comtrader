@@ -246,13 +246,20 @@ Reglas:
   falla) y el segundo intercalar. **[por verificar con la norma]** la tabla de `tmq_code`, y qué
   escribir en `time_code` y `tmq_code` cuando no se saben: hoy `0`, que `info` lee como
   sincronizado.
-- **Datos faltantes** (2026-12-19): lo que C37.111 marca como faltante -- un campo vacío en
-  ASCII (1999, 2013), `99999` en ASCII de 1991, `0x8000` en BINARY, `0x80000000` en BINARY32 --
-  se guarda como NaN en el store. `select` avisa cuántos hay por canal y `meta.analog[ch].missing`
+- **Datos faltantes** (2026-12-19; 1999 corregido el 2026-12-29): lo que C37.111 marca como
+  faltante -- `99999` en ASCII de 1991 y de 1999 (1999, 6.3: el máximo válido es 99998), un campo
+  vacío en ASCII (cualquier revisión; **[por verificar con la norma 2013]** que 2013 lo use),
+  `0x8000` en BINARY, `0x80000000` en BINARY32 -- se guarda como NaN en el store. `select` avisa cuántos hay por canal y `meta.analog[ch].missing`
   los cuenta; las estadísticas no los cuentan. El gráfico deja un hueco y una medición cuya
   ventana toca uno da NaN. Un estado digital no tiene faltante: un campo vacío repite el último.
   Con frecuencia de muestreo la estampa no se lee (2013 la deja vacía); sin ella, una estampa
   vacía es un error. Un valor ASCII con decimales se lee entero, no truncado.
+- **Lo demás de 1999 al leer** (2026-12-29, revisado con IEC 60255-24:2001): un campo del `.cfg`
+  puede empezar con un espacio (5.3): nombre, fase, `ccbm` y unidad se leen sin los espacios de
+  los extremos (`" kV"` es `kV`, y su prefijo cuenta). Un `.dat` dividido en `.D00`, `.D01`...
+  (6.2) se lee unido: las partes se copian juntas a la carpeta temporal del sistema (la del
+  registro no se escribe) y `open` lo avisa. Sin `.dat` ni partes, `open` avisa y el registro
+  no tiene muestras. Un `0x1A` termina el `.dat` ASCII (6.3), aunque el archivo venga corto.
 - **`source.checksum`** detecta "el `.dat` cambió bajo tus pies".
 - **Nombres de una corrida de CTP** (2026-12-15): el canal se llama como la expresión que lo
   registra en el lenguaje del caso -- `Foz500.a.v` (la tensión de un nudo), `BFoz.a.i` (la
@@ -1519,14 +1526,19 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
 - **Cuantización en 16 bits:** un canal crudo conserva su `a,b` (round-trip exacto) solo si sus
   valores son múltiplos enteros de `a` que caben en 16 bits; si no (un canal leído de FLOAT32,
   con `a = 1`), se cuantiza sobre su rango, como una derivada.
-- **Faltantes (NaN)** se escriben como la revisión los marca: campo vacío en ASCII (1999, 2013),
-  `99999` en ASCII de 1991, `0x8000` en BINARY, `0x80000000` en BINARY32; en FLOAT32, NaN.
+- **Faltantes (NaN)** se escriben como la revisión los marca: `99999` en ASCII de 1991 y 1999,
+  campo vacío en ASCII de 2013, `0x8000` en BINARY, `0x80000000` en BINARY32; en FLOAT32, NaN.
+  Un `.dat` ASCII de 1999 termina con `0x1A` (6.3).
 - **Los cuatro tipos de `.dat`** (2026-12-21): `--dat float32|int32|int16|ascii`; FLOAT32 y
   BINARY32 solo en 2013. Un `.cff` lleva cualquiera de los cuatro (`DAT ASCII` sin cuenta de
   bytes).
-- **Campos de texto:** sin comas (el separador; se cambian por `_`) ni fines de línea, y en 2013
-  no más largos que su campo (64 en estación, equipo, canal y `ccbm`; 2 en fase; 32 en unidad).
-  Cada cambio se avisa.
+- **Campos de texto:** sin comas (el separador; se cambian por `_`) ni fines de línea, y en 1999
+  y 2013 no más largos que su campo (64 en estación, equipo, canal y `ccbm`; 2 en fase; 32 en
+  unidad). En 1999 además (2026-12-29): solo ASCII (un carácter de fuera es `?`), una unidad
+  vacía se escribe `-` (es crítica, 5.3.3), las fechas con seis decimales (5.3.7), y se avisa si
+  el nombre del archivo no es de DOS (8 caracteres, cl. 3). En toda revisión P/S es `P` o `S` y
+  el estado normal 0 o 1. Un registro sin canales o sin muestras no se escribe (`TT` y `endsamp`
+  valen 1 al menos), ni una estampa `0xFFFFFFFF`, que marca la faltante. Cada cambio se avisa.
 - **Registros largos:** una estampa cuenta microsegundos por `timemult` en 32 bits; pasados 71
   minutos se escribe el menor multiplicador potencia de diez que alcanza. 1991 no tiene
   multiplicador: un registro así se rechaza con `--rev 1991`.

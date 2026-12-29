@@ -1,7 +1,9 @@
 #include "io/ComtradeWriter.hpp"
 #include "io/CfgText.hpp"
+#include "core/CivilTime.hpp"
 
 #include <cmath>
+#include <filesystem>
 #include <cstdint>
 #include <cstdio>
 #include <iterator>
@@ -84,17 +86,62 @@ double timeMultiplier(double samples, double step, const std::string& rev) {
     return timemult;
 }
 
+void noteFileName(const std::string& prefix, const std::string& rev, std::vector<std::string>* notes) {
+    if (rev != "1999" || !notes) return;
+    const std::string name = std::filesystem::path(prefix).filename().string();
+    if (name.size() > 8 || name.find_first_of(" .") != std::string::npos)
+        notes->push_back("'" + name + "' is not a DOS name of 8 characters, which C37.111-1999 asks for (3)");
+}
+
 void writeCfg(const std::string& path, const CfgText& t, std::vector<std::string>* notes) {
     const std::string& rev = t.revision;
-    const bool r1991 = rev == "1991";
+    const bool r1991 = rev == "1991", r1999 = rev == "1999";
+    if (t.analog.empty() && t.digital.empty())
+        throw std::runtime_error("a record of no channel: a .cfg counts one at least (TT, 5.3.2)");
+    if (t.samples < 1)
+        throw std::runtime_error("a record of no sample: a .cfg counts one at least (endsamp, 5.3.6)");
     auto note = [&](const std::string& n) { if (notes) notes->push_back(n); };
     // A text field as C37.111 lets it be: no comma (the separator) and no
     // line end, and in 2013 no longer than its field
+    // and in 1999 also no longer than its field, and in ASCII: a character
+    // past it is a '?' (5.3, 3.2)
     auto field = [&](const std::string& text, std::size_t max, const std::string& what) {
         std::string out;
-        for (char c : text) out += c == ',' ? '_' : (c == '\r' || c == '\n') ? ' ' : c;
-        if (rev == "2013" && out.size() > max) out.resize(max);
+        for (char c : text) {
+            const unsigned char u = static_cast<unsigned char>(c);
+            if (r1999 && u >= 0x80) {
+                if (u >= 0xC0) out += '?';  // a UTF-8 character's first byte; the rest go
+            } else {
+                out += c == ',' ? '_' : (c == '\r' || c == '\n') ? ' ' : c;
+            }
+        }
+        if (!r1991 && out.size() > max) out.resize(max);
         if (out != text) note(what + " '" + text + "' written as '" + out + "'");
+        return out;
+    };
+    // 1999's unit is critical, one character at least (5.3.3)
+    auto unit = [&](const std::string& text, const std::string& channel) {
+        std::string out = field(text, 32, "unit");
+        if (r1999 && out.find_first_not_of(' ') == std::string::npos) {
+            note(channel + ": no unit, written as '-'");
+            out = "-";
+        }
+        return out;
+    };
+    // P or S, one character (5.3.3)
+    auto primarySecondary = [&](const std::string& ps, const std::string& channel) {
+        if (ps.empty()) return std::string("P");
+        if (ps == "P" || ps == "p" || ps == "S" || ps == "s") return ps;
+        note(channel + ": P/S '" + ps + "' written as 'P'");
+        return std::string("P");
+    };
+    // 1999's dates have the fraction to the microsecond, six digits (5.3.7)
+    auto date = [&](const std::string& d, const std::string& what) {
+        if (!r1999) return d;
+        const civil::Time t = civil::parse(d);
+        if (!t.ok) return d;
+        const std::string out = civil::format(t);
+        if (out != d) note(what + " '" + d + "' written as '" + out + "'");
         return out;
     };
     // C37.111 ends every line with CR LF: binary mode and an explicit
@@ -111,12 +158,12 @@ void writeCfg(const std::string& path, const CfgText& t, std::vector<std::string
     for (std::size_t k = 0; k < t.analog.size(); ++k) {
         const CfgAnalog& c = t.analog[k];
         cfg << (k + 1) << "," << field(c.name, 64, "channel") << "," << field(c.ph, 2, "phase") << ","
-            << field(c.ccbm, 64, "ccbm") << "," << field(c.unit, 32, "unit") << "," << c.a << "," << c.b << ","
+            << field(c.ccbm, 64, "ccbm") << "," << unit(c.unit, c.name) << "," << c.a << "," << c.b << ","
             << c.skew << "," << c.rmin << "," << c.rmax;
         // the ratio and P/S are from 1999 on; a source without them, 1:1, P
         if (!r1991)
             cfg << "," << (c.primary > 0 ? c.primary : 1.0) << "," << (c.secondary > 0 ? c.secondary : 1.0) << ","
-                << (c.ps.empty() ? "P" : c.ps);
+                << primarySecondary(c.ps, c.name);
         cfg << EOL;
     }
     for (std::size_t k = 0; k < t.digital.size(); ++k) {
@@ -124,7 +171,9 @@ void writeCfg(const std::string& path, const CfgText& t, std::vector<std::string
         cfg << (k + 1) << "," << field(d.name, 64, "channel") << ",";  // Dn counts the status channels from 1
         if (!r1991)  // from 1999
             cfg << field(d.ph, 2, "phase") << "," << field(d.ccbm, 64, "ccbm") << ",";
-        cfg << d.y << EOL;
+        // the normal state, 0 or 1 (5.3.4)
+        if (d.y != 0 && d.y != 1) note(d.name + ": normal state " + std::to_string(d.y) + " written as 1");
+        cfg << (d.y != 0 ? 1 : 0) << EOL;
     }
     // the rates to a float's 7 digits: a .pl4 step of 1e-5 in float32 is not
     // a rate of 100000.0025 Hz
@@ -137,8 +186,8 @@ void writeCfg(const std::string& path, const CfgText& t, std::vector<std::string
     const std::string no_date = "01/01/1970,00:00:00.000000";
     const std::string first = t.first_sample.empty() ? no_date : t.first_sample;
     const std::string trigger = t.trigger.empty() ? first : t.trigger;
-    cfg << (r1991 ? date1991(first) : first) << EOL;
-    cfg << (r1991 ? date1991(trigger) : trigger) << EOL;
+    cfg << (r1991 ? date1991(first) : date(first, "first sample's time")) << EOL;
+    cfg << (r1991 ? date1991(trigger) : date(trigger, "trigger's time")) << EOL;
     cfg << t.dat_type << EOL;
     if (!r1991) cfg << t.timemult << EOL;  // timemult, from 1999 on
     if (rev == "2013") {
@@ -162,7 +211,6 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
     const bool is_int32 = dat_format == "int32";
     const std::string& rev = record.revision;
     checkRevision(rev, dat_format);
-    const bool r1991 = rev == "1991";
     // the largest integer a sample may be: -limit - 1 marks a missing one
     const double limit = is_int32 ? 2147483647.0 : 32767.0;
 
@@ -242,6 +290,7 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
         t.digital.push_back({record.digital[k].name, c.getString("ph", ""), c.getString("ccbm", ""),
                              static_cast<int>(c.getDouble("y", 0.0))});
     }
+    noteFileName(prefix, rev, notes);
     cfg_out = prefix + ".cfg";
     writeCfg(cfg_out, t, notes);
 
@@ -257,8 +306,8 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
             for (std::size_t k = 0; k < A; ++k) {
                 const double v = static_cast<std::size_t>(i) < record.analog[k].values.size()
                                      ? record.analog[k].values[i] : 0.0;
-                // a missing value: an empty field, 99999 in 1991
-                if (std::isnan(v)) dat << (r1991 ? ",99999" : ",");
+                // a missing value: 99999 in 1991 and 1999 (6.3), an empty field in 2013
+                if (std::isnan(v)) dat << (rev == "2013" ? "," : ",99999");
                 else dat << "," << std::llround((v - scales[k].b) / scales[k].a);
             }
             for (std::size_t k = 0; k < D; ++k) {
@@ -268,6 +317,8 @@ void writeComtrade(const std::string& prefix, const WriteRecord& record,
             }
             dat << EOL;
         }
+        if (rev == "1999") dat << '\x1a';  // the end of the file (6.3)
+        if (!dat.good()) throw std::runtime_error("cannot write " + dat_out);
         return;
     }
 

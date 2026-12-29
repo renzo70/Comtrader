@@ -105,6 +105,55 @@ std::string findSibling(const std::string& stem, const std::string& ext_lower) {
     return {};
 }
 
+// A .dat split in parts .D00 to .D99 (C37.111-1999, 6.2): the parts there
+// are, from .D00 on, in order, either case.
+std::vector<std::string> datParts(const std::string& stem) {
+    std::vector<std::string> parts;
+    for (int k = 0; k < 100; ++k) {
+        char ext[8];
+        std::snprintf(ext, sizeof ext, ".d%02d", k);
+        const std::string part = findSibling(stem, ext);
+        if (part.empty()) break;
+        parts.push_back(part);
+    }
+    return parts;
+}
+
+// The parts joined, once: a copy in the temporary folder named by the
+// parts' paths, sizes and times, made again when one of them changes.
+std::string joinParts(const std::vector<std::string>& parts) {
+    std::uint64_t h = 1469598103934665603ull;  // FNV-1a
+    auto mix = [&](const std::string& text) {
+        for (unsigned char c : text) { h ^= c; h *= 1099511628211ull; }
+    };
+    for (const std::string& part : parts) {
+        std::error_code ec;
+        mix(fs::absolute(part, ec).string());
+        mix(std::to_string(fs::file_size(part, ec)));
+        mix(std::to_string(static_cast<long long>(fs::last_write_time(part, ec).time_since_epoch().count())));
+    }
+    char name[64];
+    std::snprintf(name, sizeof name, "comtrader-%016llx.dat", static_cast<unsigned long long>(h));
+    std::error_code ec;
+    const fs::path out = fs::temp_directory_path(ec) / name;
+    if (ec) throw std::runtime_error("no temporary folder to join " + parts.front() + " and the parts after it");
+    if (fs::exists(out)) return out.string();
+    const fs::path tmp = out.string() + ".part";
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (!o.is_open()) throw std::runtime_error("cannot write " + tmp.string());
+        for (const std::string& part : parts) {
+            std::ifstream in(part, std::ios::binary);
+            if (!in.is_open()) throw std::runtime_error("cannot read " + part);
+            o << in.rdbuf();
+        }
+        if (!o.good()) throw std::runtime_error("cannot write " + tmp.string());
+    }
+    fs::rename(tmp, out, ec);
+    if (ec) throw std::runtime_error("cannot write " + out.string());
+    return out.string();
+}
+
 }  // namespace
 
 RecordPaths ComtradeReader::resolve(const std::string& input) {
@@ -132,6 +181,10 @@ RecordPaths ComtradeReader::resolve(const std::string& input) {
     paths.stem = stem;
     paths.cfg = cfg;
     paths.dat = findSibling(stem, ".dat");
+    if (paths.dat.empty()) {
+        paths.parts = datParts(stem);
+        if (!paths.parts.empty()) paths.dat = joinParts(paths.parts);
+    }
     return paths;
 }
 
@@ -220,8 +273,11 @@ struct DatImage {
           unit(1e-6 * c.getTimeMultiplier()) {
         if (ft == 1) {
             // a sample a line: a blank line is none
-            for (std::string& l : linesOf(dat))
+            // 0x1A, after the last line, ends the file (1999, 6.3)
+            for (std::string& l : linesOf(dat)) {
+                if (!l.empty() && l[0] == '\x1a') break;
                 if (l.find_first_not_of(" \t\r\n") != std::string::npos) ascii.push_back(std::move(l));
+            }
         } else {
             std::ifstream in(dat, std::ios::binary);
             if (!in.is_open()) throw std::runtime_error("cannot read " + dat);
@@ -432,7 +488,8 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
         if (comtrade.getFileType() == 1) {
             std::ifstream in(paths.dat, std::ios::binary);
             std::string l;
-            while (std::getline(in, l))
+            // 0x1A, after the last line, ends the file (1999, 6.3)
+            while (std::getline(in, l) && (l.empty() || l[0] != '\x1a'))
                 if (l.find_first_not_of(" \t\r") != std::string::npos) ++have;
         } else {
             const long bytes = 8 + comtrade.getAnalogChannelCount() * (comtrade.getFileType() == 0 ? 2 : 4)
@@ -451,7 +508,14 @@ Json ComtradeReader::readMeta(const std::string& input, const std::string& recor
         }
     } else if (!paths.dat.empty()) {
         warnings.push_back("no " + paths.dat);
+    } else {
+        warnings.push_back("no .dat beside " + paths.cfg + ": the record has no samples");
+        samples = 0;
     }
+    if (!paths.parts.empty())
+        warnings.push_back("the samples are in " + std::to_string(paths.parts.size()) + " parts, "
+                           + fs::path(paths.parts.front()).filename().string() + " to "
+                           + fs::path(paths.parts.back()).filename().string() + ": read joined");
 
     const double rate = comtrade.getSampleRate();
     Json time = Json::object();

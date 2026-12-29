@@ -47,10 +47,16 @@ cfg_analog::cfg_analog(string line, string rev_year) {
     const vector<string> f = fieldsOf(line);
     while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
     An = static_cast<int>(number(f, 0, 0, true, line));
-    ch_id = f.size() > 1 ? f[1] : string();
-    ph = f.size() > 2 ? f[2] : string();
-    ccbm = f.size() > 3 ? f[3] : string();
-    uu = f.size() > 4 ? f[4] : string();
+    // a field may start with a space, which a reader tolerates (5.3): the
+    // text is what is between the spaces
+    auto trimmed = [](const string& x) {
+        const auto a = x.find_first_not_of(" \t");
+        return a == string::npos ? string() : x.substr(a, x.find_last_not_of(" \t") - a + 1);
+    };
+    ch_id = f.size() > 1 ? trimmed(f[1]) : string();
+    ph = f.size() > 2 ? trimmed(f[2]) : string();
+    ccbm = f.size() > 3 ? trimmed(f[3]) : string();
+    uu = f.size() > 4 ? trimmed(f[4]) : string();
     a = number(f, 5, 1.0, true, line);
     b = number(f, 6, 0.0, true, line);
     skew = number(f, 7, 0.0, false, line);

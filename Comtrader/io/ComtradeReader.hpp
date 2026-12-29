@@ -15,6 +15,10 @@ struct RecordPaths {
     std::string stem;  // path without extension
     std::string cfg;
     std::string dat;   // empty if no sibling .dat found
+    // A .dat split in .D00, .D01, ... (C37.111-1999, 6.2): the parts, in
+    // order; `dat` is then their join, a copy in the system's temporary
+    // folder (the record's own folder is not written)
+    std::vector<std::string> parts;
 };
 
 // Reads a COMTRADE .cfg and maps it to the canonical meta.json model.

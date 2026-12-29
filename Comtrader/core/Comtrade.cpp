@@ -1425,6 +1425,7 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
             // a sample a line; a blank line is none (it would put every
             // sample after it one step late)
             for (int sample = 0; sample < endsamp && getline(fileDAT, line);) {
+                if (!line.empty() && line[0] == '\x1a') break;  // the end of the file (1999, 6.3)
                 if (blank(line)) continue;
                 istringstream ss(line);
                 getline(ss, token, ',');
@@ -1446,10 +1447,10 @@ ExportResult Comtrade::exportSignals(ostream& analog_output, ostream& digital_ou
                 vector<double> analog_values(A, 0.0);
                 for (int j = 0; j < A; ++j) {
                     if (!getline(ss, token, ',')) token.clear();
-                    // a missing value: an empty field (1999, 2013), 99999 (1991),
-                    // or no number at all
+                    // a missing value: 99999 (1991, 1999: 6.3), an empty field
+                    // (2013), or no number at all
                     const double raw = number(token);
-                    const bool missing = !std::isfinite(raw) || (rev_year == "1991" && raw == 99999.0);
+                    const bool missing = !std::isfinite(raw) || (rev_year != "2013" && raw == 99999.0);
                     analog_values.at(j) = missing ? std::numeric_limits<double>::quiet_NaN()
                                                   : analog_var.at(j).physical(raw);
                 }

@@ -234,7 +234,7 @@ int main() {
             io::ComtradeStream s((dir / "counts").string(), h);
             for (int i = -3; i <= 3; ++i) s.sample({0.5 * i * 100 - 2.0});
             s.close();
-            check(cfgLine(s.cfg(), 2) == "1,IA,,,,0.5,-2,0,-300,300,1,1,P", "a and b said: the counts, -300 to 300");
+            check(cfgLine(s.cfg(), 2) == "1,IA,,,-,0.5,-2,0,-300,300,1,1,P", "a and b said: the counts, -300 to 300 (no unit: '-' in 1999)");
         }
 
         // a value past the range: written at its end, and said
@@ -263,13 +263,14 @@ int main() {
             io::StreamHeader h;
             h.sample_rate = 1000;
             h.first_sample = "31/12/2024,23:59:59.999000";
+            h.digital.push_back({"TRIP"});
             io::ComtradeStream s((dir / "midnight").string(), h);
-            for (int i = 0; i < 20; ++i) s.sample(std::vector<double>{});
+            for (int i = 0; i < 20; ++i) s.sample(std::vector<double>{}, {0});
             s.trigger(10);
             s.close();
-            check(cfgLine(s.cfg(), 5) == "31/12/2024,23:59:59.999000" && cfgLine(s.cfg(), 6) == "01/01/2025,00:00:00.009000",
+            check(cfgLine(s.cfg(), 6) == "31/12/2024,23:59:59.999000" && cfgLine(s.cfg(), 7) == "01/01/2025,00:00:00.009000",
                   "the trigger 10 ms on, in the next year");
-            check(cfgLine(s.cfg(), 4) == "1000,20", "20 samples counted");
+            check(cfgLine(s.cfg(), 5) == "1000,20", "20 samples counted");
         }
 
         // a record of hours: its stamps in tens of microseconds
@@ -295,15 +296,17 @@ int main() {
             {
                 io::StreamHeader h;
                 h.sample_rate = 1000;
+                h.digital.push_back({"TRIP"});
                 io::ComtradeStream s((dir / "open").string(), h);
-                s.sample(std::vector<double>{});
+                s.sample(std::vector<double>{}, {0});
             }
-            check(cfgLine((dir / "open.cfg").string(), 4) == "1000,1", "left open: its .cfg written as it goes");
+            check(cfgLine((dir / "open.cfg").string(), 5) == "1000,1", "left open: its .cfg written as it goes");
         }
 
         // what it refuses
         io::StreamHeader h;
         h.sample_rate = 1000;
+        h.digital.push_back({"TRIP"});
         check(throws([&] { auto g = h; g.revision = "1999"; io::ComtradeStream((dir / "x").string(), g); },
                      "FLOAT32 samples are C37.111-2013's"),
               "float32 in 1999: refused");
@@ -328,14 +331,51 @@ int main() {
                   g.analog.push_back({"IA"});
                   io::ComtradeStream s((dir / "x").string(), g);
                   s.sample({1.0, 2.0});
-              }, "a sample of 2 analog and 0 digital values, for a record of 1 and 0"),
+              }, "a sample of 2 analog and 0 digital values, for a record of 1 and 1"),
               "a sample of the wrong size: refused");
         check(throws([&] {
                   io::ComtradeStream s((dir / "x").string(), h);
+                  s.sample(std::vector<double>{}, {0});
                   s.close();
-                  s.sample(std::vector<double>{});
+                  s.sample(std::vector<double>{}, {0});
               }, "is closed"),
               "a sample after close: refused");
+        check(throws([&] { auto g = h; g.digital.clear(); io::ComtradeStream((dir / "x").string(), g); },
+                     "a record of no channel"),
+              "no channel (TT 0): refused");
+        check(throws([&] {
+                  io::ComtradeStream s((dir / "x").string(), h);
+                  s.close();
+              }, "has no sample"),
+              "closed with no sample (endsamp 0): refused");
+        // 1999: an ASCII .dat ends with 0x1A, a missing value is 99999, the
+        // dates have six decimals, the texts are ASCII
+        {
+            io::StreamHeader g;
+            g.revision = "1999";
+            g.dat_format = "ascii";
+            g.sample_rate = 1000;
+            g.first_sample = "15/07/2024,10:00:00.123456789";
+            io::StreamAnalog c;
+            c.name = "I\xc3\xb1" "A";
+            c.unit = "A";
+            c.ps = "X";
+            c.min = -10;
+            c.max = 10;
+            g.analog.push_back(c);
+            io::ComtradeStream s((dir / "r1999").string(), g);
+            s.sample({1.0});
+            s.sample({std::nan("")});
+            std::vector<std::string> notes;
+            s.close(&notes);
+            const std::string dat = slurp(s.dat());
+            check(!dat.empty() && dat.back() == '\x1a', "1999 ASCII: the .dat ends with 0x1A");
+            check(dat.find("\r\n2,1000,99999\r\n") != std::string::npos, "1999 ASCII: a missing value is 99999");
+            check(cfgLine(s.cfg(), 2).rfind("1,I?A,,,A,", 0) == 0 && cfgLine(s.cfg(), 2).back() == 'P',
+                  "1999: a name in ASCII, P/S P or S: " + cfgLine(s.cfg(), 2));
+            check(cfgLine(s.cfg(), 6) == "15/07/2024,10:00:00.123457", "1999: the first sample's time to the microsecond");
+            check(notes.size() >= 3, "1999: the changes noted");
+        }
         check(throws([&] { io::ComtradeStream((dir / "no/such/dir/x").string(), h); }, "cannot write"),
               "a place it cannot write: refused");
     } catch (const std::exception& e) {

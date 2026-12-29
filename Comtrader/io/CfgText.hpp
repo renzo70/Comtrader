@@ -43,6 +43,9 @@ struct CfgText {
 void checkRevision(const std::string& rev, const std::string& dat_format);
 // The least power of ten that keeps the last stamp in 32 bits.
 double timeMultiplier(double samples, double step, const std::string& rev);
+// 1999 names its files as DOS did (3): 8 characters at most before the
+// extension, no space or dot. A note when `prefix`'s name is not one.
+void noteFileName(const std::string& prefix, const std::string& rev, std::vector<std::string>* notes);
 // The .cfg, its text fields made as the revision allows (each change to
 // `notes`). Throws when it cannot be written.
 void writeCfg(const std::string& path, const CfgText& text, std::vector<std::string>* notes);

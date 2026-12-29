@@ -28,18 +28,11 @@ void put(std::vector<char>& row, std::size_t& at, T value) {
 std::string later(const civil::Time& first, double seconds) {
     const double total = first.frac + seconds;
     const double whole = std::floor(total);
-    long long sec = first.sec + static_cast<long long>(whole);
-    long long us = std::llround((total - whole) * 1e6);
-    if (us >= 1000000) { ++sec; us -= 1000000; }
-    long long days = sec / 86400, rest = sec % 86400;
-    if (rest < 0) { rest += 86400; --days; }
-    long long y;
-    unsigned m, d;
-    civil::civilFromDays(days, y, m, d);
-    char out[64];
-    std::snprintf(out, sizeof out, "%02u/%02u/%04lld,%02lld:%02lld:%02lld.%06lld", d, m, y, rest / 3600,
-                  rest / 60 % 60, rest % 60, us);
-    return out;
+    civil::Time t;
+    t.sec = first.sec + static_cast<long long>(whole);
+    t.frac = total - whole;
+    t.ok = true;
+    return civil::format(t);
 }
 
 }  // namespace
@@ -54,6 +47,8 @@ ComtradeStream::ComtradeStream(const std::string& prefix, StreamHeader header) :
     if (!(h_.sample_rate > 0) || !std::isfinite(h_.sample_rate))
         throw std::runtime_error("a record written a sample at a time needs its sampling rate");
     step_ = 1.0 / h_.sample_rate;
+    if (h_.analog.empty() && h_.digital.empty())
+        throw std::runtime_error("a record of no channel: a .cfg counts one at least");
     if (!h_.first_sample.empty() && !civil::parse(h_.first_sample).ok)
         throw std::runtime_error("the first sample's time '" + h_.first_sample
                                  + "' is not dd/mm/yyyy,hh:mm:ss.ffffff");
@@ -106,7 +101,8 @@ void ComtradeStream::sample(const std::vector<double>& analog, const std::vector
 void ComtradeStream::sample(const double* analog, const int* digital) {
     if (!open_) throw std::runtime_error(dat_path_ + " is closed: no more samples");
     const double stamp = std::round(count_ * step_ * 1e6 / timemult_);
-    if (stamp > 4294967295.0)
+    // 0xFFFFFFFF is no stamp: the last is one less
+    if (stamp > 4294967294.0)
         throw std::runtime_error("sample " + std::to_string(count_ + 1) + " is "
                                  + std::to_string(count_ * step_) + " s in: past what its stamp counts. Say the "
                                  "record's longest before the first sample"
@@ -132,8 +128,8 @@ void ComtradeStream::sample(const double* analog, const int* digital) {
         std::string line = std::to_string(count_ + 1) + "," + std::to_string(static_cast<long long>(stamp));
         for (std::size_t k = 0; k < A; ++k) {
             const double v = analog[k];
-            // a missing value: an empty field, 99999 in 1991
-            if (std::isnan(v)) line += h_.revision == "1991" ? ",99999" : ",";
+            // a missing value: 99999 in 1991 and 1999 (6.3), an empty field in 2013
+            if (std::isnan(v)) line += h_.revision == "2013" ? "," : ",99999";
             else line += "," + std::to_string(raw(k, v));
         }
         for (std::size_t k = 0; k < D; ++k) line += digital[k] ? ",1" : ",0";
@@ -182,9 +178,13 @@ void ComtradeStream::trigger(long n) {
 void ComtradeStream::close(std::vector<std::string>* notes) {
     if (!open_) return;
     open_ = false;
+    // 1999 ends an ASCII .dat with 0x1A, after the last line (6.3)
+    if (ascii_ && h_.revision == "1999") dat_.put('\x1a');
     dat_.close();
+    if (count_ == 0) throw std::runtime_error(dat_path_ + " has no sample: a .cfg counts one at least");
     if (dat_.fail()) throw std::runtime_error("cannot write " + dat_path_);
 
+    noteFileName(cfg_path_.substr(0, cfg_path_.size() - 4), h_.revision, notes);
     CfgText t;
     t.station = h_.station;
     t.device = h_.device;

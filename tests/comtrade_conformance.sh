@@ -84,18 +84,23 @@ one ma 1999 ASCII
 printf '1,0,10,0\n2,1000,,0\n3,2000,30,0\n4,3000,40,0\n' | crlf > ma.dat
 one m91 1991 ASCII
 printf '1,0,10,0\n2,1000,99999,0\n3,2000,30,0\n4,3000,40,0\n' | crlf > m91.dat
+one m99 1999 ASCII
+printf '1,0,10,0\n2,1000,99999,0\n3,2000,30,0\n4,3000,40,0\n' | crlf > m99.dat
+printf '\032' >> m99.dat
+one m13 2013 ASCII
+printf '1,0,10,0\n2,1000,,0\n3,2000,30,0\n4,3000,40,0\n' | crlf > m13.dat
 one mb 1999 BINARY
 { for v in 10 -32768 30 40; do le 1 4; le 0 4; le $v 2; le 0 2; done; } > mb.dat
 one m32 2013 BINARY32
 { for v in 10 -2147483648 30 40; do le 1 4; le 0 4; le $v 4; le 0 2; done; } > m32.dat
-for r in ma m91 mb m32; do
+for r in ma m91 m99 m13 mb m32; do
     mkdir "p_$r" && cd "p_$r" && "$ct" open "../$r.cfg" --as r > /dev/null
     "$ct" select r -a VA 2> err.txt > /dev/null
     grep -q 'r.VA: 1 of 4 samples missing' err.txt || fail "$r: missing not said: $(cat err.txt)"
     [ "$(values r)" = "10 nan 30 40 " ] || fail "$r: $(values r)"
     cd ..
 done
-echo "ok    missing values (empty, 99999 in 1991, 0x8000, 0x80000000) read as NaN"
+echo "ok    missing values (99999 in 1991 and 1999, empty, 0x8000, 0x80000000) read as NaN"
 
 # ---- the writer: each revision as C37.111 writes it, read back
 mkdir p3 && cd p3
@@ -120,7 +125,9 @@ tr -d '\r' < o1991ascii.cfg > c91
 [ "$(sed -n 8p c91)" = "07/15/24,10:00:00.000000" ] || fail "1991's date: $(sed -n 8p c91)"
 [ "$(tail -n 1 c91)" = "ASCII" ] || fail "1991 has no time multiplier: $(tail -n 1 c91)"
 tr -d '\r' < o1991ascii.dat | sed -n 2p | grep -q '^2,1000,99999,' || fail "1991's missing value"
-tr -d '\r' < o1999ascii.dat | sed -n 2p | grep -q '^2,1000,,' || fail "1999's missing value"
+tr -d '\r' < o1999ascii.dat | sed -n 2p | grep -q '^2,1000,99999,' || fail "1999's missing value"
+[ "$(tail -c 1 o1999ascii.dat | od -An -tx1 | tr -d ' ')" = "1a" ] || fail "1999's ASCII .dat does not end with 0x1A"
+tr -d '\r' < o2013ascii.dat | sed -n 2p | grep -q '^2,1000,,' || fail "2013's missing value"
 cd ..
 echo "ok    the writer: 1991, 1999, 2013 as the standard has them; others refused"
 
@@ -282,3 +289,35 @@ grep -q '^  Fault on the test line' out.txt || fail "the .hdr: $(cat out.txt)"
 grep -q '^inf: .*q.inf' out.txt || fail "the .inf: $(cat out.txt)"
 cd ..
 echo "ok    .hdr, .inf and the time quality, in info"
+
+# ---- 1999: a field may start with a space (5.3); a .dat split in .D00,
+# .D01 (6.2); no .dat, said; 0x1A ends a short .dat (6.3)
+mkdir p11 && cd p11
+one sp 1999 ASCII
+sed 's/^1,VA,A,,V,/1, VA, A,, kV,/' sp.cfg > x && mv x sp.cfg
+printf '1,0,10,0\n2,1000,20,0\n3,2000,30,0\n4,3000,40,0\n' | crlf > sp.dat
+mkdir a && cd a && "$ct" open ../sp.cfg --as r > /dev/null
+"$ct" channels r > ch.txt 2>&1
+grep -q '^A VA$' ch.txt || fail "a name with a space before it: $(cat ch.txt)"
+[ "$(values r)" = "10 20 30 40 " ] || fail "a name with a space before it: $(values r)"
+grep -q '"unit": *"kV"' .comtrader/signals/r/meta.json || fail "the unit kV, its space gone: $(grep -o '"unit": *"[^"]*"' .comtrader/signals/r/meta.json)"
+cd ..
+one split 1999 ASCII
+printf '1,0,10,0\n2,1000,20,0\n' | crlf > split.D00
+printf '3,2000,30,0\n4,3000,40,0\n' | crlf > split.D01
+mkdir b && cd b && "$ct" open ../split.cfg --as r > out.txt 2>&1
+grep -q 'in 2 parts, split.D00 to split.D01' out.txt || fail "the parts not said: $(cat out.txt)"
+[ "$(values r)" = "10 20 30 40 " ] || fail "a .dat in parts: $(values r)"
+cd ..
+one nodat 1999 ASCII
+mkdir c && cd c && "$ct" open ../nodat.cfg --as r > out.txt 2>&1 || true
+grep -q 'no .dat beside' out.txt || fail "no .dat, not said: $(cat out.txt)"
+cd ..
+one short 1999 ASCII
+{ printf '1,0,10,0\n2,1000,20,0\n3,2000,30,0\n' | crlf; printf '\032'; } > short.dat
+mkdir d && cd d && "$ct" open ../short.cfg --as r > out.txt 2>&1
+grep -q 'holds 3 samples' out.txt || fail "a short .dat with 0x1A: $(cat out.txt)"
+[ "$(values r)" = "10 20 30 " ] || fail "a short .dat with 0x1A: $(values r)"
+cd ..
+cd ..
+echo "ok    1999: a space before a field, a .dat in parts, no .dat, 0x1A"
