@@ -963,6 +963,13 @@ ls *.cfg | xargs -n1 comtrader info --json
   distinta tasa es automático.
 - **Marcas verticales** (spec, de la figura): `"xmarks": [{"at": x, "label": "BUS3"}]` traza una línea fina en
   todos los ejes en x (unidades del eje x mostrado) y su rótulo girado sobre el primer eje, en una banda reservada.
+- **Lugar de la leyenda** (spec, de la figura o de cada eje, 2026-12-29): `"legend_at"`:
+  `"top"` (por omisión, una línea arriba a la derecha dentro del recuadro), `"right"` (una
+  columna al costado del recuadro, en un margen propio, como la lleva el visor) o `"none"` (sin
+  leyenda). La de un eje gana a la de la figura; otro valor es un error. Sin la leyenda arriba
+  se conserva la franja de arriba si el eje tiene unidad (`U/kV`), para que no pise las
+  primeras marcas. Por omisión la página sale igual que antes, byte a byte. Renzo lo pidió
+  configurable al comparar el visor (leyendas al costado) con el PDF (arriba).
 - **Marcas del eje y** (spec, por eje): `"scale"` multiplica lo mostrado (V → pu) y las marcas se
   eligen redondas en esa unidad; `"ystep"` fija su separación en la misma unidad (0,5 pu).
 - **Marcas de la secuencia de eventos** (spec, por señal digital): `"mark": true` marca todos

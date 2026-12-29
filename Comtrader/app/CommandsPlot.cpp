@@ -170,6 +170,10 @@ struct LAxis {
     // An explicit legend ("legend": [{label, color, width, dash, marker}]): entries that
     // name what the traces have in common (a line style, a colour) instead of one per trace.
     bool has_legend = false; std::vector<LTrace> legend;
+    // Where the legend goes ("legend_at", the figure's or the axis's own):
+    // "top", one line at the top right of the box (the default); "right", a
+    // column beside the box, the box as tall as the axis; "none", not drawn.
+    std::string legend_at = "top";
     // A second scale, on the right: NOT a second range but a constant multiple of the
     // left one ("right": {ylabel, scale, ratio}). A trace marked "right": true is drawn at
     // value / ratio on the left scale, and the right ruler prints the left tick values
@@ -398,8 +402,16 @@ int plot(const Args& args) {
         std::vector<LAxis> axes;
         std::string ref_record;
         double dmin = std::numeric_limits<double>::max(), dmax = std::numeric_limits<double>::lowest();
+        const std::string legendAt = spec.getString("legend_at", "top");
+        auto legendPlace = [](const std::string& v) {
+            if (v != "top" && v != "right" && v != "none")
+                throw std::runtime_error("legend_at: \"" + v + "\": top, right or none");
+            return v;
+        };
+        legendPlace(legendAt);
         for (const Json& aj : axes_json->arrayItems()) {
             LAxis ax;
+            ax.legend_at = legendPlace(aj.getString("legend_at", legendAt));
             ax.type = aj.getString("type", "analog");
             ax.ylabel = aj.getString("ylabel", "");
             ax.title = aj.getString("title", "");
@@ -1102,8 +1114,22 @@ int plot(const Args& args) {
                     bandW = std::max(bandW, te.x_advance + 0.9 * t);
                 }
         useSans();
+        // A legend beside its box ("legend_at": "right") takes a gutter as wide as
+        // the widest of those columns, for all the boxes.
+        const double lgMarkW = 1.8 * t, lgMtGap = 0.55 * t;
+        double legW = 0.0;
+        cr->set_font_size(fLab);
+        for (const LAxis& ax : axes) {
+            if (ax.legend_at != "right" || ax.type != "analog" || ax.analog.empty()) continue;
+            for (const LTrace& tr : (ax.has_legend ? ax.legend : ax.analog)) {
+                if (tr.label.empty()) continue;
+                draw::TextExtents te; cr->get_text_extents(tr.label, te);
+                legW = std::max(legW, lgMarkW + lgMtGap + te.x_advance);
+            }
+        }
         const double gR = std::max({anyRight ? gL : 0.6 * lw, spanW > 0 ? spanW + 0.8 * t : 0.0,
-                                    bandW > 0 ? bandW + 0.3 * t : 0.0}), gB = 1.5 * t;
+                                    bandW > 0 ? bandW + 0.3 * t : 0.0,
+                                    legW > 0 ? legW + (anyRight ? gL : 0.0) + 1.0 * t : 0.0}), gB = 1.5 * t;
         const double L = mL + gL, R = mR + gR, B = mB + gB;
         // the header and the facts take the page's width, not the boxes'
         // (a gutter on the right, for the spans of the digital rows, is not theirs)
@@ -1255,7 +1281,10 @@ int plot(const Args& args) {
 
             // Reserve just one text line at the top for the title + legend; data
             // (and the grid) start right below it.
-            const bool hasTopLabel = !ax.title.empty() || (ax.type == "analog" && !ax.analog.empty());
+            // (the strip is kept for the unit, at its left, when the legend is not
+            // in it: the unit would sit on the scale's first marks)
+            const bool hasTopLabel = !ax.title.empty() ||
+                (ax.type == "analog" && !ax.analog.empty() && (ax.legend_at == "top" || !ax.ylabel.empty()));
             const double drawTop = ay0 + (hasTopLabel ? 2.0 * t : 0.45 * t);
 
             // the marks: a line through this axis, the labels above the first one
@@ -1644,15 +1673,43 @@ int plot(const Args& args) {
                     cr->set_line_join(draw::Join::Miter);
                 }
                 cr->restore();
-                // Horizontal legend on a single line at the top-right of the box
-                // (opposite the title), on a subtle white strip so the plot lines
-                // never run through it.
-                if (!ax.analog.empty()) {
+                // The legend: a trace's swatch (its width and dash, or its
+                // marker) and its name. A trace with an empty label is drawn
+                // but not listed (several curves that one entry already names).
+                const double markerW = lgMarkW, lgap = 1.5 * t, mtGap = lgMtGap;
+                auto entry = [&](const LTrace& tr, double lx, double ly) {
+                    cr->set_source_rgb(tr.color.r, tr.color.g, tr.color.b);
+                    const double my = ly - 0.33 * t, mx = lx + 0.5 * markerW, mr = 0.30 * fTick;
+                    if (tr.marker == "dot") {
+                        cr->begin_new_sub_path(); cr->arc(mx, my, 0.26 * fTick, 0.0, 6.283185307179586); cr->fill();
+                    } else if (tr.marker == "circle") {
+                        cr->set_line_width(tr.width * lw);
+                        cr->begin_new_sub_path(); cr->arc(mx, my, mr, 0.0, 6.283185307179586); cr->stroke();
+                    } else if (tr.marker == "plus") {
+                        cr->set_line_width(tr.width * lw);
+                        cr->move_to(mx - mr, my); cr->line_to(mx + mr, my);
+                        cr->move_to(mx, my - mr); cr->line_to(mx, my + mr); cr->stroke();
+                    } else if (!tr.marker.empty()) {
+                        cr->set_line_width(tr.width * lw);
+                        cr->move_to(mx - mr, my - mr); cr->line_to(mx + mr, my + mr);
+                        cr->move_to(mx - mr, my + mr); cr->line_to(mx + mr, my - mr); cr->stroke();
+                    } else {
+                        cr->set_line_width(tr.width * lw);
+                        if (tr.dash == "dashed")
+                            cr->set_dash(std::vector<double>{5.0 * lw, 3.2 * lw}, 0.0);
+                        else if (tr.dash == "dotted")
+                            cr->set_dash(std::vector<double>{1.1 * tr.width * lw, 2.4 * lw}, 0.0);
+                        cr->move_to(lx, my); cr->line_to(lx + markerW, my); cr->stroke();
+                        cr->unset_dash();
+                    }
+                    cr->set_source_rgb(0.2, 0.2, 0.2);
+                    cr->move_to(lx + markerW + mtGap, ly); cr->show_text(tr.label);
+                };
+                if (!ax.analog.empty() && ax.legend_at == "top") {
+                    // one line at the top right of the box, opposite the title,
+                    // in the strip kept for them above the data
                     cr->set_font_size(fLab);
-                    const double markerW = 1.8 * t, lgap = 1.5 * t, mtGap = 0.55 * t;
                     double total = 0;
-                    // A trace with an empty label is drawn but not listed
-                    // (several curves that one entry already names).
                     for (const LTrace& tr : (ax.has_legend ? ax.legend : ax.analog)) {
                         if (tr.label.empty()) continue;
                         draw::TextExtents te; cr->get_text_extents(tr.label, te);
@@ -1664,34 +1721,19 @@ int plot(const Args& args) {
                     for (const LTrace& tr : (ax.has_legend ? ax.legend : ax.analog)) {
                         if (tr.label.empty()) continue;
                         draw::TextExtents te; cr->get_text_extents(tr.label, te);
-                        cr->set_source_rgb(tr.color.r, tr.color.g, tr.color.b);
-                        const double my = ly - 0.33 * t, mx = lx + 0.5 * markerW, mr = 0.30 * fTick;
-                        if (tr.marker == "dot") {
-                            cr->begin_new_sub_path(); cr->arc(mx, my, 0.26 * fTick, 0.0, 6.283185307179586); cr->fill();
-                        } else if (tr.marker == "circle") {
-                            cr->set_line_width(tr.width * lw);
-                            cr->begin_new_sub_path(); cr->arc(mx, my, mr, 0.0, 6.283185307179586); cr->stroke();
-                        } else if (tr.marker == "plus") {
-                            cr->set_line_width(tr.width * lw);
-                            cr->move_to(mx - mr, my); cr->line_to(mx + mr, my);
-                            cr->move_to(mx, my - mr); cr->line_to(mx, my + mr); cr->stroke();
-                        } else if (!tr.marker.empty()) {
-                            cr->set_line_width(tr.width * lw);
-                            cr->move_to(mx - mr, my - mr); cr->line_to(mx + mr, my + mr);
-                            cr->move_to(mx - mr, my + mr); cr->line_to(mx + mr, my - mr); cr->stroke();
-                        } else {
-                            // the swatch is the trace as drawn: its width and dash
-                            cr->set_line_width(tr.width * lw);
-                            if (tr.dash == "dashed")
-                                cr->set_dash(std::vector<double>{5.0 * lw, 3.2 * lw}, 0.0);
-                            else if (tr.dash == "dotted")
-                                cr->set_dash(std::vector<double>{1.1 * tr.width * lw, 2.4 * lw}, 0.0);
-                            cr->move_to(lx, my); cr->line_to(lx + markerW, my); cr->stroke();
-                            cr->unset_dash();
-                        }
-                        cr->set_source_rgb(0.2, 0.2, 0.2);
-                        cr->move_to(lx + markerW + mtGap, ly); cr->show_text(tr.label);
+                        entry(tr, lx, ly);
                         lx += markerW + mtGap + te.width + lgap;
+                    }
+                } else if (!ax.analog.empty() && ax.legend_at == "right") {
+                    // a column beside the box, from its top, one name under the
+                    // other (past the right-hand scale, if the axis has one)
+                    cr->set_font_size(fLab);
+                    const double lx = ax1 + (anyRight ? gL : 0.0) + 0.8 * t;
+                    double ly = ay0 + 1.4 * t;
+                    for (const LTrace& tr : (ax.has_legend ? ax.legend : ax.analog)) {
+                        if (tr.label.empty()) continue;
+                        entry(tr, lx, ly);
+                        ly += 1.45 * fLab;
                     }
                 }
             }

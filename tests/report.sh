@@ -3,7 +3,8 @@
 # nothing left behind but the page; in a project: the page, its spec beside
 # it, and nothing saved (no finding); on a record that gives no ratios (a
 # .pl4), the loop's ohms are named as recorded, neither primary nor secondary,
-# and voltages given in V are drawn in kV when they reach it.
+# and voltages given in V are drawn in kV when they reach it. Its spec,
+# drawn by plot, with the legend where "legend_at" puts it.
 #   report.sh COMTRADER sel421_ag_fault.cfg psrc074.pl4
 set -e
 ct=$1; rec=$2; pl4=$3
@@ -26,6 +27,17 @@ echo "$said" | grep -q '^wrote page.png: r: phase a to ground fault$' || fail "w
 grep -q '"k":"cleared","value":"84.7 ms: 94.0 ms after the onset, 4.7 cycles"' page.json || fail "the clearing, from the trigger" "$(cat page.json)"
 grep -q '"ref":"r.52AA1"' page.json || fail "the digitals named" "$(cat page.json)"
 "$ct" plot --spec page.json -o again.png >/dev/null || fail "plot draws the spec"
+# where the legend goes: "legend_at" top (as with none given), right, none; nothing else
+sed 's/^{/{"legend_at":"top",/' page.json > top.json && "$ct" plot --spec top.json -o top.png >/dev/null && cmp -s again.png top.png ||
+    fail "legend_at top: the page as without it"
+for at in right none; do
+    sed "s/^{/{\"legend_at\":\"$at\",/" page.json > $at.json && "$ct" plot --spec $at.json -o $at.png >/dev/null && [ -s $at.png ] &&
+        ! cmp -s again.png $at.png || fail "legend_at $at: drawn, and not as top"
+done
+cmp -s right.png none.png && fail "legend_at: right as none"
+sed 's/^{/{"legend_at":"left",/' page.json > left.json
+said=$("$ct" plot --spec left.json -o left.png 2>&1) && fail "legend_at left taken"
+echo "$said" | grep -q 'legend_at: "left": top, right or none' || fail "legend_at left: what it says" "$said"
 [ ! -s .comtrader/findings.jsonl ] || fail "report saves nothing" "$(cat .comtrader/findings.jsonl)"
 "$ct" open "$pl4" --as s >/dev/null
 "$ct" report s --v V_L3RVTA,V_L3RVTB,V_L3RVTC --i I_L3RCTA_GND,I_L3RCTB_GND,I_L3RCTC_GND --freq 60 -o s.png >/dev/null
