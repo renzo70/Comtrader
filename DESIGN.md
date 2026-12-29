@@ -1695,3 +1695,236 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
 - **[fase futura]** `ctplot` standalone sobre la biblioteca de plot.
 - **[fase futura]** Armónicos/THD y características de zona como medidas built-in (§9 Tier 3).
 - **[fase futura]** `Pl4Writer`, otros formatos de export.
+
+## 20. Propuesta: Sampled Values y GOOSE (2026-12-29, por conversar)
+
+**Nada de esto está hecho.** Es la propuesta para conversarla antes de programar.
+
+### 20.1 Qué
+
+Comtrader como visor del bus de proceso: abrir una captura de red (`.pcap`, `.pcapng`) con los
+Sampled Values de IEC 61850-9-2 y los GOOSE de IEC 61850-8-1, y tratarla como cualquier otro
+registro. Se analiza, se mide, se compara con una simulación, se dibuja y se exporta como
+COMTRADE. Comtrader sigue leyendo y no envía nada a la red, ni SV ni GOOSE. Lo que publica
+muestras es OpenHIL, no Comtrader.
+
+Sirve para:
+- ensayar un relé de bus de proceso: ver las muestras que recibió y el GOOSE con que disparó;
+- revisar lo que publica una merging unit o el propio OpenHIL: tasa, tramas perdidas,
+  sincronización, calidad;
+- comparar un ensayo con la corrida de CTP que lo generó (`compare`).
+
+### 20.2 Lectura: un lector más, al store
+
+`PcapReader`, como los de `.pl4`, PSCAD o MAT: lee la captura y escribe el store (§4, §5). No
+pasa por COMTRADE. Todo lo que ya trabaja sobre el store sirve sin cambios: `analyze`,
+`phasor`, `locate`, `soe`, `compare`, `report`, la página y `export --comtrade`.
+
+- **Formatos.** `.pcap` (cabecera de 24 bytes, luego registros con su hora) y `.pcapng`
+  (bloques). Los dos se escriben en C++ sin bibliotecas. Las tramas Ethernet pueden venir con
+  o sin etiqueta VLAN 802.1Q.
+- **Qué se toma.** EtherType `88-BA` son Sampled Values y `88-B8` son GOOSE (8-1, tabla C.2). El
+  resto de la captura se ignora, y `open` dice cuántas tramas había de cada clase.
+- **Decodificación.** BER, tal como lo definen 9-2 (`savPdu`: `noASDU`, y por ASDU `svID`,
+  `smpCnt`, `confRev`, `smpSynch`, `smpRate` y las muestras) y 8-1 (`gocbRef`,
+  `timeAllowedtoLive`, `datSet`, `goID`, `t`, `stNum`, `sqNum`, `simulation`, `confRev`,
+  `allData`).
+
+### 20.3 Sampled Values: un registro por flujo
+
+- **Un registro por `svID`** (más el APPID y la MAC de origen, si dos flujos repiten el
+  `svID`), como hoy un registro por tramo de tasa. Cada merging unit tiene su tasa, y cada
+  lugar tiene su frecuencia.
+- **Los canales.** Sin SCL se usa el conjunto `PhsMeas1` de IEC 61869-9 (6.903.10): IA, IB,
+  IC, IN y VA, VB, VC, VN, en ese orden, cada uno con su calidad. La corriente es un entero en
+  mA (factor 0,001); la tensión usa la escala de su TVTR. Si un flujo no tiene ocho valores, se
+  nombran `S1`, `S2`... y se avisa. Con el archivo SCL (IEC 61850-6) los nombres y escalas salen
+  del conjunto de datos declarado; ver 20.6.
+- **El tiempo.** `smpCnt` cuenta las muestras dentro del segundo y vuelve a 0. La muestra n
+  está en `n / smpRate` desde el primer segundo completo. Si falta una trama, falta su
+  `smpCnt`: queda un hueco de NaN y el tiempo sigue uniforme (`time.type = "uniform"`), sin
+  `time.f64`. La hora de llegada de cada trama a la captura no da el tiempo de la muestra: se
+  guarda aparte para medir la latencia.
+- **La hora absoluta.** Con `smpSynch` global (2), el segundo que cuenta `smpCnt` es el de PTP,
+  pero la trama no trae la hora del día; se toma la de la captura, redondeada al segundo de la
+  primera muestra con `smpCnt = 0`. Con `smpSynch` 0, solo la hora de la captura, y se avisa que
+  el registro no está sincronizado.
+- **Calidad.** Una muestra con calidad `invalid` se guarda como NaN, igual que un faltante de
+  COMTRADE, y `select` dice cuántas hay. Los demás bits (`test`, `questionable`, la fuente) se
+  resumen en `meta.json`. Si cambian durante la captura, van como binarios
+  (`VA.q.test`...).
+- **`meta.json`**, en un bloque `sv` del registro: `svID`, APPID, MAC de origen, `confRev`,
+  `smpRate`, la variante de 61869-9 (`F4800S2I4U4`), las tramas perdidas, repetidas y fuera de
+  orden, y los cambios de `smpSynch`.
+
+### 20.4 GOOSE: binarios con la hora del mensaje
+
+- **Un registro por `gocbRef`**, con un binario por miembro del conjunto de datos (`allData`).
+  Sin SCL, `GO1.1`, `GO1.2`...; con SCL, el nombre del miembro.
+- **Las transiciones.** Un cambio de estado sube `stNum` y trae en `t` la hora en que el
+  publicador vio el cambio. Esa es la hora de la transición en `digital.json`, no la de
+  llegada. Las retransmisiones (mismo `stNum`, `sqNum` mayor) no son transiciones. Sirven para
+  saber si el suscriptor tenía el mensaje vigente.
+- **Tiempo de vida.** Si pasan más de `timeAllowedtoLive` sin mensaje (8-1 da 2·TAL más un
+  margen), el suscriptor declara perdida la asociación. Ver 20.5 para cómo marcarlo.
+- **Latencia.** La diferencia entre la llegada a la captura y `t` es la latencia del GOOSE,
+  algo que interesa en un ensayo. Se guarda, y `soe` puede mostrarla.
+- **`simulation` y `test`.** Un mensaje simulado se marca en `meta.json` y en `soe`: un
+  disparo de ensayo no debe leerse como uno real.
+
+### 20.5 El formato: lo que hay y lo que habría que agregar
+
+**Hoy.** Los binarios van en `digital.json`, como estado inicial y tiempos de cambio:
+`{"TRIP": {"initial": 0, "transitions": [[0.100, 1], [0.200, 0]]}}`. Cada par es el tiempo
+local del registro, en segundos (número JSON de doble precisión), y el estado, 0 o 1. No hay
+grilla: un binario no se muestrea a la tasa de los analógicos, como en COMTRADE, sino que cada
+cambio queda en su instante. Para GOOSE eso ya es lo correcto: la hora `t` del mensaje queda
+tal cual, sin redondear a una muestra.
+
+**La idea: dos familias de canales, no dos tipos de dato.** Lo que distingue a un canal no es si
+guarda un bit o un real, sino cómo llega el valor en el tiempo:
+
+- **Muestreado**: un valor en cada instante de una grilla (`time` del registro). Tensiones,
+  corrientes, la salida de un integrador. Va en `<CH>.f32` / `<CH>.f64`, como hoy.
+- **Por cambio**: un valor que vale desde su instante hasta el cambio siguiente (retención de
+  orden cero). Un disparo, la posición de un interruptor, un tap, un ajuste, una consigna, una
+  medida que llega por GOOSE. Va en `digital.json`, que hoy guarda solo 0 y 1.
+
+Un canal por cambio puede ser de cualquier clase. La clase la declara `meta.json`:
+
+| `kind` | valores | ejemplos |
+|---|---|---|
+| `binary` (lo de hoy, y lo que vale sin `kind`) | 0, 1 | TRIP, 52A, PICKUP |
+| `dbpos` | 0 intermedio, 1 abierto, 2 cerrado, 3 malo (8-1, `Dbpos`) | XCBR.Pos por GOOSE |
+| `enum` | enteros, con el nombre de cada uno en `states` | modo de un control, estado del recierre |
+| `int` | enteros | tap, contadores, `stNum` |
+| `real` | reales, con su `unit` | una consigna de OpenHIL, un ajuste de CTP, una medida por GOOSE |
+
+```json
+"digital": {
+  "file": "digital.json",
+  "channels": {
+    "TRIP":   { },
+    "XCBR1":  { "kind": "dbpos" },
+    "79.ST":  { "kind": "enum", "states": {"0": "ready", "1": "dead time", "2": "lockout"} },
+    "TAP":    { "kind": "int" },
+    "SET.P":  { "kind": "real", "unit": "pu" }
+  }
+}
+```
+
+```json
+{
+  "TRIP":  { "initial": 0,    "transitions": [[0.1253, 1], [0.1800, 0]] },
+  "SET.P": { "initial": 0.80, "transitions": [[0.350, 1.05]] },
+  "XCBR1": { "initial": 2,    "transitions": [[0.1420, 0], [0.1610, 1], [0.900, null]],
+             "arrival": [0.1427, 0.1617, null], "quality": ["good", "good", "invalid"] }
+}
+```
+
+**Lo que dice cada par.** `[t, v]`: desde `t` (tiempo local del registro, segundos), el canal
+vale `v`, hasta el par siguiente. `initial` vale desde el comienzo del registro. Es un intervalo
+cerrado a la izquierda: en `t` exacto ya vale el nuevo. Los pares van en orden de `t`; dos pares
+con el mismo `t` son dos cambios en el mismo instante, y vale el último.
+
+**Lo que se agrega al formato**, todo aditivo:
+
+1. **`kind` en `meta.json`** (tabla de arriba), con `states` para `enum` y `unit` para `real`.
+   Sin `kind`, binario: un `digital.json` de hoy se lee igual.
+2. **`null` como valor: desconocido.** Vence el tiempo de vida de un GOOSE, la calidad es
+   inválida, se perdió la comunicación. Hoy no hay cómo decirlo, y repetir el último estado
+   sería mentir. Se dibuja como un tramo sombreado y `soe` lo dice.
+3. **Arreglos paralelos opcionales**, del mismo largo que `transitions`: `arrival` (la hora de
+   llegada, para la latencia de un GOOSE) y `quality` (`good`, `invalid`, `questionable`,
+   `test`). Paralelos y no un tercer elemento en el par: puede haber más de uno, y quien no
+   los conoce los ignora sin leer mal los pares. Mejor que lo que propuse antes (un tercer
+   elemento).
+4. **La versión.** `meta.json` dice `"version": 1`. Un lector de hoy convierte cada estado a
+   entero (`soe`, `plot`, `table`, `export`, la página): un real 1.05 se leería como 1 sin aviso.
+   Por eso un registro con algún canal que no sea `binary` se escribe con `"version": 2`, y
+   todo lector rechaza una versión que no conoce, en vez de leerla mal. Un registro solo con
+   binarios sigue en 1. **[por hacer]** que los lectores de hoy comprueben la versión (hoy no
+   la miran).
+
+**Cómo se usa cada clase.**
+- **Dibujo:** `binary` y `enum` como barras con el nombre del estado; `dbpos` con sus dos
+  estados estables y el intermedio y el malo marcados; `int` y `real` como escalera, en el área
+  de los analógicos y con su unidad; `null` sombreado.
+- **`soe`:** cada cambio con su valor (`TAP 5 → 6`, `SET.P 0.80 → 1.05 pu`, `XCBR1 closed → intermediate`).
+- **Medidas:** las de onda (fasores, `analyze`, `locate`) son de los muestreados. Una escalera
+  se lleva a la grilla solo si se pide, con el `resample` de §19.
+- **COMTRADE (`export`):** `binary`, un canal de estado; `dbpos`, dos (`.open`, `.closed`);
+  `enum`, `int` y `real`, un canal analógico con el valor retenido en cada muestra. Se pierde la
+  hora exacta del cambio (queda en la muestra siguiente) y se avisa.
+
+**Dónde va cada cosa.**
+- Lo que cambia casi en cada paso es muestreado, aunque sea un entero (por ejemplo `smpCnt`).
+  La regla: por cambio si el valor se mantiene durante varias muestras.
+- Un entero muestreado va en `.f64` (exacto hasta 2^53); en `.f32` solo hasta 2^24.
+- En `digital.json` los números son JSON de doble precisión: un tiempo de un mes de corrida
+  conserva el nanosegundo, y un entero es exacto hasta 2^53.
+
+**El PWM: un binario por cambio, que se dibuja como PWM.** Como dato, una compuerta es un
+binario: 0 o 1, con los instantes exactos en que conmuta. Guardarlo por cambio es lo más fiel:
+el instante no queda redondeado a una grilla (hoy, en el anillo, se recupera con `--parts` de
+OpenHIL) y ocupa mucho menos. Una portadora de 5 kHz son unas 10 000 conmutaciones por segundo y
+por compuerta: 80 kB/s como tiempos en `float64`, contra 4 MB/s muestreada en `.f32` a 1 MHz, y
+sin perder el instante. La regla de §14.1 no cambia: el PWM no se dibuja como un binario de
+relé, en barras, sino por pierna (`measure/Pwm`).
+- **Qué se agrega:** el rol, en `meta.json`, para que nadie tenga que adivinar las piernas por el
+  nombre (lo que §14.1 deja abierto): `"kind": "binary", "pwm": {"converter": "VSC1", "leg":
+  "A", "side": "up"}`. Con eso, `plot`, `look`, `events` y la página dibujan la pierna sin
+  deducirla.
+- **La compuerta y la conducción son dos binarios distintos.** La orden de compuerta (`up`/`dn`)
+  y la conducción de la válvula (`K.closed` de CTP, con el diodo) se guardan como canales
+  separados. Solo en la orden se ve el tiempo muerto.
+- **Bloqueado** es 0 en las dos compuertas, no `null`: se sabe que están abiertas.
+- **El volumen** es el caso del `<CH>.ev` de abajo: miles de cambios por segundo en JSON es
+  demasiado. Para un binario basta guardar los tiempos, porque el valor alterna: 8 bytes por
+  cambio, con `initial` en `meta.json`.
+
+**Quién lo escribe y quién lo lee.**
+- **CTP:** el estado de interruptores y válvulas y las órdenes de compuerta (`binary`, con su
+  rol `pwm`), los modos de un control (`enum`) y
+  los parámetros y consignas que cambian durante la corrida (`real`).
+- **OpenHIL:** las consignas de `hil set` (`real`), el estado de la corrida (`enum`). **[por
+  acordar]** cómo van los canales por cambio en el anillo en vivo (§14.3), que hoy lleva solo
+  muestreados.
+- **Comtrader:** los lectores (`.pcap` con GOOSE, `.cev`, COMTRADE), las derivadas (`intervals
+  --as`) y todo lo que dibuja o mide.
+
+**Abierto.**
+- **El nombre.** `digital.json` ya no describe lo que guarda. Lo escribe CTP: renombrarlo cuesta
+  compatibilidad. Por ahora se queda; si se cambia, un lector acepta los dos nombres.
+- **Texto como valor** (un mensaje de evento de un relé, una cadena visible de GOOSE): no está
+  en la tabla. Si hace falta, `kind: "text"`, con cadenas como valores.
+- **Volumen.** JSON alcanza para miles de cambios por canal. Más que eso (un PWM, una corrida
+  larga de OpenHIL), un archivo binario por canal, `<CH>.ev`, sin cabecera y little-endian, tan
+  simple de leer como un `.f32`: pares `float64` (tiempo, valor), con NaN como desconocido; para
+  un `binary`, solo los tiempos, porque el valor alterna desde `initial`. `meta.json` dice cuál
+  de las dos formas usa cada canal.
+- **En el artículo:** la distinción muestreado / por cambio, y que un mismo store la lleva desde
+  la simulación (CTP), el tiempo real (OpenHIL) y el campo (COMTRADE, SV y GOOSE).
+
+En los analógicos no hace falta tocar nada: `.f32`, NaN para lo inválido y la escala ya aplicada
+(sin el `a·x + b` en 16 bits de COMTRADE) sirven tal cual.
+
+### 20.6 SCL (IEC 61850-6), después
+
+El archivo `.scd`/`.cid` (XML) dice los nombres de los flujos y de sus conjuntos de datos, y las
+escalas. Sin SCL, la propuesta ya funciona con `PhsMeas1` y nombres genéricos. Leer XML exige
+escribir un analizador propio (sin bibliotecas), así que va en una segunda etapa:
+`open captura.pcap --scl subestacion.scd`.
+
+### 20.7 Etapas
+
+1. `.pcap`/`.pcapng` con SV de `PhsMeas1`: un registro por flujo, tramas perdidas como NaN,
+   `meta.json` con lo de 20.3. Pruebas con capturas que escribe la propia prueba (los bytes de la
+   trama según 9-2), sin capturas reales en el repositorio.
+2. GOOSE booleanos en `digital.json`, con la hora `t`, y SV y GOOSE de una misma captura
+   alineados en un proyecto (`soe` con la falla y el disparo).
+3. Los canales por cambio de 20.5 (clases, `null`, `arrival`, `quality`, versión 2),
+   acordados con CTP y OpenHIL, y los lectores que comprueban la versión.
+4. SCL.
+5. En vivo, leyendo la red (necesita permisos de captura: `CAP_NET_RAW` en Linux), por el mismo
+   camino que `view --live` (§14.3).
