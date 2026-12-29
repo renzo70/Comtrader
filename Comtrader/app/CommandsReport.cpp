@@ -286,6 +286,13 @@ int report(const Args& args) {
         Json x = Json::object();
         x.put("ref", trig_ok ? "trigger" : "start");
         x.put("unit", "ms");
+        // the window, in the spec: plot draws it again as the report drew it
+        if (const std::vector<std::string> w = splitCsv(win); w.size() >= 2) {
+            Json lim = Json::array();
+            lim.push((std::stod(w[0]) - tref) * 1e3);
+            lim.push((std::stod(w[1]) - tref) * 1e3);
+            x.put("limits", lim);
+        }
         spec.put("x", x);
         // a US Letter page, half an inch around
         Json page = Json::object();
@@ -302,8 +309,7 @@ int report(const Args& args) {
         const bool keep_spec = !app::onFiles();
         const fs::path spec_path = keep_spec ? fs::path(out).replace_extension(".json") : project->dir() / "report.json";
         writeFile(spec_path, spec.dump() + "\n");
-        std::vector<std::string> pl{"plot", "--spec", spec_path.string(), "-o", out, "--record", rec};
-        if (!win.empty()) { pl.push_back("--window"); pl.push_back(win); }
+        const std::vector<std::string> pl{"plot", "--spec", spec_path.string(), "-o", out, "--record", rec};
         if (quietly(&plot, pl) != 0) throw std::runtime_error("could not draw " + out);
 
         if (json) {

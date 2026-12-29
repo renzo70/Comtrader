@@ -986,6 +986,11 @@ ls *.cfg | xargs -n1 comtrader info --json
   deja al lado; sin ellos, o con `box` y `top`, la spec y la página quedan como antes. Renzo
   ve más útil el estilo sin recuadros en la web, donde se quiere ver lo más posible en el
   alto de una ventana.
+- **La ventana del report, en su spec** (2026-12-29): `report` elegía la ventana (tres ciclos
+  antes del inicio de la falla a tres después del último cambio) y se la pasaba a `plot` como
+  `--window`, sin escribirla: `plot --spec` sobre la spec dibujaba el registro entero. Ahora va
+  en `"x": {"limits": [a, b]}`, en ms desde el trigger (o el inicio), y `plot --spec` dibuja la
+  misma página byte a byte; las páginas de `report` no cambiaron.
   `"box"` es lo de antes y la página sale igual byte a byte; otro valor es un error. Renzo lo
   pidió para que quepa más en vertical.
 - **Marcas del eje y** (spec, por eje): `"scale"` multiplica lo mostrado (V → pu) y las marcas se

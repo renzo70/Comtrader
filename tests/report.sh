@@ -4,8 +4,9 @@
 # it, and nothing saved (no finding); on a record that gives no ratios (a
 # .pl4), the loop's ohms are named as recorded, neither primary nor secondary,
 # and voltages given in V are drawn in kV when they reach it. Its spec,
-# drawn by plot, with the legend where "legend_at" puts it, and with or
-# without the boxes ("frame"); report gives both, --frame and --legend.
+# drawn by plot: the page again (the window in it); with the legend where
+# "legend_at" puts it, and with or without the boxes ("frame"); report
+# gives both, --frame and --legend.
 #   report.sh COMTRADER sel421_ag_fault.cfg psrc074.pl4
 set -e
 ct=$1; rec=$2; pl4=$3
@@ -28,6 +29,9 @@ echo "$said" | grep -q '^wrote page.png: r: phase a to ground fault$' || fail "w
 grep -q '"k":"cleared","value":"84.7 ms: 94.0 ms after the onset, 4.7 cycles"' page.json || fail "the clearing, from the trigger" "$(cat page.json)"
 grep -q '"ref":"r.52AA1"' page.json || fail "the digitals named" "$(cat page.json)"
 "$ct" plot --spec page.json -o again.png >/dev/null || fail "plot draws the spec"
+# the spec holds the window report picked: plot draws the page again, byte for byte
+grep -q '"limits":\[' page.json || fail "the window in the spec" "$(cat page.json)"
+cmp -s page.png again.png || fail "plot --spec: not the page report drew"
 # where the legend goes: "legend_at" top (as with none given), right, none; nothing else
 sed 's/^{/{"legend_at":"top",/' page.json > top.json && "$ct" plot --spec top.json -o top.png >/dev/null && cmp -s again.png top.png ||
     fail "legend_at top: the page as without it"
@@ -52,9 +56,7 @@ echo "$said" | grep -q 'frame: "open": box or axes' || fail "frame open: what it
 # the same from report: --frame axes --legend right, into the spec it writes
 "$ct" report r --digitals TRIP,52AA1 -o look.png --frame axes --legend right >/dev/null || fail "report --frame axes --legend right"
 grep -q '"frame":"axes"' look.json && grep -q '"legend_at":"right"' look.json || fail "report: the look in its spec" "$(cat look.json)"
-# (report picks a window of time that its spec does not hold: plot draws both specs without it)
-"$ct" plot --spec look.json -o look-again.png >/dev/null && cmp -s look-again.png beside.png ||
-    fail "report --frame axes --legend right: its spec, as plot draws those keys"
+cmp -s look.png beside.png || fail "report --frame axes --legend right: as plot draws those keys"
 ! cmp -s look.png page.png || fail "report --frame axes --legend right: as without them"
 "$ct" report r --digitals TRIP,52AA1 -o plain.png --frame box --legend top >/dev/null && cmp -s plain.png page.png &&
     ! grep -q '"frame"\|"legend_at"' plain.json || fail "report --frame box --legend top: as without them"
