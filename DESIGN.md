@@ -1156,11 +1156,14 @@ módulo (`comtrader_engine.js`, con el `.wasm` dentro; `web/build.js` lo escribe
   (`fill_bars`, que el rasterizador pinta por columnas de píxeles), como un osciloscopio.
   Las muestras de una corrida en vivo también viven en la memoria del motor
   (`ct_live_new`, `ct_live_set`): la página las escribe ahí y el motor las dibuja.
-- **Fuera del motor:** `view` (es quien sirve la página) y la localización de fallas
-  (`locate` responde "locate is not in the web build"). `plot` sí está (desde 2026-12-17,
-  `draw/` sin bibliotecas): la misma figura que el nativo, byte a byte.
+- **Fuera del motor:** `view` (es quien sirve la página) y `capture` (lee el anillo de una
+  corrida en el computador que la corre). `plot` sí está (desde 2026-12-17, `draw/` sin
+  bibliotecas): la misma figura que el nativo, byte a byte. `locate` también (2026-12-29):
+  hasta entonces quedaba fuera; Renzo lo pidió para el demostrador, donde el agente de la
+  página debe poder localizar una falla.
 - **Mismas respuestas que el nativo**: `tests/engine.js` corre el motor en node y compara el
   JSON de `analyze`, `channels` y `soe` con el del comando nativo (COMTRADE, `.pl4`, `.cev`, CSV, PSCAD, PowerFactory),
+  y el de `locate` en un proyecto (los cuatro métodos de un terminal sobre el ejemplo 1),
   a 1e-9.
 - **Compilar.** El nativo no necesita Emscripten: toma la página ya hecha de `web/dist/` y la
   lleva dentro del binario (como las fuentes). Rehacerla:

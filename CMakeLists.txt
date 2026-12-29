@@ -98,8 +98,7 @@ execute_process(COMMAND ${CMAKE_COMMAND} ${VERSION_ARGS})
 add_custom_target(comtrader_version COMMAND ${CMAKE_COMMAND} ${VERSION_ARGS} BYPRODUCTS ${VERSION_GEN}
                   COMMENT "The version and the commit")
 
-# The commands, all but the fault locators: what the command line and the
-# web page's engine both hold.
+# The commands: what the command line and the web page's engine both hold.
 set(COMTRADER_COMMAND_SOURCES
         ${VERSION_GEN}
         Comtrader/main.cpp
@@ -119,6 +118,7 @@ set(COMTRADER_COMMAND_SOURCES
         Comtrader/app/CommandsTable.cpp
         Comtrader/app/CommandsPlot.cpp
         Comtrader/app/CommandsExport.cpp
+        Comtrader/app/CommandsLocate.cpp
         Comtrader/app/Findings.cpp
         Comtrader/app/FileMode.cpp
         Comtrader/draw/Font.cpp
@@ -134,8 +134,7 @@ set(COMTRADER_COMMAND_SOURCES
 # web/engine.js). Built with Emscripten:
 #     emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release
 #     cmake --build build-wasm
-# No fault locators. tests/engine.js runs it
-# under node.
+# tests/engine.js runs it under node.
 if(EMSCRIPTEN)
     add_executable(comtrader_engine ${COMTRADER_COMMAND_SOURCES} Comtrader/wasm/Api.cpp)
     target_compile_definitions(comtrader_engine PRIVATE COMTRADER_NO_MAIN)
@@ -206,7 +205,6 @@ endif()
 # the library.
 add_executable(comtrader
         ${COMTRADER_COMMAND_SOURCES}
-        Comtrader/app/CommandsLocate.cpp
         Comtrader/app/CommandsView.cpp
         Comtrader/app/CommandsCapture.cpp)
 target_link_libraries(comtrader PRIVATE comtrader_lib)

@@ -42,11 +42,6 @@ int comtraderMain(int argc, char** argv);   // main.cpp
 
 namespace commands {
 
-// The fault locators stay out of the web build.
-int locate(const cli::Args& args) {
-    return cli::emit(cli::fail("locate is not in the web build", "locate"), args.json());
-}
-
 
 // The page is the viewer: it has none to open.
 int view(const cli::Args& args) {

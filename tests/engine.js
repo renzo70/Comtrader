@@ -188,8 +188,22 @@ function nativeJson(args, cwd) {
   ct.writeFile('/in/junk.dat', new Uint8Array(10));
   const junk = ct.run(['analyze', '/in/junk.cfg', '--json']);
   check(junk.code !== 0 && !ct.dead, 'a file that is no record is refused: ' + ((junk.json && junk.json.error) || junk.err).slice(0, 70));
-  const loc = ct.run(['locate', '--json']);
-  check(loc.code !== 0 && /not in the web build/.test(loc.json.error), 'locate is not in the web build');
+  // the fault locators, on the same project as the native command's
+  {
+    const pick = ['select', 'sel', '-a', 'VAY,VBY,VCY,IAW,IBW,ICW'];
+    const loc = ['locate', '--loop', 'ag', '--v', 'sel.VAY,VBY,VCY', '--i', 'sel.IAW,IBW,ICW', '--z1', '40,80', '--z0', '120,75',
+                 '--at', '0.15', '--prefault', '0.05', '--length', '100', '--json'];
+    ct.run(pick);
+    const here = ct.run(loc);
+    const proj = fs.mkdtempSync(path.join(require('os').tmpdir(), 'engine-locate-'));
+    for (const args of [['init'], ['open', sel + '.cfg', '--as', 'sel'], pick])
+      execFileSync(native, args, { cwd: proj, stdio: 'ignore' });
+    const there = nativeJson(loc, proj);
+    fs.rmSync(proj, { recursive: true, force: true });
+    const diff = here.json ? same(here.json, there, '', []) : ['no JSON: ' + here.out + here.err];
+    const methods = here.json && here.json.estimates ? here.json.estimates.map((e) => e.method).join(', ') : '';
+    check(diff.length === 0 && /takagi/.test(methods), 'locate (' + methods + ')' + (diff.length ? ': ' + diff.slice(0, 3).join('; ') : ''));
+  }
   let again = true;
   for (let k = 0; k < 100 && again; k++) again = ct.run(['analyze', 'sel', '--json']).json.records.sel.fault.type === 'AG';
   check(again, 'a hundred commands in a row');
