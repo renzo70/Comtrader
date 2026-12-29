@@ -330,6 +330,14 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       check(held[2] === 0 && Math.abs(held[0] - held[1]) < 1e-3 * 187794 && (await L('L.size === L.next')), 'the frames it holds are the run\'s, none lost ' + JSON.stringify(await L('({first: L.first, size: L.size, next: L.next, reads: L.reads, how: L.how, held: ' + JSON.stringify(held) + '})')));
       await shot('live');
 
+      // the fault's currents widen their scale at once; it comes back by itself
+      // once they have been out of the window two seconds
+      await until('comtraderViewer.S.live.rec.t1 > 2.15', 10000);
+      const big = await L('S.panels[1].hi');
+      check(big > 4000, 'the fault widens the currents\' scale at once: \u00b1' + Math.round(big) + ' A');
+      const back = await until('comtraderViewer.S.panels[1].hi < 1000', 4000);
+      check(back, 'and it comes back by itself: \u00b1' + Math.round(await L('S.panels[1].hi')) + ' A at ' + (await L('L.rec.t1')).toFixed(2) + ' s of the run');
+
       // past the fault: frozen, the stretch is a record and the engine finds the fault in it
       await until('comtraderViewer.S.live.rec.t1 > 2.6', 10000);
       await b.keys([' ']);

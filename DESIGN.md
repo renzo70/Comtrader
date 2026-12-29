@@ -1278,6 +1278,11 @@ nada de páginas ni de Comtrader.
   defecto 6 ciclos) que avanza con la corrida; un panel por unidad; la rueda cambia el largo
   de la ventana; `f` o doble clic vuelve a tomar la escala. Las tramas viven en la página (hasta
   un minuto u ocho millones de valores); el motor no interviene.
+- **La escala vuelve sola** (2026-12-29): crece en el acto con lo que llega, y si la ventana de una
+  columna se queda dos segundos bajo la mitad de lo que su escala guarda, la escala vuelve a lo
+  que la ventana muestra. Antes solo volvía con `f`: tras una falla las corrientes quedaban en
+  la escala de la falla (±4500 A) y la carga (±650 A) era una línea. Se mira diez veces por
+  segundo; con escala puesta a mano no cambia nada.
 - **Congelar** (botón o barra espaciadora): el tramo que la página tiene se escribe como un
   **store** en la memoria del motor (columnas `.f64`, `meta.json` con su tiempo de corrida,
   sus estadísticas y la hora de su primera muestra) y se abre: desde ahí **es un registro como

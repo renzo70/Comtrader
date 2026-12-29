@@ -2271,8 +2271,30 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
     L.rec.t0 = L.first * L.dt;
     L.rec.t1 = (L.first + L.size - 1) * L.dt;
     if (L.running && L.rec.pwm.length === 0) livePwm(L);
-    if (L.running) liveFollow();
+    if (L.running) { liveFollow(); liveShrink(L); }
     S.dirty = true;
+  }
+  // A scale grows at once with what comes, and comes back by itself: a
+  // column whose window has stayed under half of what its scale holds for
+  // SHRINK_AFTER ms is scaled again to what the window shows (a fault's
+  // currents gone, the load's come back to sight). Looked at ten times a second.
+  const SHRINK_AFTER = 2000;
+  function liveShrink(L) {
+    const now = performance.now();
+    if (!S.view || now - (L.shrunkAt || 0) < 100) return;
+    L.shrunkAt = now;
+    for (const col of L.cols) {
+      if (!(col.hi >= col.lo)) continue;
+      const e = S.ct.envelope(col, S.view[0], S.view[1], 1).data;
+      const held = Math.max(Math.abs(col.lo), Math.abs(col.hi));
+      if (!(e[1] >= e[0]) || Math.max(Math.abs(e[0]), Math.abs(e[1])) >= 0.5 * held) { col.small = 0; continue; }
+      if (!col.small) { col.small = now; continue; }
+      if (now - col.small < SHRINK_AFTER) continue;
+      col.lo = e[0];
+      col.hi = e[1];
+      col.small = 0;
+      S.ct.sync(col);
+    }
   }
   // The converters' legs among the channels of the run: looked for twice a
   // second, until there are some, for its first seconds.
