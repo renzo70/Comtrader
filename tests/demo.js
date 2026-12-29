@@ -163,6 +163,9 @@ function check(ok, what) {
     check(await until('document.querySelectorAll("#t-log .ans").length > ' + (n0 + 1) + ' && !document.getElementById("t-line").hidden', 30000), 'the last question: its answer');
     got = (await lines()).join('\n');
     check(/report\.pdf\s+\d+ kB, to download/.test(got) && /That was the session/.test(got), 'and the report, to download');
+    const ask = await b.json('(document.querySelector("#t-log .ask-text") || {}).textContent');
+    check(/^Install Comtrader for me, without administrator rights/.test(ask || '') && /github\.com\/renzo70\/Comtrader#with-your-agent$/.test(ask || ''),
+          'and what to give one\'s agent, to copy');
 
     await b.keys(Array.from('clear').concat(['\uE007']));
     check((await until('document.querySelectorAll("#t-log .l").length === 0')), 'clear');

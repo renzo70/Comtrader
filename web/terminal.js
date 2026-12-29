@@ -336,6 +336,32 @@
     a.addEventListener('click', (e) => { e.preventDefault(); if (!busy && !playing) play(k); });
     return a;
   }
+  // What a visitor gives their agent to install Comtrader (the README's own words).
+  const AGENT_PROMPT = 'Install Comtrader for me, without administrator rights, as its README says:\nhttps://github.com/renzo70/Comtrader#with-your-agent';
+  function agentPrompt() {
+    const box = h('div', 'ask');
+    const text = h('div', 'ask-text', AGENT_PROMPT);
+    const copy = h('button', 'ask-copy', 'Copy');
+    copy.type = 'button';
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(AGENT_PROMPT);
+        copy.textContent = 'Copied';
+      } catch (e) {
+        // no clipboard here: the text chosen, to copy by hand
+        const r = document.createRange();
+        r.selectNodeContents(text);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+        copy.textContent = 'Selected: Ctrl+C';
+      }
+      setTimeout(() => { copy.textContent = 'Copy'; }, 2500);
+    });
+    box.appendChild(text);
+    box.appendChild(copy);
+    return box;
+  }
   async function play(k) {
     const step = FLOW.steps[k];
     playing = true;
@@ -354,11 +380,9 @@
       add(ans);
       if (k + 1 < FLOW.steps.length) printParts(['Next: ', questionLink(k + 1)], 'dim');
       else {
-        const inst = h('a', 'inst', 'Install');
-        inst.href = 'https://github.com/renzo70/Comtrader#install';
-        inst.target = '_blank';
-        inst.rel = 'noopener';
-        printParts(['That was the session. On your computer, your own agent does this on your records: ', inst]);
+        print('');
+        print('That was the session. On your computer, your own agent does this on your records. Give it this, and it installs Comtrader, compiler included, with no administrator rights:');
+        add(agentPrompt());
       }
     } finally {
       playing = false;
