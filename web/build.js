@@ -13,10 +13,13 @@ const fs = require('fs');
 const path = require('path');
 
 const argv = process.argv.slice(2);
+// --agent URL: the service that lets a visitor ask an agent (the demonstrator only)
+const agentAt = argv.indexOf('--agent');
+const agentUrl = agentAt >= 0 ? argv.splice(agentAt, 2)[1] : '';
 const demo = argv[0] === '--demo';
 const [engine, out] = demo ? argv.slice(1) : argv;
 if (!engine || !out) {
-  console.error('usage: node web/build.js [--demo] ENGINE.js OUT.html');
+  console.error('usage: node web/build.js [--demo [--agent URL]] ENGINE.js OUT.html');
   process.exit(2);
 }
 const here = __dirname;
@@ -52,7 +55,15 @@ if (demo) {
     // an agent's session on that record (its checks are tests/flow.js's)
     'flow': 'window.comtraderFlow = ' + script(JSON.stringify(flowOf(JSON.parse(read(path.join(here, 'demo-flow.json')))))) + ';',
     'terminal': script(read(path.join(here, 'terminal.js'))),
+    // without it, no box to ask in: the page asks no one
+    'agent': 'window.comtraderAgent = ' + (agentUrl ? script(JSON.stringify({ url: agentUrl })) : 'null') + ';',
   });
+}
+// the page sends nothing anywhere (default-src 'none'), but to the agent's service when it has one
+if (demo && agentUrl) {
+  const csp = "img-src data: blob:\">";
+  if (html.split(csp).length !== 2) throw new Error('demo.html: its Content-Security-Policy does not end in ' + csp);
+  html = html.split(csp).join("img-src data: blob:; connect-src " + new URL(agentUrl).origin + "\">");
 }
 for (const [name, text] of Object.entries(parts)) {
   const mark = '/*{{' + name + '}}*/';

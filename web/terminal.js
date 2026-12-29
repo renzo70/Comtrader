@@ -494,6 +494,113 @@
     }
   }
 
+  // ------------------------------------------------------------- an agent, asked
+  // window.comtraderAgent.url (set when the page is built for publishing):
+  // a small service that holds the key, the agent's instructions, its one
+  // tool and the limits (questions by visitor, spending by day). The page
+  // sends it the conversation; it answers with the agent's message and how
+  // many questions are left. The agent's commands run here, on the page's
+  // records, as if typed: what goes out is the question and the text those
+  // commands print, never the samples.
+  //   POST URL  {visitor, messages}  ->  {message, left} | {error, left}
+  // message is the Messages API's (content blocks, stop_reason); its tool is
+  // comtrader, input {args: "analyze sel"}.
+  const AGENT = window.comtraderAgent || null;
+  const ROUNDS = 12;           // the agent's turns for one question
+  const TOOL_TEXT = 12000;     // what one command's text sends at most
+  const talk = [];             // the conversation, kept for a second question
+  let left = null;             // questions left, as the service says
+  const visitor = (() => {
+    try {
+      let v = localStorage.getItem('comtrader.visitor');
+      if (!v) { v = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('comtrader.visitor', v); }
+      return v;
+    } catch (e) { return 'anon'; }
+  })();
+  async function ask(text) {
+    const n = ++asked;
+    print('');
+    printParts([h('span', 'q-n', 'you  '), text], 'q');
+    // the first question carries what the page holds, so the agent starts from it
+    const first = talk.length === 0;
+    const status = first ? ct.run(['status']).out.trim() : '';
+    talk.push({ role: 'user', content: first ? text + '\n\n(The project in this page, from comtrader status:)\n' + status : text });
+    for (let round = 0; round < ROUNDS; round++) {
+      let reply;
+      try {
+        const res = await fetch(AGENT.url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ visitor, messages: talk }) });
+        reply = await res.json();
+      } catch (e) {
+        print('the agent could not be reached: ' + (e && e.message ? e.message : e), 'err');
+        talk.length = 0;
+        return;
+      }
+      if (typeof reply.left === 'number') left = reply.left;
+      if (reply.error || !reply.message) {
+        print(reply.error || 'the agent gave no answer', 'err');
+        if (round === 0) talk.pop();
+        return;
+      }
+      const m = reply.message;
+      talk.push({ role: 'assistant', content: m.content });
+      const words = m.content.filter((c) => c.type === 'text' && c.text.trim()).map((c) => c.text);
+      if (words.length) {
+        const ans = h('div', 'ans');
+        ans.appendChild(h('div', 'ans-who', 'agent'));
+        for (const para of words.join('\n\n').split(/\n\s*\n/)) ans.appendChild(h('div', 'ans-p', para));
+        add(ans);
+      }
+      if (m.stop_reason === 'refusal') { print('the agent declined this one', 'dim'); return; }
+      if (m.stop_reason !== 'tool_use') return;
+      const results = [];
+      for (const use of m.content.filter((c) => c.type === 'tool_use')) {
+        const args = String((use.input && use.input.args) || '').replace(/^\s*comtrader\s+/, '');
+        const from = document.querySelectorAll('#t-log .l').length;
+        await run('comtrader ' + args);
+        if (stopped) return;
+        const said = Array.from(document.querySelectorAll('#t-log .l')).slice(from + 1).map((l) => l.textContent).join('\n');
+        results.push({ type: 'tool_result', tool_use_id: use.id, content: said.length > TOOL_TEXT ? said.slice(0, TOOL_TEXT) + '\n... (cut: ' + said.length + ' characters)' : said || '(nothing printed)' });
+      }
+      talk.push({ role: 'user', content: results });
+    }
+    print('(the agent took ' + ROUNDS + ' turns: stopped there)', 'dim');
+  }
+  let asked = 0;
+  // the box: a question, sent when asked; what goes out, said before
+  function askBox() {
+    const box = h('div', 'ask agent');
+    const field = h('input', 'ask-in');
+    field.type = 'text';
+    field.placeholder = 'Ask about the records here (' + (left === null ? '2 questions' : left + (left === 1 ? ' question' : ' questions')) + ' left)';
+    const go = h('button', 'ask-copy', 'Ask');
+    go.type = 'button';
+    const send = async () => {
+      const q = field.value.trim();
+      if (!q || busy || playing) return;
+      field.disabled = go.disabled = true;
+      playing = true;
+      try { await ask(q); } finally { playing = false; }
+      offer();
+      down();
+    };
+    go.addEventListener('click', send);
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+    box.appendChild(field);
+    box.appendChild(go);
+    return box;
+  }
+  function offer() {
+    if (!AGENT) return;
+    print('');
+    if (left === 0) {
+      print('No questions left. The commands go on here; on your computer, your own agent asks as many as you like. Give it this:');
+      add(agentPrompt());
+      return;
+    }
+    print('Ask an agent yourself. It answers by running comtrader here; your question and what its commands print go to Anthropic\'s Claude, the samples do not.', 'dim');
+    add(askBox());
+  }
+
   // ------------------------------------------------------------- completion
   let COMMANDS = [];
   function complete() {
@@ -596,11 +703,12 @@
     inst.target = '_blank';
     inst.rel = 'noopener';
     printParts(['To run it on your computer, or give it to your agent: ', inst]);
+    offer();
     print('');
     document.body.dataset.term = '1';
     input.focus();
   }
 
   start().catch((e) => { print('error: ' + (e && e.message ? e.message : e), 'err'); document.body.dataset.term = 'failed'; });
-  window.comtraderTerminal = { run, split, play, catalog, CATALOG, suggest };
+  window.comtraderTerminal = { run, split, play, catalog, CATALOG, suggest, ask: (q) => ask(q).then(offer) };
 })();

@@ -1240,6 +1240,30 @@ módulo (`comtrader_engine.js`, con el `.wasm` dentro; `web/build.js` lo escribe
   compensación; si el lazo mira atrás, lo dice), `report` y `look`. Sin falla, `info` y
   `analyze`; si `analyze` no halla tres voltajes y corrientes, `channels`. Nada sale de la
   página. Probado con los registros de los ejemplos 2, 3 y 5 y un CSV sin fases.
+- **[hecho 2026-12-29, la parte de la página] Dos preguntas a un agente.** El orden que pidió
+  Renzo: comandos sugeridos sin límite (catálogo, registro soltado), luego dos preguntas a un
+  agente, luego solo comandos. La página, armada con `--agent URL` (en CMake
+  `-DCOMTRADER_AGENT_URL=...`), muestra un cuadro "Ask about the records here (2 questions
+  left)" y dice antes qué sale: la pregunta y el texto que imprimen los comandos del agente, no
+  las muestras. Sin `--agent` no hay cuadro y la política de la página (`default-src 'none'`)
+  no deja enviar nada; con él, `connect-src` permite ese origen y ningún otro.
+  - El agente corre sus comandos en la página, como escritos y a la vista; el visor los sigue.
+    La primera pregunta lleva la salida de `comtrader status`; la segunda sigue la misma
+    conversación. Cada respuesta del comando va como `tool_result`, cortada a 12 000
+    caracteres; doce vueltas por pregunta como máximo.
+  - Protocolo con el servicio: `POST URL` con `{visitor, messages}` (el visitante es un número
+    al azar guardado en `localStorage`) → `{message, left}` o `{error, left}`. `message` es el
+    de la Messages API (bloques, `stop_reason`); la herramienta es `comtrader` con entrada
+    `{args: "analyze sel"}`. Con `left` en 0 la página ofrece el texto para instalar con el
+    agente propio.
+  - `tests/agent.js` lo prueba contra un servicio que hace de agente (corre `analyze`, responde
+    con lo que leyó), con el límite de dos: el tercero, enviado igual, lo rechaza el servicio.
+  - **[pendiente]** El servicio real, fuera de este repositorio o en un directorio aparte: guarda
+    la clave de API (nunca en la página), las instrucciones del agente, la herramienta y el
+    modelo (por omisión Claude Opus 5.6), cuenta las preguntas por visitante y por IP (una
+    pregunta es un mensaje del usuario con texto, no un `tool_result`), limita las vueltas y
+    el gasto del día (USD 5) y responde con CORS solo al origen de la página publicada. Lo
+    aloja Renzo con su clave.
 
 ### 14.3 En vivo: el anillo de OpenHIL (BORRADOR v1)
 

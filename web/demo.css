@@ -54,6 +54,8 @@
   color: #151515; background: #7fb8ff; border: 0; border-radius: 3px; font-weight: 600;
 }
 #t-log .ask-copy:hover { background: #a3ccff; }
+#t-log .ask-in { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: #f0f0f0; font: inherit; }
+#t-log .ask-in::placeholder { color: #8a8a8a; }
 /* a long line of a list goes on under its own text, not under its number */
 #t-log .hang5 { padding-left: 5ch; text-indent: -5ch; }
 #t-log .hang3 { padding-left: 3ch; text-indent: -3ch; }

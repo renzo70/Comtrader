@@ -167,10 +167,17 @@ if(EMSCRIPTEN)
     # (web/demo-flow.json) to play. Built here, not kept in the
     # repository: it is what is published as a web page.
     set(DEMO_PAGE ${CMAKE_BINARY_DIR}/demo/index.html)
+    # -DCOMTRADER_AGENT_URL=https://...: the service a visitor asks an agent
+    # through (it holds the key and the limits); without it, no one is asked
+    set(COMTRADER_AGENT_URL "" CACHE STRING "The demonstrator's agent service")
+    set(DEMO_AGENT "")
+    if(COMTRADER_AGENT_URL)
+        set(DEMO_AGENT --agent ${COMTRADER_AGENT_URL})
+    endif()
     set(DEMO_EXAMPLE ${CMAKE_SOURCE_DIR}/examples/1-comtrade)
     add_custom_command(
         OUTPUT ${DEMO_PAGE}
-        COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/web/build.js --demo
+        COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/web/build.js --demo ${DEMO_AGENT}
                 $<TARGET_FILE:comtrader_engine> ${DEMO_PAGE}
         DEPENDS comtrader_engine ${CMAKE_SOURCE_DIR}/web/build.js ${CMAKE_SOURCE_DIR}/web/viewer.html
                 ${CMAKE_SOURCE_DIR}/web/viewer.css ${CMAKE_SOURCE_DIR}/web/viewer.js ${CMAKE_SOURCE_DIR}/web/engine.js
@@ -201,6 +208,8 @@ if(EMSCRIPTEN)
             add_test(NAME demo COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/tests/demo.js
                      ${DEMO_PAGE} ${COMTRADER_NATIVE} ${CMAKE_SOURCE_DIR}/examples)
             set_tests_properties(demo PROPERTIES ENVIRONMENT "FIREFOX=${FIREFOX}" TIMEOUT 300)
+            add_test(NAME agent COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/tests/agent.js ${DEMO_PAGE})
+            set_tests_properties(agent PROPERTIES ENVIRONMENT "FIREFOX=${FIREFOX}" TIMEOUT 120)
         endif()
     endif()
     return()
