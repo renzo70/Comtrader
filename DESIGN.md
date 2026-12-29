@@ -1324,6 +1324,12 @@ nada de páginas ni de Comtrader.
   que la ventana muestra. Antes solo volvía con `f`: tras una falla las corrientes quedaban en
   la escala de la falla (±4500 A) y la carga (±650 A) era una línea. Se mira diez veces por
   segundo; con escala puesta a mano no cambia nada.
+- **kV en el eje, no 150k** (2026-12-29): la corrida da sus voltajes en V y el eje decía "V" con
+  150k, 100k; un registro en kV dice "kV" con 150, 100. Ahora el visor (`view/Scope.cpp`), si la
+  unidad es una base sin prefijo (V, A, W, VA, var, ohm) y el eje llega a diez mil, pone el
+  prefijo en la unidad (kV, MV) y los números van sin él. Lo mismo para un registro en V (un
+  .pl4). Las corrientes bajo diez mil siguen en A, en números enteros (4000). Una unidad
+  que no es de esas (pu, %, kV ya con prefijo) sigue con el sufijo en los números.
 - **Congelar** (botón o barra espaciadora): el tramo que la página tiene se escribe como un
   **store** en la memoria del motor (columnas `.f64`, `meta.json` con su tiempo de corrida,
   sus estadísticas y la hora de su primera muestra) y se abre: desde ahí **es un registro como

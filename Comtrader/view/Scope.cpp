@@ -538,15 +538,22 @@ void Scope::Impl::drawAnalog(draw::Context& c, Panel& p, const Columns& cols) {
         c.line_to(x1, std::round(yOf(0)) + 0.5);
         c.stroke();
     }
-    // the unit heads the scale's numbers; a number where it goes gives way
-    const double unitY = p.y + 7;
-    const bool unit = !p.title.empty();
-    if (unit) { rgb(c, text2); say(c, p.title, x0 - 8, unitY, Al::Right); }
-    rgb(c, text2);
     // in full under ten thousand; on an axis that reaches it, in thousands or millions
     const double topv = std::max(std::abs(lo), std::abs(hi));
     const double div = topv >= 1e7 ? 1e6 : topv >= 1e4 ? 1e3 : 1;
-    const std::string suffix = div == 1e6 ? "M" : div == 1e3 ? "k" : "";
+    const std::string prefix = div == 1e6 ? "M" : div == 1e3 ? "k" : "";
+    // a unit without a prefix takes it (V in thousands is kV, as a record in kV
+    // reads); any other keeps it and the numbers carry it (150k)
+    static const char* const BASE[] = {"V", "A", "W", "VA", "var", "VAr", "ohm", "\u03a9"};
+    bool prefixed = false;
+    for (const char* u : BASE) prefixed = prefixed || (!prefix.empty() && p.title == u);
+    const std::string unitText = prefixed ? prefix + p.title : p.title;
+    const std::string suffix = prefixed ? "" : prefix;
+    // the unit heads the scale's numbers; a number where it goes gives way
+    const double unitY = p.y + 7;
+    const bool unit = !p.title.empty();
+    if (unit) { rgb(c, text2); say(c, unitText, x0 - 8, unitY, Al::Right); }
+    rgb(c, text2);
     const int dec = std::max(0, yt.digits + (div == 1 ? 0 : static_cast<int>(std::lround(std::log10(div)))) -
                                     (div == 1 ? 0 : std::max(0, static_cast<int>(std::floor(std::log10(yt.step) + 1e-9)))));
     for (double v : yt.values) {
