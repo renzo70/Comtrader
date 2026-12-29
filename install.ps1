@@ -126,7 +126,10 @@ try {
     $exe = Join-Path $bin 'comtrader.exe'
     if (-not (Test-Path $exe)) { Fail "nothing was installed in $bin (a source older than its install rule?)" }
     Write-Host "installed: $exe"
-    & $exe help | Select-Object -First 1
+    # (all of its output read: a pipe cut after one line leaves its exit code to chance)
+    $said = @(& $exe help)
+    if ($LASTEXITCODE -ne 0) { Fail "$exe does not run" }
+    Write-Host $said[0]
 
     # ---- this user's PATH
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')

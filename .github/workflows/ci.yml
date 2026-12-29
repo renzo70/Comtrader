@@ -51,10 +51,14 @@ jobs:
       - name: the installed command
         shell: powershell
         run: |
-          & "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" help | Select-Object -First 1
-          Set-Location $env:RUNNER_TEMP
-          & "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" analyze "$env:GITHUB_WORKSPACE\examples\1-comtrade\sel421_ag_fault.cfg" | Select-Object -First 4
+          # (all of the output read, then its first lines: a pipe cut short leaves the exit code to chance)
+          $said = @(& "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" help)
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          $said[0]
+          Set-Location $env:RUNNER_TEMP
+          $said = @(& "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" analyze "$env:GITHUB_WORKSPACE\examples\1-comtrade\sel421_ag_fault.cfg")
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $said[0..3]
 
   # What a person without administrator rights gets, or their agent: the g++
   # install.ps1 downloads (WinLibs, checked against its SHA-256), not the
@@ -72,10 +76,14 @@ jobs:
       - name: the installed command
         shell: powershell
         run: |
-          & "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" help | Select-Object -First 1
-          Set-Location $env:RUNNER_TEMP
-          & "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" analyze "$env:GITHUB_WORKSPACE\examples\1-comtrade\sel421_ag_fault.cfg" | Select-Object -First 4
+          # (all of the output read, then its first lines: a pipe cut short leaves the exit code to chance)
+          $said = @(& "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" help)
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          $said[0]
+          Set-Location $env:RUNNER_TEMP
+          $said = @(& "$env:RUNNER_TEMP\prefix\bin\comtrader.exe" analyze "$env:GITHUB_WORKSPACE\examples\1-comtrade\sel421_ag_fault.cfg")
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $said[0..3]
 
   page:
     name: page (Emscripten 7.0.5)

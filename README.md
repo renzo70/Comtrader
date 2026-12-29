@@ -79,6 +79,68 @@ for them, builds, and installs the command for you alone (no administrator
 rights). Then `comtrader help` lists the commands and `comtrader help
 analyze` tells one.
 
+### With your agent
+
+An agent that runs commands on your computer (Claude Code, Codex, Gemini
+CLI, ...) can install it for you, compiler included, with no administrator
+rights. Tell it:
+
+```
+Install Comtrader for me, without administrator rights, as its README says:
+https://github.com/renzo70/Comtrader#with-your-agent
+```
+
+What it does, and what you can do yourself, step by step. Nothing goes
+outside your own folders, and nothing asks for `sudo` or an administrator.
+
+1. **Windows.** In PowerShell:
+
+   ```
+   $env:COMTRADER_YES = 1
+   irm https://raw.githubusercontent.com/renzo70/Comtrader/master/install.ps1 | iex
+   ```
+
+   It builds with the g++ and CMake this computer has. When it has none,
+   it downloads WinLibs (g++ with CMake and Ninja), checks the zip against
+   the SHA-256 written in the script, builds, and deletes it. The command
+   goes to `%LOCALAPPDATA%\Programs\comtrader\bin`, added to your PATH.
+
+2. **Linux and macOS**, when `c++ --version` and `cmake --version` answer
+   (g++ 11 or clang 14, or newer; CMake 3.17 or newer):
+
+   ```
+   curl -fsSL https://raw.githubusercontent.com/renzo70/Comtrader/master/install.sh | sh
+   ```
+
+   The command goes to `~/.local/bin`.
+
+3. **Linux without a compiler, and without `sudo`.** Conda-forge has g++ and
+   CMake, and micromamba (one program, from GitHub) installs them in your
+   home:
+
+   ```
+   mkdir -p ~/.local/opt && cd ~/.local/opt
+   curl -fsSL -o micromamba https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-linux-64
+   chmod +x micromamba
+   ./micromamba create -y -r ~/.local/opt/mamba -p ~/.local/opt/cxx -c conda-forge gxx cmake make
+   PATH=~/.local/opt/cxx/bin:$PATH LDFLAGS="-static-libstdc++ -static-libgcc" \
+     sh -c 'curl -fsSL https://raw.githubusercontent.com/renzo70/Comtrader/master/install.sh | sh'
+   ```
+
+   (`micromamba-linux-aarch64` on an ARM computer.) With those `LDFLAGS`
+   the command does not need `~/.local/opt` once built: it can go.
+
+4. **macOS without a compiler.** The compiler is Apple's, in its Command
+   Line Tools: `xcode-select --install`. This is the one step that can ask
+   for an administrator; most Macs that have built anything have them
+   already. CMake needs none: micromamba installs it as in 3
+   (`micromamba-osx-arm64`, or `micromamba-osx-64` on Intel; `cmake` alone).
+
+5. **Then** `comtrader help` answers, and `comtrader help COMMAND` tells
+   each command. `--test` (`-Test` on Windows) runs the tests before
+   installing. Every command that reports takes `--json`, for an agent to
+   read.
+
 ### Linux
 
 First the compiler and CMake (g++ 11 or clang 14, or newer; CMake 3.17 or
