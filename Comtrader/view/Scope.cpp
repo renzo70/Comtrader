@@ -20,7 +20,7 @@ constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
 // its name, among several). LEFT: an axis's name and numbers, and a
 // digital's name beside its row. The traces' names go right of the panels,
 // in a column as wide as the longest (up to LEGW).
-constexpr double LEFT = 84, RIGHT = 16, TOP = 22, BAND = 26, BOTTOM = 30, GAP = 12, ROW = 18;
+constexpr double LEFT = 84, RIGHT = 16, TOP = 22, BAND = 26, BOTTOM = 30, GAP = 6, ROW = 18;
 constexpr double LEGW = 170, LROW = 16, LPAD = 12;
 constexpr double FONT = 11;
 constexpr double LONG = 1000;   // s: from here the axis is a clock
@@ -334,7 +334,19 @@ void Scope::Impl::draw(draw::Context& c, const Columns& cols) {
         if (p.digital) drawDigital(c, p); else if (p.pwm) drawPwm(c, p, cols); else drawAnalog(c, p, cols);
         rgb(c, line);
         c.set_line_width(1);
-        c.rectangle(x0 + 0.5, p.y + 0.5, wpx - 1, p.h - 1);
+        if (p.pwm) {
+            c.rectangle(x0 + 0.5, p.y + 0.5, wpx - 1, p.h - 1);
+        } else if (!p.digital) {
+            // no box: the scale's line, where there is a scale
+            c.move_to(x0 + 0.5, p.y); c.line_to(x0 + 0.5, p.y + p.h);
+        }
+        c.stroke();
+    }
+    // the time axis, under the last panel
+    if (!panels.empty()) {
+        rgb(c, line);
+        c.set_line_width(1);
+        c.move_to(x0, std::round(yAxis) - 0.5); c.line_to(x1, std::round(yAxis) - 0.5);
         c.stroke();
     }
 
@@ -519,6 +531,17 @@ void Scope::Impl::drawAnalog(draw::Context& c, Panel& p, const Columns& cols) {
         c.line_to(x1, y);
     }
     c.stroke();
+    // zero, where the panel shows it: the line the signal swings about
+    if (lo < 0 && hi > 0) {
+        rgb(c, line);
+        c.move_to(x0, std::round(yOf(0)) + 0.5);
+        c.line_to(x1, std::round(yOf(0)) + 0.5);
+        c.stroke();
+    }
+    // the unit heads the scale's numbers; a number where it goes gives way
+    const double unitY = p.y + 7;
+    const bool unit = !p.title.empty();
+    if (unit) { rgb(c, text2); say(c, p.title, x0 - 8, unitY, Al::Right); }
     rgb(c, text2);
     // in full under ten thousand; on an axis that reaches it, in thousands or millions
     const double topv = std::max(std::abs(lo), std::abs(hi));
@@ -533,13 +556,9 @@ void Scope::Impl::drawAnalog(draw::Context& c, Panel& p, const Columns& cols) {
         if (topv != 0 && topv < 1e-3) s = v == 0 ? "0" : expo1(v);
         else if (v == 0) s = "0";
         else s = fixed(v / div, div == 1 ? yt.digits : std::min(dec, 3)) + suffix;
+        if (unit && std::abs(y - unitY) < 13) continue;
         say(c, s, x0 - 8, y, Al::Right);
     }
-    c.save();
-    c.translate(12, p.y + p.h / 2);
-    c.rotate(-M_PI / 2);
-    say(c, p.title, 0, 0, Al::Center);
-    c.restore();
 
     c.save();
     c.rectangle(x0, p.y, wpx, p.h);

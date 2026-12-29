@@ -1068,6 +1068,12 @@ JavaScript, ni bibliotecas de terceros en la página.
   sus barras. Las patas de un convertidor (PWM) siguen con sus nombres como estaban.
 - **Los digitales alternan dos tonos** (2026-12-21): una fila gris pizarra oscuro, la siguiente claro
   (`--digital`, `--digital-2`, uno por tema), para seguir cada barra hasta su nombre.
+- **Sin recuadros** (2026-12-29), como `plot` con `"frame": "axes"`: cada panel analógico
+  tiene la línea de su escala a la izquierda y el cero más oscuro; bajo el último panel va la
+  línea del tiempo. Los paneles van a 6 px en vez de 12. La unidad (`kV`, `A`) encabeza los
+  números de la escala, arriba, en vez de ir girada al costado; un número que caería ahí cede
+  el lugar. Renzo lo pidió: en la web se quiere ver lo más posible en el alto de una ventana.
+  Los digitales conservan sus filas y su título girado; las patas de un convertidor, su recuadro.
 - **Un registro que no dice su frecuencia** (un `.pl4`): la página muestra la medida
   (50 / 60 Hz) y deja cambiarla; la elegida va a `analyze` y `phasor` como `--freq`.
 - **Interacción.** Rueda: acerca sobre el puntero. Arrastrar: mueve la ventana; con mayúscula,
