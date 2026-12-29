@@ -21,8 +21,9 @@
   --accent:         #257de0;
   --digital:        #5d6d7e;
   --digital-2:      #9eacba;
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
-  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+  /* 1, 2, 3: the phases a, b, c, as in the figures the command writes (red, blue, green) */
+  --series-1: #c0392b; --series-2: #2e86c1; --series-3: #239b56; --series-4: #f2a600;
+  --series-5: #ee7fac; --series-6: #f47230; --series-7: #6a4ce2; --series-8: #17a589;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .viz-root {
@@ -37,8 +38,8 @@
     --accent:         #338ced;
     --digital:        #8a9bab;
     --digital-2:      #5f6e7d;
-    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
-    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+    --series-1: #e5534b; --series-2: #4ea1e6; --series-3: #2fb36a; --series-4: #d28e05;
+    --series-5: #e24d8b; --series-6: #e76624; --series-7: #9887ef; --series-8: #20b8a0;
   }
 }
 :root[data-theme="dark"] .viz-root {
@@ -53,8 +54,8 @@
   --accent:         #338ced;
   --digital:        #8a9bab;
   --digital-2:      #5f6e7d;
-  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
-  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+  --series-1: #e5534b; --series-2: #4ea1e6; --series-3: #2fb36a; --series-4: #d28e05;
+  --series-5: #e24d8b; --series-6: #e76624; --series-7: #9887ef; --series-8: #20b8a0;
 }
 
 * { box-sizing: border-box; scrollbar-color: var(--line) var(--surface-1); }
