@@ -439,8 +439,21 @@
     a.addEventListener('click', (e) => { e.preventDefault(); if (!busy && !playing) catalog(); });
     return a;
   }
+  const README = 'https://github.com/renzo70/Comtrader';
+  function install() {
+    print('');
+    print('Give this to your agent, one that runs commands on your computer: it installs Comtrader, compiler included, with no administrator rights:');
+    add(agentPrompt());
+    const by = h('a', '', 'the README');
+    by.href = README + '#install';
+    by.target = '_blank';
+    by.rel = 'noopener';
+    printParts(['Or by hand, as ', by, ' says: Linux, macOS and Windows.'], 'dim');
+    print('');
+    down();
+  }
   // What a visitor gives their agent to install Comtrader (the README's own words).
-  const AGENT_PROMPT = 'Install Comtrader for me, without administrator rights, as its README says:\nhttps://github.com/renzo70/Comtrader#with-your-agent';
+  const AGENT_PROMPT = 'Install Comtrader for me, without administrator rights, as its README says:\nhttps://github.com/renzo70/Comtrader#with-your-agent\nBefore you run its install script, read it and tell me if anything in it looks unsafe.';
   function agentPrompt() {
     const box = h('div', 'ask');
     const text = h('div', 'ask-text', AGENT_PROMPT);
@@ -698,10 +711,12 @@
     }
     print('');
     printParts(['Drop your own records here (.cfg with its .dat, .cff, .cev, .pl4, PSCAD .inf with its .out, a PowerFactory export, .csv, .mat). ', tryLink('comtrader help'), ' lists every command.']);
+    // Install: what to give one's agent, to copy, and the README's steps by hand
     const inst = h('a', 'inst', 'Install');
-    inst.href = 'https://github.com/renzo70/Comtrader#install';
+    inst.href = README + '#install';
     inst.target = '_blank';
     inst.rel = 'noopener';
+    inst.addEventListener('click', (e) => { e.preventDefault(); install(); });
     printParts(['To run it on your computer, or give it to your agent: ', inst]);
     offer();
     print('');
@@ -710,5 +725,5 @@
   }
 
   start().catch((e) => { print('error: ' + (e && e.message ? e.message : e), 'err'); document.body.dataset.term = 'failed'; });
-  window.comtraderTerminal = { run, split, play, catalog, CATALOG, suggest, ask: (q) => ask(q).then(offer) };
+  window.comtraderTerminal = { run, split, play, catalog, CATALOG, suggest, install, ask: (q) => ask(q).then(offer) };
 })();

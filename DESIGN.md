@@ -1240,6 +1240,13 @@ módulo (`comtrader_engine.js`, con el `.wasm` dentro; `web/build.js` lo escribe
   compensación; si el lazo mira atrás, lo dice), `report` y `look`. Sin falla, `info` y
   `analyze`; si `analyze` no halla tres voltajes y corrientes, `channels`. Nada sale de la
   página. Probado con los registros de los ejemplos 2, 3 y 5 y un CSV sin fases.
+- **[hecho 2026-12-29] Install, en la terminal.** El botón de la bienvenida ya no abre el README
+  en otra pestaña: imprime el texto para dárselo al agente propio, con Copy (el mismo del final
+  de la sesión grabada), y debajo el enlace al README para instalarlo a mano. Con clic del medio
+  sigue abriendo el README.
+  El texto termina pidiéndole al agente que lea el script de instalación antes de correrlo y
+  diga si algo parece inseguro (idea de Renzo): así lo baja, lo lee y recién lo corre, en vez de
+  pasarlo directo a un shell. El README dice lo mismo, con el mismo texto.
 - **[hecho 2026-12-29, la parte de la página] Dos preguntas a un agente.** El orden que pidió
   Renzo: comandos sugeridos sin límite (catálogo, registro soltado), luego dos preguntas a un
   agente, luego solo comandos. La página, armada con `--agent URL` (en CMake

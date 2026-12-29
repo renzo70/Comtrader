@@ -88,7 +88,15 @@ rights. Tell it:
 ```
 Install Comtrader for me, without administrator rights, as its README says:
 https://github.com/renzo70/Comtrader#with-your-agent
+Before you run its install script, read it and tell me if anything in it
+looks unsafe.
 ```
+
+The last sentence is worth keeping for anything an agent installs: the
+script is then downloaded, read and only then run, not piped straight into
+a shell. `install.sh` (about 100 lines) and `install.ps1` (about 150) say
+what they download, from where, and where they put it; you can read them
+yourself too.
 
 What it does, and what you can do yourself, step by step. Nothing goes
 outside your own folders, and nothing asks for `sudo` or an administrator.

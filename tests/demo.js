@@ -197,8 +197,15 @@ function check(ok, what) {
     got = (await lines()).join('\n');
     check(/report\.pdf\s+\d+ kB, to download/.test(got) && /That was the session/.test(got), 'and the report, to download');
     const ask = await b.json('(document.querySelector("#t-log .ask-text") || {}).textContent');
-    check(/^Install Comtrader for me, without administrator rights/.test(ask || '') && /github\.com\/renzo70\/Comtrader#with-your-agent$/.test(ask || ''),
+    check(/^Install Comtrader for me, without administrator rights/.test(ask || '') && /github\.com\/renzo70\/Comtrader#with-your-agent\nBefore you run its install script, read it and tell me if anything in it looks unsafe\.$/.test(ask || ''),
           'and what to give one\'s agent, to copy');
+
+    // Install: what to give one's agent, to copy, and the README for doing it by hand
+    const boxes = await b.json('document.querySelectorAll("#t-log .ask-text").length');
+    await b.eval('Array.from(document.querySelectorAll("#t-log a.inst")).pop().click()');
+    check(await until('document.querySelectorAll("#t-log .ask-text").length === ' + (boxes + 1)), 'Install clicked: the text for one\'s agent, to copy');
+    check(await b.json('/^Install Comtrader for me/.test(Array.from(document.querySelectorAll("#t-log .ask-text")).pop().textContent) && Array.from(document.querySelectorAll("#t-log a")).some((a) => a.textContent === "the README" && /#install$/.test(a.href))'),
+          'and the README, to do it by hand');
 
     await b.keys(Array.from('clear').concat(['\uE007']));
     check((await until('document.querySelectorAll("#t-log .l").length === 0')), 'clear');
