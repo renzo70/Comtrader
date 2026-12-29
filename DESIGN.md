@@ -1223,6 +1223,15 @@ módulo (`comtrader_engine.js`, con el `.wasm` dentro; `web/build.js` lo escribe
   `open`: el visor ya guardó todos los canales en el proyecto. En una terminal sí lo piden
   (`impedance`, `soe` y `report` no). Por eso los comandos que el demostrador sugiere son de los
   que funcionan igual en los dos.
+- **[hecho 2026-12-29] Un catálogo de comandos.** Las preguntas grabadas muestran a un agente;
+  quien sabe de protecciones quiere probar los comandos él mismo. Al inicio, "more commands, by
+  topic" imprime en la terminal unos veinte comandos sobre `sel`, por tema (el registro, sus
+  digitales, medidas, la falla, figuras, exportar), cada uno con una línea de lo que hace; con
+  un clic corre como escrito y la flecha arriba lo trae para cambiarlo. Los de la falla suponen
+  una línea (Z1 47,6 Ω a 84°, Z0 113 a 77°, 100 km) y lo dicen en el título. Las medidas
+  empiezan con `select`, para que también sirvan copiadas a una terminal. Quedan fuera los de dos
+  registros (`align`, `compare`, `locate` de dos extremos): pedirían cargar más registros en la
+  página. `tests/demo.js` hace clic en cada uno y falla si alguno da error.
 
 ### 14.3 En vivo: el anillo de OpenHIL (BORRADOR v1)
 

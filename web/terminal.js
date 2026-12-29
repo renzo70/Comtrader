@@ -336,6 +336,62 @@
     a.addEventListener('click', (e) => { e.preventDefault(); if (!busy && !playing) play(k); });
     return a;
   }
+  // Commands to try on the record, by topic: each runs when clicked, as if
+  // typed (the arrow up brings it back, to change). tests/demo.js runs them all.
+  const LINE = '--z1 47.6,84 --z0 113,77';
+  const VI = '--v sel.VAY,VBY,VCY --i sel.IAW,IBW,ICW';
+  const CATALOG = [
+    ['The record', [
+      ['comtrader info sel', 'its header: station, rates, trigger'],
+      ['comtrader channels sel analog', 'its analog channels, with their units'],
+      ['comtrader status', 'the project: records, selection, window'],
+    ]],
+    ['Its digitals', [
+      ['comtrader soe sel --limit 12', 'the first twelve changes, in order'],
+      ['comtrader events sel --ch TRIP,52AA1,3PO', 'every change of three of them'],
+      ['comtrader timing sel --ch Z1G,TRIP,KEY,52AA1', 'when each changed first, how long it was on'],
+    ]],
+    ['Measures (select the channels first)', [
+      ['comtrader select sel -a VAY,VBY,VCY,IAW,IBW,ICW -d TRIP,52AA1,3PO', 'the channels to measure'],
+      ['comtrader stats sel.IAW,VAY', 'peak, mean, RMS'],
+      ['comtrader phasor sel.VAY,VBY,VCY,IAW,IBW,ICW --at 0.15', 'the six phasors in the fault'],
+      ['comtrader sequence --abc sel.IAW,IBW,ICW --at 0.15', 'positive, negative and zero sequence'],
+      ['comtrader intervals sel.IAW', 'while phase a carries current'],
+      ['comtrader table sel.IAW,VAY --window 0.09,0.2 --dt 0.01 --transpose', 'their values every 10 ms'],
+      ['comtrader samples --ch sel.IAW,VAY -o samples.csv', 'the samples, as CSV'],
+    ]],
+    ['The fault, on a line assumed: Z1 47.6 ohm at 84 deg, Z0 113 at 77, 100 km', [
+      ['comtrader analyze sel ' + LINE, 'the fault, with the line\'s compensation'],
+      ['comtrader impedance --loop ag ' + VI + ' ' + LINE + ' --at 0.15', 'the loop\'s impedance in the fault'],
+      ['comtrader locate --loop ag ' + VI + ' ' + LINE + ' --at 0.15 --length 100', 'where: reactance, and polarized by I2 and I0'],
+    ]],
+    ['Figures, to download', [
+      ['comtrader plot sel.VAY,VBY,VCY sel.IAW,IBW,ICW --window 0.05,0.25 -o fault.png', 'the six waves of the fault'],
+      ['comtrader look sel -o look.pdf', 'a first look: every channel, then the fault'],
+      ['comtrader report sel --frame axes --legend right -o report.pdf', 'the fault on one page, without boxes'],
+    ]],
+    ['Export, to download', [
+      ['comtrader export sel --cff sel.cff', 'one COMTRADE file'],
+      ['comtrader export sel --comtrade sel1991 --rev 1991 --dat ascii', 'as COMTRADE 1991, in text'],
+    ]],
+  ];
+  function catalog() {
+    for (const [topic, cmds] of CATALOG) {
+      print('');
+      printParts([h('b', '', topic)]);
+      for (const [cmd, what] of cmds) {
+        printParts(['  ', tryLink(cmd)], 'hang4');
+        print('      ' + what, 'dim');
+      }
+    }
+    print('');
+  }
+  function catalogLink() {
+    const a = h('a', 'try', 'more commands, by topic');
+    a.href = '#';
+    a.addEventListener('click', (e) => { e.preventDefault(); if (!busy && !playing) catalog(); });
+    return a;
+  }
   // What a visitor gives their agent to install Comtrader (the README's own words).
   const AGENT_PROMPT = 'Install Comtrader for me, without administrator rights, as its README says:\nhttps://github.com/renzo70/Comtrader#with-your-agent';
   function agentPrompt() {
@@ -479,6 +535,7 @@
     ];
     const width = Math.max(...tries.map((t) => t[0].length)) + 4;
     for (const [cmd, what] of tries) printParts(['  ', tryLink(cmd), ' '.repeat(width - cmd.length), h('span', 'dim', what)]);
+    printParts(['  ', catalogLink(), h('span', 'dim', ': the record, its digitals, measures, the fault, figures')]);
     if (FLOW.steps.length) {
       print('');
       print('Or watch an agent work on it, question by question:');
@@ -498,5 +555,5 @@
   }
 
   start().catch((e) => { print('error: ' + (e && e.message ? e.message : e), 'err'); document.body.dataset.term = 'failed'; });
-  window.comtraderTerminal = { run, split, play };
+  window.comtraderTerminal = { run, split, play, catalog, CATALOG };
 })();

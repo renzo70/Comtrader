@@ -57,6 +57,7 @@
 /* a long line of a list goes on under its own text, not under its number */
 #t-log .hang5 { padding-left: 5ch; text-indent: -5ch; }
 #t-log .hang3 { padding-left: 3ch; text-indent: -3ch; }
+#t-log .hang4 { padding-left: 4ch; text-indent: -2ch; }
 #t-line { display: flex; white-space: pre; margin-top: 4px; }
 #t-line[hidden] { display: none; }
 #t-in {

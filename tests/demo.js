@@ -80,6 +80,23 @@ function check(ok, what) {
     await type('comtrader analyze sel --save');
     check(before === '' && (await until('comtraderViewer.S.records.get("sel") && comtraderViewer.S.records.get("sel").analyses.map(a => a.id).join() === "f1"')), 'analyze --save: the viewer follows the project (its analysis f1)');
 
+    // the catalog: every command in it, clicked, runs without an error
+    const catLink = 'Array.from(document.querySelectorAll("#t-log a.try")).filter((a) => a.textContent === "more commands, by topic")[0]';
+    check(await b.json('!!' + catLink), 'the start offers more commands, by topic');
+    await b.eval(catLink + '.click()');
+    const cat = await b.json('comtraderTerminal.CATALOG.flatMap(([, c]) => c.map((x) => x[0]))');
+    const topics = await b.json('comtraderTerminal.CATALOG.map(([t]) => t).filter((t) => Array.from(document.querySelectorAll("#t-log b")).some((e) => e.textContent === t)).length');
+    check(cat.length >= 20 && topics === await b.json('comtraderTerminal.CATALOG.length'), 'clicked, it prints ' + cat.length + ' commands under ' + topics + ' topics');
+    const failed = [];
+    for (const cmd of cat) {
+      const n = await count();
+      await b.eval('Array.from(document.querySelectorAll("#t-log a.try")).filter((a) => a.textContent === ' + JSON.stringify(cmd) + ').pop().click()');
+      await until('!document.getElementById("t-line").hidden && document.querySelectorAll("#t-log .l").length > ' + (n + 1), 30000);
+      const out = await lines(n);
+      if (out[0] !== '~ $ ' + cmd || out.length < 2 || out.some((l) => /^error|^usage/i.test(l))) failed.push(cmd + ' -> ' + out.slice(1, 3).join(' | '));
+    }
+    check(failed.length === 0, 'each of them, clicked, runs as typed and without an error' + (failed.length ? ':\n  ' + failed.join('\n  ') : ''));
+
     // what is not comtrader
     check(/this terminal runs comtrader: comtrader analyze sel/.test((await type('analyze sel'))[1] || ''), 'a command without comtrader: what to type');
     check(/here only comtrader runs/.test((await type('cat x'))[1] || ''), 'another program: only comtrader runs here');
@@ -112,7 +129,7 @@ function check(ok, what) {
     await type('comtrader rm sel421_ab_1705');
     check(await until('comtraderViewer.S.records.size === 1 && comtraderViewer.S.records.has("sel")'), 'rm: the viewer follows');
     const ls = await type('ls');
-    check(ls.slice(1).map((l) => l.split(/\s+/)[0]).join() === 'findings.jsonl,report.json,report.pdf,sel421_ab_1705.cfg,sel421_ab_1705.dat,sel421_ag_fault.cfg,sel421_ag_fault.dat', 'ls: the files here: ' + ls.slice(1).join(' | '));
+    check(ls.slice(1).map((l) => l.split(/\s+/)[0]).join() === 'fault.png,findings.jsonl,look.fault.pdf,look.json,look.pdf,report.json,report.pdf,samples.csv,sel.cff,sel1991.cfg,sel1991.dat,sel421_ab_1705.cfg,sel421_ab_1705.dat,sel421_ag_fault.cfg,sel421_ag_fault.dat', 'ls: the files here: ' + ls.slice(1).join(' | '));
 
     // a long output: its first lines, and how to have all of it
     const many = await type('comtrader samples --ch sel.IAW');
