@@ -183,6 +183,9 @@ if(EMSCRIPTEN)
     # default the one in build/. The page's needs a Firefox.
     set(COMTRADER_NATIVE ${CMAKE_SOURCE_DIR}/build/comtrader CACHE FILEPATH "The native comtrader, for the engine's tests")
     enable_testing()
+    # the demonstrator's recorded session: every number its text cites, again
+    add_test(NAME flow COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/tests/flow.js
+             $<TARGET_FILE:comtrader_engine> ${CMAKE_SOURCE_DIR}/web/demo-flow.json)
     if(EXISTS ${COMTRADER_NATIVE})
         add_test(NAME engine COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_SOURCE_DIR}/tests/engine.js
                  $<TARGET_FILE:comtrader_engine> ${CMAKE_SOURCE_DIR}/examples ${COMTRADER_NATIVE})

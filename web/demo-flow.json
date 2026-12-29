@@ -1,0 +1,121 @@
+{
+  "about": "An agent's session on example 1, run once on 2026-12-29 in a project as the page leaves it (the record open as sel, every channel stored). The questions, the commands in the order the agent ran them (a failed one included) and its answers, kept as written. Each check is a number an answer cites, read again from the command's --json: tests/flow.js runs them in the page's engine, so a Comtrader that answers otherwise fails the test, and the session is recorded again.",
+  "record": "examples/1-comtrade/sel421_ag_fault.cfg",
+  "as": "sel",
+  "recorded": "2026-12-29",
+  "steps": [
+    {
+      "question": "What fault is this, and how long did it last?",
+      "commands": ["comtrader analyze sel"],
+      "answer": "A phase-a-to-ground fault (AG). Only phase a's current rises, to 1740 A from 437 A before the fault, while IBW and ICW stay at their load current (433 and 438 A); VAY falls to 63.11 kV, 0.46 of its 135.7 kV, as VBY and VCY rise about 10 %.\n\nThe fault begins 92.5 ms into the record, first in IAW. The relay trips 9.5 ms later, at 102.0 ms. Phase a's current is gone at 186.5 ms (b at 188.0, c at 195.0): the fault lasted 94.0 ms, 4.7 cycles at 50 Hz. Its first peak, 3256 A at 101.0 ms, carries a dc offset that decays over the next cycles.",
+      "checks": [
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "fault", "type"], "value": "AG"},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "phasors", "during", "i", "IAW", "mag"], "value": 1740, "within": 1},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "phasors", "before", "i", "IAW", "mag"], "value": 437, "within": 1},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "phasors", "during", "i", "IBW", "mag"], "value": 433, "within": 1},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "phasors", "during", "i", "ICW", "mag"], "value": 438, "within": 1},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "lowest", "VAY", "rms_min"], "value": 63.11, "within": 0.005},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "lowest", "VAY", "of_before"], "value": 0.46, "within": 0.005},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "phasors", "before", "v", "VAY", "mag"], "value": 135.7, "within": 0.05},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "lowest", "VBY", "of_before"], "value": 1.10, "within": 0.01},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "lowest", "VCY", "of_before"], "value": 1.10, "within": 0.01},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "onset", "t"], "value": 0.0925, "within": 0.00005},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "onset", "channel"], "value": "IAW"},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "trip", "after_onset_ms"], "value": 9.5, "within": 0.05},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "trip", "t"], "value": 0.102, "within": 0.00005},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "clearing", "poles", "IAW", "t"], "value": 0.1865, "within": 0.00005},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "clearing", "poles", "IBW", "t"], "value": 0.188, "within": 0.00005},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "clearing", "poles", "ICW", "t"], "value": 0.195, "within": 0.00005},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "clearing", "duration_ms"], "value": 94.0, "within": 0.05},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "clearing", "duration_cycles"], "value": 4.7, "within": 0.05},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "largest", "IAW", "peak"], "value": 3256, "within": 1},
+        {"run": "comtrader analyze sel", "path": ["records", "sel", "largest", "IAW", "peak_t"], "value": 0.101, "within": 0.00005}
+      ]
+    },
+    {
+      "question": "What did the relay do, and in what order?",
+      "commands": [
+        "comtrader soe sel --summary",
+        "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO"
+      ],
+      "answer": "It tripped in zone 1, at once, and the breaker opened. In the record's time:\n\n- 97.0 ms: FIDEN, fault identification, 4.5 ms after the onset.\n- 99.5 ms: 32GF, the forward ground directional element.\n- 102.0 ms: Z1G, zone 1 ground, and with it TRIP, the trip contact OUT101, KEY (the signal to the remote end) and FSA (phase a selected). Zone 1 and the trip on the same sample: no time delay.\n- 112.0 ms: 32QF, the negative-sequence forward directional element, agrees.\n- 188.0 ms: input IN101 drops; at 192.0 ms the breaker's a-contacts of the three poles (52AA1, 52AB1, 52AC1) open, as the currents stop between 186.5 and 195.0 ms.\n- 207.0 to 212.0 ms: the elements drop out (Z1G, KEY, 32GF, 32QF, back once for 2.5 ms at 209.5 ms); FIDEN at 222.0 ms; 3PO, three poles open, at 224.5 ms.\n- 342.0 ms: TRIP and OUT101 reset.\n\n50 of the 360 digital channels change, 109 changes in all. As far as the record shows, a correct operation: forward, zone 1, instantaneous, the fault cleared in 94 ms.",
+      "checks": [
+        {"run": "comtrader soe sel --summary", "path": ["channels", "length"], "value": 50},
+        {"run": "comtrader soe sel --summary", "path": ["channels", "sum:changes"], "value": 109},
+        {"run": "comtrader soe sel --summary", "path": ["channels", {"channel": "FIDEN"}, "first"], "value": 0.097, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "32GF", "state": 1}, "t"], "value": 0.0995, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "Z1G", "state": 1}, "t"], "value": 0.102, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "TRIP", "state": 1}, "t"], "value": 0.102, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "OUT101", "state": 1}, "t"], "value": 0.102, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "KEY", "state": 1}, "t"], "value": 0.102, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "FSA", "state": 1}, "t"], "value": 0.102, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "32QF", "state": 1}, "t"], "value": 0.112, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "IN101", "state": 0}, "t"], "value": 0.188, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "52AA1", "state": 0}, "t"], "value": 0.192, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "52AB1", "state": 0}, "t"], "value": 0.192, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "52AC1", "state": 0}, "t"], "value": 0.192, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "Z1G", "state": 0}, "t"], "value": 0.207, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "Z1G", "state": 1, "nth": 2}, "t"], "value": 0.2095, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "Z1G", "state": 0, "nth": 2}, "t"], "value": 0.212, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "FIDEN", "state": 0}, "t"], "value": 0.222, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "3PO", "state": 1}, "t"], "value": 0.2245, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "TRIP", "state": 0}, "t"], "value": 0.342, "within": 0.00005},
+        {"run": "comtrader soe sel --ch FIDEN,FSA,32GF,32QF,Z1G,TRIP,OUT101,KEY,IN101,52AA1,52AB1,52AC1,3PO", "path": ["events", {"channel": "OUT101", "state": 0}, "t"], "value": 0.342, "within": 0.00005}
+      ]
+    },
+    {
+      "question": "The relay reported 437 A and 135.67 kV before the fault, 1732 A and 63.32 kV during it. Do Comtrader's numbers agree?",
+      "commands": [
+        "comtrader phasor sel.IAW,VAY --at 0.06",
+        "comtrader phasor sel.IAW,VAY --at 0.15 --filter cosine",
+        "comtrader help phasor",
+        "comtrader phasor --series sel.IAW,VAY --filter cosine --stride 0.25",
+        "comtrader table sel.IAW_mag,VAY_mag --window 0.1,0.16 --dt 0.005 --transpose"
+      ],
+      "answer": "Yes. Before the fault, at 60 ms: IAW 436.64 A and VAY 135.71 kV, against the relay's 437 A and 135.67 kV, within 0.1 %.\n\nDuring the fault the current carries a decaying dc offset, and a relay reads it through a cosine filter, so I ran the same filter every quarter cycle (my first try put --filter on a single phasor; it goes only with --series). The table counts from the relay's trigger, 101.8 ms into the record. The filter needs a cycle to settle: IAW reads 1430 A at 7.7 ms and 1603 A at 12.7 ms, overshoots to 1785 A at 22.7 ms on the offset, and from 27.7 ms on stays within 1718-1741 A, with VAY within 63.32-63.39 kV. The relay's 1732 A and 63.32 kV are that settled value.",
+      "checks": [
+        {"run": "comtrader phasor sel.IAW,VAY --at 0.06", "path": ["sel.IAW", "rms"], "value": 436.64, "within": 0.005},
+        {"run": "comtrader phasor sel.IAW,VAY --at 0.06", "path": ["sel.VAY", "rms"], "value": 135.71, "within": 0.005},
+        {"run": "comtrader phasor sel.IAW,VAY --at 0.15 --filter cosine", "fails": true},
+        {"run": "comtrader phasor --series sel.IAW,VAY --filter cosine --stride 0.25", "path": ["ok"], "value": true},
+        {"run": "comtrader info sel", "trigger_ms": 101.8, "within": 0.05},
+        {"run": "comtrader table sel.IAW_mag,VAY_mag --window 0.1,0.16 --dt 0.005", "path": ["rows", 2, "t_ms"], "value": 7.7, "within": 0.005},
+        {"run": "comtrader table sel.IAW_mag,VAY_mag --window 0.1,0.16 --dt 0.005", "path": ["rows", 2, "values", "sel.IAW_mag"], "value": 1430, "within": 0.5},
+        {"run": "comtrader table sel.IAW_mag,VAY_mag --window 0.1,0.16 --dt 0.005", "path": ["rows", 3, "values", "sel.IAW_mag"], "value": 1603, "within": 0.5},
+        {"run": "comtrader table sel.IAW_mag,VAY_mag --window 0.1,0.16 --dt 0.005", "path": ["rows", 5, "t_ms"], "value": 22.7, "within": 0.005},
+        {"run": "comtrader table sel.IAW_mag,VAY_mag --window 0.1,0.16 --dt 0.005", "path": ["rows", 5, "values", "sel.IAW_mag"], "value": 1785, "within": 0.5},
+        {"run": "comtrader table sel.IAW_mag,VAY_mag --window 0.1,0.16 --dt 0.005", "path": ["rows", "from:6", "values", "sel.IAW_mag"], "range": [1717.5, 1741.5]},
+        {"run": "comtrader table sel.IAW_mag,VAY_mag --window 0.1,0.16 --dt 0.005", "path": ["rows", "from:6", "values", "sel.VAY_mag"], "range": [63.315, 63.395]},
+        {"run": "comtrader table sel.IAW_mag,VAY_mag --window 0.1,0.16 --dt 0.005", "path": ["rows", 6, "t_ms"], "value": 27.7, "within": 0.005}
+      ]
+    },
+    {
+      "question": "What impedance did the relay see, and where was the fault?",
+      "commands": [
+        "comtrader help impedance",
+        "comtrader impedance --loop ag --v sel.VAY,VBY,VCY --i sel.IAW,IBW,ICW --at 0.15"
+      ],
+      "answer": "Phase a's voltage over its current, a cycle into the fault (150 ms): 36.51 Ω at 73.7°, R 10.25 Ω and X 35.04 Ω, primary.\n\nThat is not yet the impedance the relay's ground element measured: a ground loop divides by IA + k0·I0, and k0 comes from the line's positive- and zero-sequence impedances, which this record does not carry. Without them I cannot give the relay's loop impedance or the distance, and I would rather not guess them. Give the line's Z1, Z0 and length, and comtrader locate gives the distance by reactance and by Takagi.\n\nWhat the record does tell: Z1G, the relay's zone 1 ground element, picked up at 102.0 ms, so by the relay's own setting the fault was inside its zone 1.",
+      "checks": [
+        {"run": "comtrader impedance --loop ag --v sel.VAY,VBY,VCY --i sel.IAW,IBW,ICW --at 0.15", "path": ["mag"], "value": 36.51, "within": 0.005},
+        {"run": "comtrader impedance --loop ag --v sel.VAY,VBY,VCY --i sel.IAW,IBW,ICW --at 0.15", "path": ["ang"], "value": 73.7, "within": 0.05},
+        {"run": "comtrader impedance --loop ag --v sel.VAY,VBY,VCY --i sel.IAW,IBW,ICW --at 0.15", "path": ["r"], "value": 10.25, "within": 0.005},
+        {"run": "comtrader impedance --loop ag --v sel.VAY,VBY,VCY --i sel.IAW,IBW,ICW --at 0.15", "path": ["x"], "value": 35.04, "within": 0.005}
+      ]
+    },
+    {
+      "question": "Put it on one page I can send.",
+      "commands": ["comtrader report sel --digitals FIDEN,32GF,Z1G,TRIP,KEY,52AA1,3PO -o report.pdf"],
+      "answer": "report.pdf, one page, ready to download: the conclusions on top (an AG fault, the trip 9.5 ms after the onset, cleared 94.0 ms after it, 4.7 cycles, IAW's 2075 A RMS and 3256 A peak, VAY down to 63.11 kV, 0.46 of before, the loop's 36.41 Ω at 73.6°), then the three voltages, the three currents and seven of the relay's elements on one time axis: FIDEN, 32GF, Z1G, TRIP, KEY, 52AA1 and 3PO. Its axis counts from the relay's trigger, 101.8 ms into the record, so the onset reads -9.3 ms there.",
+      "checks": [
+        {"run": "comtrader report sel --digitals FIDEN,32GF,Z1G,TRIP,KEY,52AA1,3PO -o report.pdf", "path": ["file"], "value": "report.pdf"},
+        {"run": "comtrader report sel --digitals FIDEN,32GF,Z1G,TRIP,KEY,52AA1,3PO -o report.pdf", "path": ["analysis", "fault", "type"], "value": "AG"},
+        {"run": "comtrader report sel --digitals FIDEN,32GF,Z1G,TRIP,KEY,52AA1,3PO -o report.pdf", "path": ["analysis", "largest", "IAW", "rms"], "value": 2075, "within": 0.5},
+        {"run": "comtrader report sel --digitals FIDEN,32GF,Z1G,TRIP,KEY,52AA1,3PO -o report.pdf", "path": ["analysis", "loop", "z", "mag"], "value": 36.41, "within": 0.005},
+        {"run": "comtrader report sel --digitals FIDEN,32GF,Z1G,TRIP,KEY,52AA1,3PO -o report.pdf", "path": ["analysis", "loop", "z", "deg"], "value": 73.6, "within": 0.05},
+        {"run": "comtrader report sel --digitals FIDEN,32GF,Z1G,TRIP,KEY,52AA1,3PO -o report.pdf", "path": ["analysis", "onset", "t"], "value": 0.0925, "within": 0.00005},
+        {"run": "comtrader info sel", "trigger_ms": 101.8, "within": 0.05}
+      ]
+    }
+  ]
+}
