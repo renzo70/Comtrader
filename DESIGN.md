@@ -1232,6 +1232,14 @@ módulo (`comtrader_engine.js`, con el `.wasm` dentro; `web/build.js` lo escribe
   empiezan con `select`, para que también sirvan copiadas a una terminal. Quedan fuera los de dos
   registros (`align`, `compare`, `locate` de dos extremos): pedirían cargar más registros en la
   página. `tests/demo.js` hace clic en cada uno y falla si alguno da error.
+- **[hecho 2026-12-29] Qué probar en un registro soltado.** Después de `open` y `view`, la
+  terminal imprime "On REC, try:" con comandos escritos con los canales de ese registro: corre
+  `analyze --json` sin mostrarlo y toma sus voltajes, corrientes, falla, lazo y el ciclo de la
+  falla (`phasors.during.t`). Sugiere `analyze` (con el tipo, el inicio, si evoluciona y el
+  despeje), `soe --summary` si hay digitales, `phasor` y `impedance` en ese ciclo (sin línea: sin
+  compensación; si el lazo mira atrás, lo dice), `report` y `look`. Sin falla, `info` y
+  `analyze`; si `analyze` no halla tres voltajes y corrientes, `channels`. Nada sale de la
+  página. Probado con los registros de los ejemplos 2, 3 y 5 y un CSV sin fases.
 
 ### 14.3 En vivo: el anillo de OpenHIL (BORRADOR v1)
 

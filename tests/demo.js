@@ -123,13 +123,29 @@ function check(ok, what) {
     check(/~ \$ comtrader open sel421_ab_1705\.cfg --as sel421_ab_1705\nopened sel421_ab_1705/.test(said) && /~ \$ comtrader view sel421_ab_1705/.test(said),
           'with the commands that do it, in the terminal');
     check((await records()) === 'sel421_ab_1705', 'and the viewer shows it alone');
+    // and what to try on it, written with its own channels and fault; each, clicked, runs
+    const from = said.split('\n').indexOf('On sel421_ab_1705, try:');
+    const tries = said.split('\n').slice(from + 1).filter((l) => /^  comtrader /.test(l)).map((l) => l.trim());
+    check(from >= 0 && tries.indexOf('comtrader phasor sel421_ab_1705.VAY,VBY,VCY,IAW,IBW,ICW --at 0.14') >= 0 &&
+          tries.indexOf('comtrader impedance --loop ab --v sel421_ab_1705.VAY,VBY,VCY --i sel421_ab_1705.IAW,IBW,ICW --at 0.14') >= 0 &&
+          /the fault: AB from 80 ms, cleared at 388 ms/.test(said),
+          'and what to try on it, with its channels and its fault: ' + tries.length + ' commands');
+    const wrong = [];
+    for (const cmd of tries) {
+      const m = await count();
+      await b.eval('Array.from(document.querySelectorAll("#t-log a.try")).filter((a) => a.textContent === ' + JSON.stringify(cmd) + ').pop().click()');
+      await until('!document.getElementById("t-line").hidden && document.querySelectorAll("#t-log .l").length > ' + (m + 1), 30000);
+      const out = await lines(m);
+      if (out[0] !== '~ $ ' + cmd || out.length < 2 || out.some((l) => /^error|^usage/i.test(l))) wrong.push(cmd + ' -> ' + out.slice(1, 3).join(' | '));
+    }
+    check(wrong.length === 0, 'each of them, clicked, runs without an error' + (wrong.length ? ':\n  ' + wrong.join('\n  ') : ''));
     await type('comtrader view sel sel421_ab_1705');
     check((await records()) === 'sel,sel421_ab_1705', 'view sel sel421_ab_1705: both');
     await shot('two');
     await type('comtrader rm sel421_ab_1705');
     check(await until('comtraderViewer.S.records.size === 1 && comtraderViewer.S.records.has("sel")'), 'rm: the viewer follows');
     const ls = await type('ls');
-    check(ls.slice(1).map((l) => l.split(/\s+/)[0]).join() === 'fault.png,findings.jsonl,look.fault.pdf,look.json,look.pdf,report.json,report.pdf,samples.csv,sel.cff,sel1991.cfg,sel1991.dat,sel421_ab_1705.cfg,sel421_ab_1705.dat,sel421_ag_fault.cfg,sel421_ag_fault.dat', 'ls: the files here: ' + ls.slice(1).join(' | '));
+    check(ls.slice(1).map((l) => l.split(/\s+/)[0]).join() === 'fault.png,findings.jsonl,look.fault.pdf,look.json,look.pdf,report.json,report.pdf,samples.csv,sel.cff,sel1991.cfg,sel1991.dat,sel421_ab_1705.cfg,sel421_ab_1705.dat,sel421_ab_1705.json,sel421_ab_1705.pdf,sel421_ab_1705_look.fault.pdf,sel421_ab_1705_look.json,sel421_ab_1705_look.pdf,sel421_ag_fault.cfg,sel421_ag_fault.dat', 'ls: the files here: ' + ls.slice(1).join(' | '));
 
     // a long output: its first lines, and how to have all of it
     const many = await type('comtrader samples --ch sel.IAW');

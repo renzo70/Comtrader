@@ -309,7 +309,10 @@
       have.add(alias);
       await run('comtrader open ' + quote(name) + ' --as ' + alias);
       if (stopped) return;
-      if (records().indexOf(alias) >= 0) await run('comtrader view ' + alias);
+      if (records().indexOf(alias) >= 0) {
+        await run('comtrader view ' + alias);
+        if (!stopped) suggest(alias);
+      }
     }
   }
   // the files the project's records were opened from, by name in the folder
@@ -343,7 +346,7 @@
   const CATALOG = [
     ['The record', [
       ['comtrader info sel', 'its header: station, rates, trigger'],
-      ['comtrader channels sel analog', 'its analog channels, with their units'],
+      ['comtrader channels sel analog', 'its analog channels, by name'],
       ['comtrader status', 'the project: records, selection, window'],
     ]],
     ['Its digitals', [
@@ -379,12 +382,56 @@
     for (const [topic, cmds] of CATALOG) {
       print('');
       printParts([h('b', '', topic)]);
-      for (const [cmd, what] of cmds) {
-        printParts(['  ', tryLink(cmd)], 'hang4');
-        print('      ' + what, 'dim');
-      }
+      entries(cmds);
     }
     print('');
+  }
+  // commands to try, each a link, with a line of what it does under it
+  function entries(cmds) {
+    for (const [cmd, what] of cmds) {
+      printParts(['  ', tryLink(cmd)], 'hang4');
+      print('      ' + what, 'dim');
+    }
+  }
+
+  // What to try on a record dropped here: the engine's analysis (not printed)
+  // gives its voltages, currents, fault and loop, and the commands are
+  // written with them. Nothing leaves the page.
+  const ms = (t) => +(t * 1e3).toFixed(1) + ' ms';
+  const fix4 = (t) => String(+t.toFixed(4));
+  function suggest(alias) {
+    const a = ct.run(['analyze', alias, '--json']);
+    const r = (a.json && a.json.records && a.json.records[alias]) || {};
+    const ch = r.channels || {};
+    const plain = (list) => Array.isArray(list) && list.length === 3 && list.every((n) => typeof n === 'string' && n.indexOf(',') < 0);
+    const vi = plain(ch.v) && plain(ch.i);
+    const group = (list) => quote(alias + '.' + list.join(','));
+    const digitals = ((ct.run(['channels', alias, 'digital', '--json']).json || {}).digital || []).length;
+    const fault = r.found && r.fault && r.fault.type;
+    const cmds = [];
+    if (fault) {
+      const cl = r.clearing || {};
+      const then = r.fault.evolves ? ', then ' + r.fault.evolves.type + ' at ' + ms(r.fault.evolves.t) : '';
+      cmds.push(['comtrader analyze ' + alias, 'the fault: ' + fault + ' from ' + ms(r.onset.t) + then + (cl.cleared ? ', cleared at ' + ms(cl.t) : ', not cleared in the record')]);
+    } else {
+      cmds.push(['comtrader info ' + alias, 'its header: station, rates, trigger']);
+      if (a.json && a.json.ok) cmds.push(['comtrader analyze ' + alias, 'no fault found in it: what the engine sees']);
+      else cmds.push(['comtrader channels ' + alias + ' analog', 'its channels (analyze looks for three voltages and currents by their names; --v and --i give them)']);
+    }
+    if (digitals) cmds.push(['comtrader soe ' + alias + ' --summary', 'which of its ' + digitals + ' digitals change']);
+    const during = r.phasors && r.phasors.during;
+    if (fault && vi && during && isFinite(during.t)) {
+      cmds.push(['comtrader phasor ' + group(ch.v.concat(ch.i)) + ' --at ' + fix4(during.t), 'the phasors in the fault, the cycle ending at ' + ms(during.t)]);
+      if (r.loop && /^(ab|bc|ca|ag|bg|cg)$/.test(r.loop.name))
+        cmds.push(['comtrader impedance --loop ' + r.loop.name + ' --v ' + group(ch.v) + ' --i ' + group(ch.i) + ' --at ' + fix4(during.t), 'the ' + r.loop.name + ' loop\'s impedance there' + (r.loop.backwards ? ': it looks backwards' : '') + ' (no line given: no compensation)']);
+      cmds.push(['comtrader report ' + alias + ' -o ' + alias + '.pdf', 'the fault on one page, to download']);
+    }
+    cmds.push(['comtrader look ' + alias + ' -o ' + alias + '_look.pdf', 'a first look: every channel' + (fault ? ', then the fault' : '') + ', to download']);
+    print('');
+    print('On ' + alias + ', try:');
+    entries(cmds);
+    print('');
+    return cmds;
   }
   function catalogLink() {
     const a = h('a', 'try', 'more commands, by topic');
@@ -555,5 +602,5 @@
   }
 
   start().catch((e) => { print('error: ' + (e && e.message ? e.message : e), 'err'); document.body.dataset.term = 'failed'; });
-  window.comtraderTerminal = { run, split, play, catalog, CATALOG };
+  window.comtraderTerminal = { run, split, play, catalog, CATALOG, suggest };
 })();
