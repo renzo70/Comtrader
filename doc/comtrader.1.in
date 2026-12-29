@@ -100,6 +100,10 @@ A first look: the record's channels on a page and the fault on a second
 A fault on one page: what analyze concludes on top, then the voltages,
 the currents and the digitals that matter (PDF, PNG or SVG); its spec
 beside it, to draw again with plot.
+.B \-\-frame axes
+draws the axes without their boxes and
+.B \-\-legend right
+puts the legends beside them: the traces take more of the page.
 .TP
 .B soe
 Time-ordered sequence of events.

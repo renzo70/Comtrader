@@ -61,11 +61,18 @@ int report(const Args& args) {
     }
     try {
         const std::vector<std::string> records =
-            args.positionals({"-o", "--out", "--window", "--digitals", "--v", "--i", "--trip", "--k0", "--z1", "--z0", "--freq"});
+            args.positionals({"-o", "--out", "--window", "--digitals", "--v", "--i", "--trip", "--k0", "--z1", "--z0", "--freq",
+                              "--frame", "--legend"});
         const std::string rec = records.empty() ? activeRecord(*project) : records.front();
         if (rec.empty()) throw std::runtime_error("usage: report [REC] [-o FILE.pdf|.png|.svg] [--window a,b] [--digitals A,B,...|key|all|N]");
         if (records.size() > 1) throw std::runtime_error("report draws one record: give one");
         if (!hasRecord(*project, rec)) throw std::runtime_error("no record named " + rec);
+        // the look: the axes in their boxes or without them, and where the legends go
+        const std::string frame = args.value("--frame", "box"), legend = args.value("--legend", "top");
+        if (frame != "box" && frame != "axes")
+            throw std::runtime_error("--frame " + frame + ": box or axes");
+        if (legend != "top" && legend != "right" && legend != "none")
+            throw std::runtime_error("--legend " + legend + ": top, right or none");
 
         // the analysis, with the flags that name its channels and its line
         std::vector<std::string> flags;
@@ -287,6 +294,9 @@ int report(const Args& args) {
         page.put("margin", 36.0);
         spec.put("page", page);
         spec.put("axes", axes);
+        // (only when asked: without them the spec is as it was)
+        if (frame != "box") spec.put("frame", frame);
+        if (legend != "top") spec.put("legend_at", legend);
 
         const std::string out = args.value("-o", args.value("--out", rec + ".report.pdf"));
         const bool keep_spec = !app::onFiles();

@@ -5,7 +5,7 @@
 # .pl4), the loop's ohms are named as recorded, neither primary nor secondary,
 # and voltages given in V are drawn in kV when they reach it. Its spec,
 # drawn by plot, with the legend where "legend_at" puts it, and with or
-# without the boxes ("frame").
+# without the boxes ("frame"); report gives both, --frame and --legend.
 #   report.sh COMTRADER sel421_ag_fault.cfg psrc074.pl4
 set -e
 ct=$1; rec=$2; pl4=$3
@@ -49,6 +49,19 @@ sed 's/^{/{"frame":"axes","legend_at":"right",/' page.json > beside.json && "$ct
 sed 's/^{/{"frame":"open",/' page.json > open.json
 said=$("$ct" plot --spec open.json -o open.png 2>&1) && fail "frame open taken"
 echo "$said" | grep -q 'frame: "open": box or axes' || fail "frame open: what it says" "$said"
+# the same from report: --frame axes --legend right, into the spec it writes
+"$ct" report r --digitals TRIP,52AA1 -o look.png --frame axes --legend right >/dev/null || fail "report --frame axes --legend right"
+grep -q '"frame":"axes"' look.json && grep -q '"legend_at":"right"' look.json || fail "report: the look in its spec" "$(cat look.json)"
+# (report picks a window of time that its spec does not hold: plot draws both specs without it)
+"$ct" plot --spec look.json -o look-again.png >/dev/null && cmp -s look-again.png beside.png ||
+    fail "report --frame axes --legend right: its spec, as plot draws those keys"
+! cmp -s look.png page.png || fail "report --frame axes --legend right: as without them"
+"$ct" report r --digitals TRIP,52AA1 -o plain.png --frame box --legend top >/dev/null && cmp -s plain.png page.png &&
+    ! grep -q '"frame"\|"legend_at"' plain.json || fail "report --frame box --legend top: as without them"
+said=$("$ct" report r -o x.png --frame open 2>&1) && fail "report --frame open taken"
+echo "$said" | grep -q -- '--frame open: box or axes' || fail "report --frame open: what it says" "$said"
+said=$("$ct" report r -o x.png --legend left 2>&1) && fail "report --legend left taken"
+echo "$said" | grep -q -- '--legend left: top, right or none' || fail "report --legend left: what it says" "$said"
 [ ! -s .comtrader/findings.jsonl ] || fail "report saves nothing" "$(cat .comtrader/findings.jsonl)"
 "$ct" open "$pl4" --as s >/dev/null
 "$ct" report s --v V_L3RVTA,V_L3RVTB,V_L3RVTC --i I_L3RCTA_GND,I_L3RCTB_GND,I_L3RCTC_GND --freq 60 -o s.png >/dev/null

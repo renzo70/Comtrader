@@ -982,6 +982,10 @@ ls *.cfg | xargs -n1 comtrader info --json
   columna de las leyendas. Arriba no queda franja, el margen no se ensancha y las curvas
   crecen un 12 %. Renzo lo prefirió así, antes que la unidad encabezando la leyenda o junto
   al cero (que ensanchaba el margen).
+  `report` los da con `--frame box|axes` y `--legend top|right|none`, que van a la spec que
+  deja al lado; sin ellos, o con `box` y `top`, la spec y la página quedan como antes. Renzo
+  ve más útil el estilo sin recuadros en la web, donde se quiere ver lo más posible en el
+  alto de una ventana.
   `"box"` es lo de antes y la página sale igual byte a byte; otro valor es un error. Renzo lo
   pidió para que quepa más en vertical.
 - **Marcas del eje y** (spec, por eje): `"scale"` multiplica lo mostrado (V → pu) y las marcas se
