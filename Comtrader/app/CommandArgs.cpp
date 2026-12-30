@@ -162,6 +162,16 @@ std::map<std::string, std::vector<Arg>> build() {
         opt("--stride", "CYC", "number", "with --series: the step between phasors, in cycles (0.25)"),
         opt("--as", "P", "id", "with --series: the prefix of the signals kept"),
     };
+    t["calc"] = {
+        pos("NAME", "id", "the calculation, one of calc --list"),
+        pos("REC.CH", "channel", "the channels it takes, in the order of its inputs, all of one record").csv().many(),
+        opt("--at", "T", "number", "the instant, in s: the outputs there (else at the record's last sample)"),
+        sw("--series", "the outputs along the record, kept as signals of the record"),
+        opt("--as", "P", "id", "with --series: the name of the signal kept (the prefix of their names when there are several outputs); else the calculation's"),
+        freq(),
+        sw("--list", "the calculations this comtrader was built with: their inputs and outputs"),
+        sw("--check", "whether they are well formed: names, inputs, outputs, no command of the same name"),
+    };
     t["impedance"] = {
         opt("--loop", "LOOP", "word", "the loop measured: two phases, a phase and ground, or a sequence (1, 2, 0)").oneOf("ab|bc|ca|ag|bg|cg|1|2|0").req(),
         volts().req(), amps().req(), k0(), z1(), z0(), parallel(), k0m(), z0m(),

@@ -232,6 +232,36 @@ std::complex<double> solve(double y0, std::complex<double> g0, double y1, std::c
     return {a, b};
 }
 
+// Both filters' outputs at each sample in turn, yc + j ys, without a sum
+// over the cycle for each: that of sample m is the one of m - 1 turned by one
+// sample's angle, with the sample that comes put in and the one that leaves
+// taken out. It is made afresh by the sums once a cycle, so that it does not
+// drift (to rounding it is what the sums give), and at every sample while
+// one of the cycle is missing.
+struct Sliding {
+    const Filters& f;
+    std::size_t N;
+    double gain;
+    std::complex<double> turn, leave, v;
+    std::size_t since = 0;
+
+    Sliding(const Filters& filters, double w, std::size_t n)
+        : f(filters), N(n), gain(2.0 / static_cast<double>(n)), turn(std::polar(1.0, w)),
+          leave(std::polar(2.0 / static_cast<double>(n), w * static_cast<double>(n))) {}
+
+    // m: N - 1 or more, and each call the sample after the last one's
+    std::complex<double> next(const std::vector<double>& x, std::size_t m) {
+        if (since == 0 || since >= N || std::isnan(v.real()) || std::isnan(v.imag())) {
+            v = {apply(f.c, x, m), apply(f.s, x, m)};
+            since = 1;
+        } else {
+            v = gain * x[m] + turn * v - leave * x[m - N];
+            ++since;
+        }
+        return v;
+    }
+};
+
 }  // namespace
 
 PhasorFilter phasorFilterFrom(const std::string& name) {
@@ -274,10 +304,29 @@ PhasorSeries phasorSeries(const std::vector<double>& values, double sample_rate,
     // the quarter-cycle delay, Nq samples: a quarter of a cycle only when the
     // cycle is a whole number of samples divisible by four
     const std::complex<double> late = std::polar(1.0, -w * static_cast<double>(Nq));
+    // a phasor at every sample (a run as it comes, a calculation): the
+    // filters slide from one sample to the next instead of summing a cycle
+    // for each, which at a hundred samples to a cycle is a hundred times less
+    const bool sliding = stride == 1 && filter != PhasorFilter::None;
+    Sliding slide(F, w, N);
+    const std::size_t m0 = m_first - (filter == PhasorFilter::Cosine ? Nq : 0);   // the first whole cycle
+    std::vector<double> yc;     // the cosine filter's output, from m0 on
+    if (sliding && filter == PhasorFilter::Cosine) {
+        yc.reserve(i1 - m0);
+        for (std::size_t m = m0; m < m_first; ++m) yc.push_back(slide.next(values, m).real());
+    }
     for (std::size_t m = m_first; m < i1; m += stride) {
         std::complex<double> Z;
         if (filter == PhasorFilter::None) {
             Z = solve(values[m], 1.0, values[m - Nq], late);
+        } else if (sliding) {
+            const std::complex<double> v = slide.next(values, m);
+            if (filter == PhasorFilter::Cosine) {
+                yc.push_back(v.real());
+                Z = solve(v.real(), F.hc, yc[m - Nq - m0], F.hc * late);
+            } else {
+                Z = solve(v.real(), F.hc, v.imag(), F.hs);
+            }
         } else if (filter == PhasorFilter::Cosine) {
             // the cosine output now and a quarter cycle earlier
             Z = solve(apply(F.c, values, m), F.hc, apply(F.c, values, m - Nq), F.hc * late);
@@ -295,6 +344,57 @@ PhasorSeries phasorSeries(const std::vector<double>& values, double sample_rate,
         series.im.push_back(mag * std::sin(angle));
     }
     return series;
+}
+
+void SlidingPhasor::start(double sample_rate, double f0) {
+    *this = SlidingPhasor();
+    if (!(sample_rate > 0) || !(f0 > 0)) return;
+    const std::size_t N = static_cast<std::size_t>(std::lround(sample_rate / f0));
+    if (N < 2) return;
+    rate_ = sample_rate;
+    f0_ = f0;
+    nq_ = (N + 2) / 4;
+    history_ = phasorHistory(sample_rate, f0, PhasorFilter::Cosine);
+    const double w = 2.0 * kPi * f0 / sample_rate;
+    const Filters F = filtersFor(w, N);
+    c_ = F.c;
+    s_ = F.s;
+    hc_ = F.hc;
+    late_ = std::polar(1.0, -w * static_cast<double>(nq_));
+    gain_ = 2.0 / static_cast<double>(N);
+    turn_ = std::polar(1.0, w);
+    leave_ = std::polar(gain_, w * static_cast<double>(N));
+    yc_.assign(nq_, kNaN_);     // the cosine output of the last quarter cycle
+}
+
+std::complex<double> SlidingPhasor::push(double x) {
+    constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+    if (c_.empty()) return {kNaN, kNaN};
+    // (the samples kept: those the next phasor needs, and room before they are moved down)
+    if (x_.size() >= 8 * (history_ + 1)) x_.erase(x_.begin(), x_.end() - static_cast<std::ptrdiff_t>(history_));
+    x_.push_back(x);
+    ++count_;
+    const std::size_t N = c_.size(), m = x_.size() - 1;
+    if (x_.size() < N) return {kNaN, kNaN};
+    // the filters' outputs slide from one sample to the next (see Sliding),
+    // made afresh once a cycle and while a sample of the cycle is missing
+    if (since_ == 0 || since_ >= N || std::isnan(v_.real()) || std::isnan(v_.imag())) {
+        v_ = {apply(c_, x_, m), apply(s_, x_, m)};
+        since_ = 1;
+    } else {
+        v_ = gain_ * x_[m] + turn_ * v_ - leave_ * x_[m - N];
+        ++since_;
+    }
+    // the cosine output now and a quarter cycle earlier
+    const double earlier = yc_[at_];
+    yc_[at_] = v_.real();
+    at_ = (at_ + 1) % yc_.size();
+    ++outputs_;
+    if (outputs_ <= nq_) return {kNaN, kNaN};
+    const std::complex<double> Z = solve(v_.real(), hc_, earlier, hc_ * late_);
+    if (std::isnan(Z.real()) || std::isnan(Z.imag())) return {kNaN, kNaN};
+    const double theta = 2.0 * kPi * f0_ * (static_cast<double>(count_ - 1) / rate_);
+    return std::polar(std::abs(Z), std::arg(Z) - theta);
 }
 
 Onset onset(const std::vector<double>& x, double sample_rate, double f0) {

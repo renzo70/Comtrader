@@ -36,6 +36,7 @@
 #include "app/Project.hpp"
 #include "draw/Embedded.hpp"
 #include "measure/Envelope.hpp"
+#include "calc/Calc.hpp"
 #include "measure/Measure.hpp"
 #include "measure/Pwm.hpp"
 #include "store/Store.hpp"
@@ -516,6 +517,144 @@ EMSCRIPTEN_KEEPALIVE void ct_live_measured(int dst, int kind, int a, int b, int 
         const std::size_t at_sample = m.a->first + i;
         if (at_sample >= begin && at_sample < end) out[at_sample] = m.at(i, at_sample > 0 ? out[at_sample - 1] : std::nan(""));
     }
+}
+
+// ---- the calculations the page was built with (calc/Calc.hpp, calcs/):
+// their names, inputs and outputs, as JSON; `which` below is the place of
+// one in that list.
+EMSCRIPTEN_KEEPALIVE const char* ct_calcs(void) {
+    static std::string text;
+    Json list = Json::array();
+    for (const comtrader::Entry& e : comtrader::registry()) {
+        Json c = Json::object();
+        c.put("name", e.info.name);
+        c.put("about", e.info.about);
+        Json ins = Json::array();
+        for (const std::string& i : e.info.inputs) ins.push(Json(i));
+        c.put("inputs", ins);
+        Json outs = Json::array();
+        for (const comtrader::Output& o : e.info.outputs) {
+            Json j = Json::object();
+            j.put("name", o.name);
+            j.put("unit", o.unit);
+            outs.push(j);
+        }
+        c.put("outputs", outs);
+        list.push(c);
+    }
+    text = list.dump();
+    return text.c_str();
+}
+namespace {
+comtrader::Setup setupOf(double rate, double f0) {
+    comtrader::Setup s;
+    s.rate = rate;
+    s.f0 = f0 > 0 ? f0 : 0.0;
+    s.cycle = f0 > 0 ? static_cast<std::size_t>(std::lround(rate / f0)) : 0;
+    return s;
+}
+const comtrader::Entry* calcAt(int which) {
+    return which >= 0 && static_cast<std::size_t>(which) < comtrader::registry().size() ? &comtrader::registry()[static_cast<std::size_t>(which)] : nullptr;
+}
+// a calculation going on a run's columns: what it remembers is in it
+std::deque<std::unique_ptr<comtrader::Calc>>& going() {
+    static std::deque<std::unique_ptr<comtrader::Calc>> g;
+    return g;
+}
+}  // namespace
+// Over a record's columns (`inputs`, as many as it takes, sampled alike):
+// each output a column of its own, kept; their handles in `ids`. 0 when it
+// could not (ct_error).
+EMSCRIPTEN_KEEPALIVE int ct_calc(int which, const int* inputs, double f0, int* ids) {
+    try {
+        const comtrader::Entry* e = calcAt(which);
+        if (e == nullptr || inputs == nullptr || ids == nullptr) throw std::runtime_error("no such calculation");
+        const std::size_t n_in = e->info.inputs.size(), n_out = e->info.outputs.size();
+        std::vector<const Kept*> in(n_in);
+        for (std::size_t k = 0; k < n_in; ++k) {
+            in[k] = at(inputs[k]);
+            if (in[k] == nullptr || in[k]->live) throw std::runtime_error("no such channel");
+            if (in[k]->size() != in[0]->size() || in[k]->col.sample_rate != in[0]->col.sample_rate || in[k]->col.start != in[0]->col.start)
+                throw std::runtime_error(e->info.name + ": its channels are not sampled alike");
+        }
+        const std::size_t n = in[0]->size();
+        std::vector<std::vector<double>> out(n_out, std::vector<double>(n));
+        std::vector<double> x(n_in), y(n_out);
+        const std::unique_ptr<comtrader::Calc> run = e->make();
+        run->start(setupOf(in[0]->col.sample_rate, f0));
+        for (std::size_t i = 0; i < n; ++i) {
+            for (std::size_t k = 0; k < n_in; ++k) x[k] = in[k]->col.values[i];
+            std::fill(y.begin(), y.end(), comtrader::none);
+            run->step(x.data(), y.data());
+            for (std::size_t k = 0; k < n_out; ++k) out[k][i] = y[k];
+        }
+        const double rate = in[0]->col.sample_rate, start = in[0]->col.start;
+        for (std::size_t k = 0; k < n_out; ++k) {
+            kept().emplace_back();
+            Kept& made = kept().back();
+            made.col.values = std::move(out[k]);
+            made.col.sample_rate = rate;
+            made.col.start = start;
+            made.col.unit = e->info.outputs[k].unit;
+            made.env = measure::Envelope(made.col.values);
+            ids[k] = static_cast<int>(kept().size()) - 1;
+        }
+        return 1;
+    } catch (const std::exception& ex) {
+        lastError() = ex.what();
+        return 0;
+    }
+}
+// On a run's columns, as they come. ct_live_calc_new: a calculation begun
+// (its handle, or -1); ct_live_calc_step: the samples from..to-1 of its
+// inputs given to it, one after another, and what it gives written in its
+// outputs' columns (live columns of the same room); ct_live_calc_free.
+// The samples are to be given in order, each once: what the calculation
+// remembers is the run so far.
+EMSCRIPTEN_KEEPALIVE int ct_live_calc_new(int which, double rate, double f0) {
+    const comtrader::Entry* e = calcAt(which);
+    if (e == nullptr || !(rate > 0)) return -1;
+    try {
+        std::unique_ptr<comtrader::Calc> run = e->make();
+        run->start(setupOf(rate, f0));
+        for (std::size_t i = 0; i < going().size(); ++i)
+            if (!going()[i]) { going()[i] = std::move(run); return static_cast<int>(i); }
+        going().push_back(std::move(run));
+        return static_cast<int>(going().size()) - 1;
+    } catch (const std::exception& ex) {
+        lastError() = ex.what();
+        return -1;
+    }
+}
+EMSCRIPTEN_KEEPALIVE void ct_live_calc_step(int handle, const int* inputs, int n_in, const int* outputs, int n_out, int from, int to) {
+    if (handle < 0 || static_cast<std::size_t>(handle) >= going().size() || !going()[static_cast<std::size_t>(handle)]) return;
+    if (inputs == nullptr || outputs == nullptr || n_in < 1 || n_out < 1 || from < 0 || to <= from) return;
+    comtrader::Calc& run = *going()[static_cast<std::size_t>(handle)];
+    std::vector<const double*> in(static_cast<std::size_t>(n_in));
+    std::vector<double*> out(static_cast<std::size_t>(n_out));
+    std::size_t end = static_cast<std::size_t>(to);
+    for (int k = 0; k < n_in; ++k) {
+        const Kept* c = at(inputs[k]);
+        if (c == nullptr || !c->live) return;
+        in[static_cast<std::size_t>(k)] = c->col.values.data();
+        end = std::min(end, c->col.values.size());
+    }
+    for (int k = 0; k < n_out; ++k) {
+        Kept* c = at(outputs[k]);
+        if (c == nullptr || !c->live) return;
+        out[static_cast<std::size_t>(k)] = c->col.values.data();
+        end = std::min(end, c->col.values.size());
+    }
+    std::vector<double> x(in.size()), y(out.size());
+    for (std::size_t i = static_cast<std::size_t>(from); i < end; ++i) {
+        for (std::size_t k = 0; k < in.size(); ++k) x[k] = in[k][i];
+        std::fill(y.begin(), y.end(), comtrader::none);
+        run.step(x.data(), y.data());
+        for (std::size_t k = 0; k < out.size(); ++k) out[k][i] = y[k];
+    }
+}
+EMSCRIPTEN_KEEPALIVE void ct_live_calc_free(int handle) {
+    if (handle >= 0 && static_cast<std::size_t>(handle) < going().size()) going()[static_cast<std::size_t>(handle)].reset();
 }
 
 // ---- the phasor of the cycle of a column that ends before sample `end`

@@ -364,6 +364,23 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       check((await made()) === 'wave wave' && (await L('L.made.size')) === 0, 'and without them, the page as it was');
       await until('comtraderViewer.S.panels[1].hi > 0', 2000);      // (drawn again)
 
+      // a calculation the page was built with (calcs/unbalance.cpp): a box by its
+      // name, its output under the voltages and under the currents as the run goes
+      const boxes = await b.json('Array.from(document.querySelectorAll("#calc-boxes input")).map((i) => i.value)');
+      check(boxes.indexOf('unbalance') >= 0, 'the calculations the page was built with have their boxes: ' + boxes.join(', '));
+      await b.eval('document.querySelector("#calc-boxes input[value=unbalance]").click()');
+      check((await made()) === 'wave calc unbalance wave calc unbalance' && (await L('S.calcs.has("unbalance")')), 'unbalance: a panel under the voltages and one under the currents');
+      await b.eval('document.getElementById("c-table").click()');
+      await wait(400);
+      const ub = await L('(() => { const p = S.panels.find((x) => x.made === "calc unbalance" && x.title === "%"), t = p && p.traces[0]; let cell = ""; for (const r of document.querySelectorAll("#readout tbody tr")) if (/^BUS1\\.v unbalance/.test(r.children[0].textContent.trim())) cell = r.children[6].textContent; return t ? { ch: t.ch + t.tag, v: t.col.data[t.col.size - 1], size: t.col.size, held: L.size, cell, head: Array.from(document.querySelectorAll("#readout th")).map((c) => c.textContent)[6] } : null; })()');
+      check(ub && ub.ch === 'BUS1.v unbalance' && ub.size === ub.held && (ub.v < 1e-6 || (ub.v > 0 && ub.v < 17.7)) && ub.cell !== '' && ub.head === 'Last cycle',
+            'its output, up to the last frame, and in the table: ' + (ub ? ub.ch + ' ' + ub.v.toPrecision(3) + ' %, "' + ub.cell + '" under ' + ub.head : 'no panel'));
+      await shot('live-calc');
+      await b.eval('document.getElementById("c-table").click()');
+      await b.eval('comtraderViewer.setCalc("unbalance", false)');
+      check((await made()) === 'wave wave' && (await L('L.calcs.size')) === 0, 'and without it, the page as it was');
+      await until('comtraderViewer.S.panels[1].hi > 0', 2000);      // (drawn again)
+
       // the phasors of the last cycle, in the table, as the run goes: the engine's,
       // the angles from the first voltage (phases b and c: the fault is on a)
       await b.eval('document.getElementById("c-table").click()');
@@ -372,7 +389,7 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       check(ph.ref === 'bench.BUS1.a.v' && Math.abs(ph.vb.rms - 187794 / Math.SQRT2) < 1e-4 * 187794 && Math.abs(ph.vb.angle + 120) < 0.05 && Math.abs(ph.vc.angle - 120) < 0.05,
             'the voltages: ' + (ph.vb.rms / 1e3).toFixed(2) + ' kV, b at ' + ph.vb.angle.toFixed(1) + '\u00b0 and c at ' + ph.vc.angle.toFixed(1) + '\u00b0 from ' + ph.ref);
       check(ph.t > 1.95 || (Math.abs(ph.ib.rms - 600 / Math.SQRT2) < 1e-3 * 600 && Math.abs(ph.ib.angle + 120 + 0.35 * 180 / Math.PI) < 0.05), 'a current: ' + ph.ib.rms.toFixed(1) + ' A at ' + (ph.ib.angle === null ? 'no angle' : ph.ib.angle.toFixed(1) + '\u00b0'));
-      check(ph.head === 'RMS, last cycle' && /angles from BUS1\.a\.v/.test(ph.said) && ph.row[0] === 'BUS1.b.v' && ph.row[6] === '132790' && ph.row[7] === '-120.0\u00b0', 'said in the table: ' + ph.row[0] + ' ' + ph.row[6] + ' ' + ph.row[7] + ' (' + ph.head + '; ' + ph.said + ')');
+      check(ph.head === 'Last cycle' && /angles from BUS1\.a\.v/.test(ph.said) && ph.row[0] === 'BUS1.b.v' && ph.row[6] === '132790' && ph.row[7] === '-120.0\u00b0', 'said in the table: ' + ph.row[0] + ' ' + ph.row[6] + ' ' + ph.row[7] + ' (' + ph.head + '; ' + ph.said + ')');
       await b.eval('document.getElementById("c-table").click()');
 
       // the fault's currents widen their scale at once; it comes back by itself
@@ -417,6 +434,12 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       check(near(mz['BUS1.1.v mag'], 0.85 * kv, 1) && near(mz['BUS1.2.v mag'], 0.15 * kv, 1) && near(mz['BUS1.0.v mag'], 0.15 * kv, 1) && near(Math.abs(mz['BUS1.2.v ang']), 180, 0.01) && near(Math.abs(mz['BUS1.0.v ang']), 180, 0.01) && near(mz['BUS1.1.v ang'], 0, 0.01),
             'and the sequences: ' + [mz['BUS1.1.v mag'], mz['BUS1.2.v mag'], mz['BUS1.0.v mag']].map((v) => (v / 1e3).toFixed(2)).join(', ') + ' kV, the negative at ' + mz['BUS1.2.v ang'].toFixed(1) + '\u00b0');
       await b.eval('comtraderViewer.setMeasured("phasors", false); comtraderViewer.setMeasured("sequences", false)');
+      // and the calculation's output: the negative over the positive, 0.15 / 0.85
+      await b.eval('comtraderViewer.setCalc("unbalance", true)');
+      const uz = await L('(() => { const o = { live: false }; for (const p of S.panels) if (p.made === "calc unbalance") for (const t of p.traces) { const c = t.col, i = Math.round((2.08 - c.start) * c.rate); o[t.ch] = S.ct.samples(c, i, i + 1)[0]; o.live = o.live || !!c.live; } return o; })()');
+      check(!uz.live && near(uz['BUS1.v'], 100 * 0.15 / 0.85, 1e-3) && uz['L1.i'] > 76 && uz['L1.i'] < 77,
+            'frozen, the calculation is done on the record: ' + (uz['BUS1.v'] || 0).toFixed(3) + ' % of the voltages, ' + (uz['L1.i'] || 0).toFixed(1) + ' % of the currents');
+      await b.eval('comtraderViewer.setCalc("unbalance", false)');
       // a cursor in the fault: the phasors of the cycle that ends there
       await b.eval('comtraderViewer.setView(1.9, 2.25)');
       await wait(200);

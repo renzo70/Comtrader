@@ -74,6 +74,7 @@
     autoY: false,
     rms: false,        // under each panel of voltages or currents, the RMS of a cycle
     meas: { phasors: false, sequences: false },   // and the phasors' magnitudes and angles; the sequences'
+    calcs: new Set(),  // and the calculations the page was built with that are asked for, by name
 
     tab: '',           // the page shown: '' all, '=' the figure given (--spec), '+N' a tab made here, else a page's name
     tabShown: new Map(), // tab + record -> what was chosen on it
@@ -286,6 +287,32 @@
       rec.cols.set(key, c);
     }
     return c;
+  }
+  // The columns a calculation of the page's (S.ct.calcs(), calcs/) gives
+  // from channels of a record, one for each of its outputs: made once for a
+  // record; for a run, begun on what it holds and kept up as the frames come
+  // (what the calculation remembers is the run so far).
+  function calcColumns(rec, which, chs) {
+    const calc = S.ct.calcs()[which], src = chs.map((ch) => column(rec, ch)), f0 = rec.f0 > 0 ? rec.f0 : 0;
+    const key = 'calc\n' + calc.name + '\n' + f0 + '\n' + chs.join('\n');
+    const named = (c, k) => Object.assign(c, { channel: key + '\n#' + k, unit: calc.outputs[k].unit });
+    if (rec.live) {
+      const L = S.live;
+      let g = L.calcs.get(key);
+      if (g && g.src.some((c, k) => c !== src[k])) { liveCalcDrop(g); g = null; }
+      if (!g) {
+        g = { which, f0, src, cols: calc.outputs.map((o, k) => named(S.ct.liveColumn(L.cap, src[0].rate, '', ''), k)), handle: S.ct.liveCalc(which, src[0].rate, f0) };
+        L.calcs.set(key, g);
+        liveCalcFill(g, 0, src[0].size);
+      }
+      return g.cols;
+    }
+    let cols = rec.cols.get(key);
+    if (!cols) {
+      cols = S.ct.calc(which, src, f0).map(named);
+      rec.cols.set(key, cols);
+    }
+    return cols;
   }
   // The name of a sequence of three channels: theirs, with 1, 2 or 0 where
   // they differ (BUS1.a.v, BUS1.b.v, BUS1.c.v: BUS1.1.v; VA, VB, VC: V1).
@@ -685,7 +712,8 @@
     // angles; the sequences' of each three-phase set. The same channels, in
     // their colours; the magnitudes from zero, the angles from the first
     // voltage shown of the record (or its first channel).
-    if (S.rms || S.meas.phasors || S.meas.sequences) {
+    const calcsOn = S.ct.calcs().map((c, which) => Object.assign({ which }, c)).filter((c) => S.calcs.has(c.name));
+    if (S.rms || S.meas.phasors || S.meas.sequences || calcsOn.length > 0) {
       const said = S.rmsSaid;
       S.rmsSaid = '';
       const refOf = new Map();
@@ -751,6 +779,32 @@
           panel('seqmag', 'Sequences: magnitude (RMS)', mag, { zero: true });
           panel('seqang', 'Sequences: angle from ' + refOf.get(p.rec).ch, ang, { unit: '°', title: '°', ylim: [-200, 200] });
         }
+        // a calculation of the page's: of each channel when it takes one, of
+        // each three-phase set when it takes three; its outputs, a panel to a unit
+        for (const calc of calcsOn) {
+          const sets = [];      // {rec, chs, label}
+          if (calc.inputs.length === 1) for (const tr of p.traces) sets.push({ rec: tr.rec, chs: [tr.ch], label: tr.ch });
+          else if (calc.inputs.length === 3) {
+            for (const rec of new Set(p.traces.map((tr) => tr.rec))) {
+              for (const set of rec.sets) {
+                if (set.ch.length !== 3 || set.ch.some((ch) => !p.traces.some((tr) => tr.rec === rec && tr.ch === ch))) continue;
+                sets.push({ rec, chs: set.ch, label: seqName(set.ch, '').replace(/([._ -])\1+/g, '$1').replace(/^[._ -]+|[._ -]+$/g, '') || set.ch[0] });
+              }
+            }
+          } else { S.rmsSaid = calc.name + ' takes ' + calc.inputs.length + ' channels: it is asked for on the command line'; continue; }
+          const byUnit = new Map();
+          let slot = 0;
+          for (const g of sets) {
+            let cols = null;
+            try { cols = calcColumns(g.rec, calc.which, g.chs); } catch (e) { S.rmsSaid = calc.name + ': ' + e.message; continue; }
+            calc.outputs.forEach((o, k) => {
+              if (!byUnit.has(o.unit)) byUnit.set(o.unit, []);
+              const tag = ' ' + (calc.outputs.length === 1 ? calc.name : o.name);
+              byUnit.get(o.unit).push({ rec: g.rec, ch: g.label, slot: ++slot, name: g.label + tag, col: cols[k], made: 'calc', tag });
+            });
+          }
+          for (const [unit, traces] of byUnit) panel('calc ' + calc.name + (byUnit.size > 1 ? ' ' + unit : ''), calc.name, traces, { unit, title: unit });
+        }
         panels.splice(at + 1, 0, ...under);
       }
       if (S.rmsSaid) status(S.rmsSaid, true); else if (said) status('');
@@ -761,6 +815,7 @@
       for (const p of panels) if (p.made && p.rec.live) for (const tr of p.traces) { used.add(tr.col); if (tr.angCol) used.add(tr.angCol); }
       for (const [ch, d] of Array.from(S.live.rms)) if (!used.has(d)) { S.ct.freeColumn(d); S.live.rms.delete(ch); }
       for (const [key, d] of Array.from(S.live.made)) if (!used.has(d)) { S.ct.freeColumn(d); S.live.made.delete(key); }
+      for (const [key, g] of Array.from(S.live.calcs)) if (!g.cols.some((c) => used.has(c))) { liveCalcDrop(g); S.live.calcs.delete(key); }
     }
     S.panels = panels.filter((p) => p.kind !== 'analog' || p.traces.length > 0);
     const had = S.extent;
@@ -1018,7 +1073,7 @@
         for (const f of [50, 60]) {
           pick.appendChild(h('button', { type: 'button', 'aria-pressed': (S.freq.get(rec.name) || (on ? rec.f0 : 0)) === f ? 'true' : 'false', text: f + ' Hz', onclick: () => {
             S.freq.set(rec.name, f);
-            if (rec.live) { rec.f0 = f; if (S.rms || S.meas.phasors || S.meas.sequences) refreshAll(); else renderSide(); return; }   // (it goes with the stretch when it is frozen)
+            if (rec.live) { rec.f0 = f; if (S.rms || S.meas.phasors || S.meas.sequences || S.calcs.size > 0) refreshAll(); else renderSide(); return; }   // (it goes with the stretch when it is frozen)
             S.ct.forget();
             const view = S.view;
             for (const r of S.records.values()) r.cols.clear();
@@ -1125,7 +1180,7 @@
       h('button', { type: 'button', id: 'b-copy', title: 'The command that measures what cursor A points at', onclick: copyCommand, text: 'Copy the command' }),
       h('button', { type: 'button', title: 'Take the cursors away (Esc)', onclick: () => { S.A = S.B = null; S.phasors = null; updateReadout(); redraw(); }, text: 'Clear cursors' }));
     const table = h('table', {}, caption,
-      h('thead', {}, h('tr', {}, ...['Channel', 'Unit', 'Pointer', 'A', 'B', 'B − A', S.live && S.live.running ? 'RMS, last cycle' : 'RMS, cycle to A', 'Angle'].map((t) => h('th', { scope: 'col', text: t })))));
+      h('thead', {}, h('tr', {}, ...['Channel', 'Unit', 'Pointer', 'A', 'B', 'B − A', S.live && S.live.running ? 'Last cycle' : 'RMS, cycle to A', 'Angle'].map((t) => h('th', { scope: 'col', text: t })))));
     const body = h('tbody');
     for (const p of S.panels) {
       if (p.kind === 'analog') {
@@ -1201,7 +1256,9 @@
         c.td.b.textContent = said(b);
         c.td.d.textContent = said(b - a);
         const ph = S.phasors && (S.phasors.live ? !!c.tr.rec.live : S.phasors.t === S.A) && !c.tr.made ? S.phasors.values.get(c.tr.rec.name + '.' + c.tr.ch) : c.tr.angCol ? seqAt(c.tr) : null;
-        c.td.rms.textContent = ph ? sig(ph.rms) : '';
+        // (a calculation's output, while its run goes: what it gives now)
+        const now = c.tr.made === 'calc' && c.tr.rec.live && S.live && S.live.running && c.tr.col.size > 0 ? c.tr.col.data[c.tr.col.size - 1] : NaN;
+        c.td.rms.textContent = ph ? sig(ph.rms) : sig(now);
         c.td.ang.textContent = ph && ph.angle === ph.angle ? turnOf(ph.angle) : '';
       } else {
         const ev = c.dig.rec.events[c.dig.name];
@@ -1759,7 +1816,7 @@
     updateReadout();
   }
   // A run's columns: its channels', and the RMS columns made of them.
-  const liveCols = (L) => L.cols.concat(Array.from(L.rms.values()), Array.from(L.made.values()));
+  const liveCols = (L) => L.cols.concat(Array.from(L.rms.values()), Array.from(L.made.values()), ...Array.from(L.calcs.values()).map((g) => g.cols));
   // The samples from..to-1 of an RMS column, from its channel's (the engine
   // computes them); its scale grows with them, from zero.
   function liveRmsFill(d, from, to) {
@@ -1788,6 +1845,26 @@
     d.size = to;
     d.start = d.src.start;
     S.ct.sync(d);
+  }
+
+  // The same of a calculation's columns (calcColumns): the samples are given
+  // to it in order, each once; its outputs' scales grow with what it gives.
+  function liveCalcFill(g, from, to) {
+    if (to > from) S.ct.liveCalcStep(g.handle, g.src, g.cols, from, to);
+    for (const d of g.cols) {
+      const v = d.data;
+      let lo = d.lo, hi = d.hi;
+      for (let i = from; i < to; i++) { if (v[i] < lo) lo = v[i]; if (v[i] > hi) hi = v[i]; }
+      d.lo = lo;
+      d.hi = hi;
+      d.size = to;
+      d.start = g.src[0].start;
+      S.ct.sync(d);
+    }
+  }
+  function liveCalcDrop(g) {
+    S.ct.liveCalcFree(g.handle);
+    for (const d of g.cols) S.ct.freeColumn(d);
   }
 
   // ---- the sweep: what a scope does so that the picture stands still.
@@ -1972,6 +2049,8 @@
     L.rms = new Map();     // channel -> the column of its RMS (rmsColumn)
     for (const d of (L.made || new Map()).values()) S.ct.freeColumn(d);
     L.made = new Map();    // what is measured -> its column (madeColumn)
+    for (const g of (L.calcs || new Map()).values()) liveCalcDrop(g);
+    L.calcs = new Map();   // a calculation on channels -> {handle, src, cols} (calcColumns)
     L.cols = names.map((ch, c) => {
       const col = S.ct.liveColumn(L.cap, 1 / L.dt, ch, info.channels[c].unit || '');
       rec.units[ch] = col.unit;
@@ -2051,6 +2130,7 @@
     for (const d of L.rms.values()) liveRmsFill(d, L.size, L.size + n);
     if (L.made.size > 0) S.ct.liveFresh();
     for (const d of L.made.values()) liveMadeFill(d, L.size, L.size + n);
+    for (const g of L.calcs.values()) liveCalcFill(g, L.size, L.size + n);
     L.size += n;
     L.next = b.first + b.n;
     L.rec.t0 = L.first * L.dt;
@@ -2261,6 +2341,8 @@
         L.frozen = '';
       }
       for (const col of liveCols(L)) { col.size = 0; col.lo = Infinity; col.hi = -Infinity; S.ct.sync(col); }
+      // (a calculation begins again with the run: what it remembered was the other's)
+      for (const g of L.calcs.values()) { S.ct.liveCalcFree(g.handle); g.handle = S.ct.liveCalc(g.which, g.src[0].rate, g.f0); }
       L.size = 0;
       L.next = -1;
       L.ended = false;
@@ -2369,7 +2451,7 @@
 
   // ------------------------------------------------------------- start
   // A link can say what to show: ?t0=&t1= the window (or fault=1), a= b= the
-  // cursors, autoy=1, rms=1 phasors=1 seq=1 (what is measured under the voltages and the
+  // cursors, autoy=1, rms=1 phasors=1 seq=1 calc=NAME,... (what is measured under the voltages and the
   // currents), show=REC.CH,... more channels, hide=REC.CH,..., freq=60 for a
   // record that does not say its frequency.
   function applyLink(q) {
@@ -2406,6 +2488,7 @@
     if (q.get('rms') === '1' && !S.rms) { $('c-rms').checked = true; setRms(true); }
     if (q.get('phasors') === '1' && !S.meas.phasors) setMeasured('phasors', true);
     if (q.get('seq') === '1' && !S.meas.sequences) setMeasured('sequences', true);
+    for (const name of (q.get('calc') || '').split(',').filter(Boolean)) if (!S.calcs.has(name)) setCalc(name, true);
     if (num('t0') !== null && num('t1') !== null && S.extent) setView(num('t0'), num('t1'));
     if (q.get('fault') === '1') showFault();
     S.A = num('a') === null ? null : snap(num('a'));
@@ -2435,6 +2518,27 @@
     const view = S.view && S.view.slice();
     refreshAll();
     if (view && !(S.live && S.live.running)) { S.view = view; redraw(); }
+  }
+
+  // A calculation the page was built with (calcs/), drawn under the voltages
+  // and the currents, or not. Each has a box by its name beside the others.
+  function setCalc(name, on) {
+    if (!S.ct.calcs().some((c) => c.name === name)) { status('this page was not built with a calculation named ' + name, true); return; }
+    if (on) S.calcs.add(name); else S.calcs.delete(name);
+    for (const box of document.querySelectorAll('#calc-boxes input')) box.checked = S.calcs.has(box.value);
+    if (!on && S.rmsSaid) { S.rmsSaid = ''; status(''); }
+    const view = S.view && S.view.slice();
+    refreshAll();
+    if (view && !(S.live && S.live.running)) { S.view = view; redraw(); }
+  }
+  function calcBoxes() {
+    const box = $('calc-boxes');
+    box.textContent = '';
+    for (const c of S.ct.calcs()) {
+      const input = h('input', { type: 'checkbox', value: c.name });
+      input.addEventListener('change', (e) => setCalc(c.name, e.target.checked));
+      box.appendChild(h('label', { class: 'check', title: c.about + ' (a calculation this page was built with)' }, input, ' ' + c.name));
+    }
   }
 
   function theme(name) {
@@ -2489,6 +2593,7 @@
     });
     status('starting…');
     S.ct = await Comtrader.create(ComtraderEngine);
+    calcBoxes();
     status('');
     if (embedded.get('embed') === '1') document.body.classList.add('embed');
     const q = embedded;
@@ -2503,6 +2608,6 @@
   // demonstrator's terminal) has it read again with follow(show): the
   // records named in show, or as `comtrader view` chooses.
   const follow = (show) => loadServed({ mode: 'project', show: show || [] });
-  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setRms, setMeasured, setLayout, tabTo, goTo, showSignal, hasSignal, follow };
+  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setRms, setMeasured, setCalc, setLayout, tabTo, goTo, showSignal, hasSignal, follow };
   window.comtraderViewer.ready = boot().catch((e) => { status(e && e.message ? e.message : String(e), true); document.body.dataset.ready = 'failed'; });
 })();

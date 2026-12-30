@@ -8,6 +8,7 @@
 #include "app/CommandArgs.hpp"
 #include "app/Commands.hpp"
 #include "app/FileMode.hpp"
+#include "calc/Calc.hpp"
 #include "io/PowerFactoryReader.hpp"
 #include "io/PscadReader.hpp"
 #include "core/Json.hpp"
@@ -87,6 +88,8 @@ const std::vector<CommandSpec>& catalog() {
          "comtrader stats REC.CH... [--metric ...] [--save]", true},
         {"phasor", "Fundamental phasor (point) or sliding-phasor time series",
          "comtrader phasor REC.CH... [--at t] [--freq f0] [--harmonic h] [--save] | --series [REC.CH...|--abc A,B,C] [--filter cosine|fourier|none] [--stride cyc] [--as P]", true},
+        {"calc", "A calculation this comtrader was built with (calcs/): its outputs at an instant, or kept as signals; its name alone is the command too",
+         "comtrader calc NAME REC.CH,... [--at T | --series [--as P]] [--freq F0] | --list | --check", true},
         {"impedance", "Apparent impedance of a loop (ab, bc, ca, ag, bg, cg), at t or as a series",
          "comtrader impedance --loop ab --v REC.VA,VB,VC --i REC.IA,IB,IC [--k0 MAG,DEG | --z1 MAG,DEG --z0 MAG,DEG] [--parallel IN2 --k0m MAG,DEG | --z0m MAG,DEG] [--mho ANG [--memory TAU]] [--secondary] [--at t] [--filter cosine|fourier|none] [--stride cyc] [--as P]", true},
         {"intervals", "Where a current flows and where not: pole closes and clears, dead times",
@@ -321,6 +324,9 @@ int comtraderMain(int argc, char** argv) {
     if (command == "phasor") {
         return commands::phasor(args);
     }
+    if (command == "calc") {
+        return commands::calc(args);
+    }
     if (command == "note") {
         return commands::note(args);
     }
@@ -368,6 +374,13 @@ int comtraderMain(int argc, char** argv) {
     }
 
     const CommandSpec* spec = findCommand(command);
+    // a calculation's name is its command: comtrader NAME ... is calc NAME ...
+    if (spec == nullptr && comtrader::find(command) != nullptr) {
+        std::vector<char*> as(argv, argv + argc);
+        static char calc_word[] = "calc";
+        as.insert(as.begin() + 1, calc_word);
+        return commands::calc(Args(static_cast<int>(as.size()), as.data()));
+    }
     if (spec == nullptr) {
         return cli::emit(cli::fail("unknown command", command), json_mode);
     }

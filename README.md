@@ -282,6 +282,10 @@ cmake --build build-wasm            # web/dist/comtrader.html, and the demonstra
 cmake --build build                 # the program, with the new page
 ```
 
+The page holds the calculations of `calcs/` as the program does (see
+*Calculations of your own*): give `emcmake cmake` the same `-DCOMTRADER_CALCS`
+if there are more elsewhere.
+
 `ctest` in `build-wasm` checks the engine against the native program, and
 drives the page in a Firefox with no window. `view` serves the page on
 Windows too; `capture` and `view --live` are not on Windows (a live run's
@@ -519,6 +523,70 @@ messages, changes of state and lapses past twice the time allowed to live.
 axes, scales a channel to per unit, sets tick spacing, plots one column
 against another or as a distribution, and marks positions along the x axis.
 [DESIGN.md](DESIGN.md) describes the formats and the conventions.
+
+### Calculations of your own
+
+What Comtrader does not measure, you add: a calculation is a C++ file that
+takes channels and gives signals, a sample at a time. Put it in `calcs/` and
+build; there is no language of expressions to learn, and nothing of the
+viewer or of the commands to touch. `calcs/unbalance.cpp` is a whole one (the
+negative sequence of a three-phase set over its positive, in percent), and
+the one to begin another from:
+
+```cpp
+#include "calc/Calc.hpp"
+
+namespace {
+struct Unbalance : comtrader::Calc {
+    comtrader::Phasor a, b, c;       // what Comtrader measures, for you to use
+
+    comtrader::Info describe() const override {
+        return {"unbalance", "Negative over positive sequence of a three-phase set",
+                {"a", "b", "c"}, {{"ratio", "%"}}};
+    }
+    void start(const comtrader::Setup& s) override { a.start(s); b.start(s); c.start(s); }
+    void step(const double* in, double* out) override {   // one sample in, one out
+        const std::complex<double> A = a.push(in[0]), B = b.push(in[1]), C = c.push(in[2]);
+        const std::complex<double> turn = std::polar(1.0, 2.0 * comtrader::pi / 3.0);
+        const double positive = std::abs(A + turn * B + turn * turn * C);
+        const double negative = std::abs(A + turn * turn * B + turn * C);
+        if (positive > 0.0) out[0] = 100.0 * negative / positive;
+    }
+};
+}
+COMTRADER_CALC(Unbalance)
+```
+
+`Comtrader/calc/Calc.hpp` is the whole interface, and tells the rest. A
+calculation keeps in itself what it must remember from one sample to the
+next; it reads no file and starts no thread.
+
+With the program built (`cmake --build build`, a C++ compiler and nothing
+else), the command line has it, and its name is a command:
+
+```
+comtrader calc --list                               # those this comtrader was built with
+comtrader unbalance r.VA,VB,VC --at 0.15            # its outputs at an instant (--json)
+comtrader unbalance r.VA,VB,VC --series --as UNB    # kept as a signal of the record: table, plot, report
+```
+
+So a calculation is tried on a record, with numbers, before any page is
+made. The build stops if its name is a command's or is not well formed
+(`comtrader calc --check`).
+
+With the page built too (see *The page*), it has a box by the calculation's
+name beside *RMS*, *Phasors* and *Sequences*, which draws its outputs under
+the voltages and the currents, of a record and of a run as it goes: one that
+takes one channel, of each channel shown; one that takes three, of each
+three-phase set. It is the same source built twice, so the page gives what
+the command gives.
+
+Calculations that are not to be in the repository go in a folder of their
+own, given when the build is configured (several folders: `;` between them):
+
+```
+cmake -S . -B build -DCOMTRADER_CALCS=/path/to/my/calcs
+```
 
 ## How accurate
 

@@ -29,6 +29,7 @@ int import(const cli::Args& args);
 int stats(const cli::Args& args);
 int compare(const cli::Args& args);
 int phasor(const cli::Args& args);
+int calc(const cli::Args& args);
 int impedance(const cli::Args& args);
 int locate(const cli::Args& args);
 int intervals(const cli::Args& args);

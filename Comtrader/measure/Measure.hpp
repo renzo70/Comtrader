@@ -2,6 +2,7 @@
 #define COMTRADER_MEASURE_MEASURE_HPP
 
 #include <complex>
+#include <limits>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -90,6 +91,26 @@ struct PhasorSeries {
 PhasorSeries phasorSeries(const std::vector<double>& values, double sample_rate, double f0,
                           double start, std::size_t i0, std::size_t i1,
                           PhasorFilter filter, std::size_t stride);
+
+// The same estimator with its cosine filter, a sample at a time: push()
+// gives the phasor of the cycle that ends at the sample given, as
+// phasorSeries gives it at that sample of a record that begins at time 0
+// (peak, in the f0 frame). Both parts are NaN until it has the samples it
+// needs (phasorHistory), and while one of them is missing.
+class SlidingPhasor {
+public:
+    SlidingPhasor() = default;
+    SlidingPhasor(double sample_rate, double f0) { start(sample_rate, f0); }
+    void start(double sample_rate, double f0);
+    std::complex<double> push(double x);
+
+private:
+    static constexpr double kNaN_ = std::numeric_limits<double>::quiet_NaN();
+    double rate_ = 0.0, f0_ = 0.0, gain_ = 0.0;
+    std::size_t nq_ = 0, history_ = 0, count_ = 0, since_ = 0, at_ = 0, outputs_ = 0;
+    std::vector<double> c_, s_, x_, yc_;
+    std::complex<double> hc_, late_, turn_, leave_, v_;
+};
 
 // The fault inception in one channel: the first sample where x(n) - x(n - one
 // cycle) leaves its pre-fault noise for good ("delta"); or, when the record

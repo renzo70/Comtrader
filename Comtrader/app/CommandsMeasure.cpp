@@ -14,10 +14,12 @@
 #include <string>
 #include <vector>
 
+#include "app/CommandArgs.hpp"
 #include "app/Findings.hpp"
 #include "app/Frequency.hpp"
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
+#include "calc/Calc.hpp"
 #include "measure/Measure.hpp"
 #include "store/Store.hpp"
 
@@ -1058,6 +1060,238 @@ int note(const Args& args) {
         return 0;
     } catch (const std::exception& ex) {
         return cli::emit(cli::fail(ex.what(), "note"), json);
+    }
+}
+
+// ---- calc: a calculation the program was built with (calc/Calc.hpp), over
+// channels of a record: its outputs at an instant, or kept as signals.
+int calc(const Args& args) {
+    const bool json = args.json();
+    auto valid = [](const std::string& s) {
+        if (s.empty() || !(s[0] >= 'a' && s[0] <= 'z')) return false;
+        for (char ch : s)
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_')) return false;
+        return true;
+    };
+    // what is wrong with the calculations built in, one line each
+    auto problems = [&]() {
+        std::vector<std::string> bad;
+        std::string before;
+        for (const comtrader::Entry& e : comtrader::registry()) {
+            const comtrader::Info& i = e.info;
+            if (!valid(i.name)) bad.push_back("'" + i.name + "': a name is lower-case letters, digits and _, a letter first");
+            if (i.name == before) bad.push_back(i.name + ": two calculations of that name");
+            if (cmdargs::of(i.name) != nullptr) bad.push_back(i.name + ": comtrader has a command of that name");
+            if (i.inputs.empty()) bad.push_back(i.name + ": it takes no input");
+            if (i.outputs.empty()) bad.push_back(i.name + ": it gives no output");
+            for (std::size_t k = 0; k < i.outputs.size(); ++k) {
+                if (!valid(i.outputs[k].name)) bad.push_back(i.name + ": output '" + i.outputs[k].name + "': lower-case letters, digits and _");
+                for (std::size_t q = 0; q < k; ++q)
+                    if (i.outputs[q].name == i.outputs[k].name) bad.push_back(i.name + ": two outputs named " + i.outputs[k].name);
+            }
+            before = i.name;
+        }
+        return bad;
+    };
+    if (args.has("--check")) {
+        const std::vector<std::string> bad = problems();
+        if (json) {
+            Json r = Json::object();
+            r.put("ok", bad.empty());
+            r.put("calculations", static_cast<double>(comtrader::registry().size()));
+            r.put("problems", toArray(bad));
+            cli::emit(r, true);
+        } else {
+            for (const std::string& b : bad) std::cerr << "calc: " << b << "\n";
+            if (bad.empty()) {
+                std::cout << "calculations built in:";
+                for (const comtrader::Entry& e : comtrader::registry()) std::cout << " " << e.info.name;
+                std::cout << (comtrader::registry().empty() ? " none\n" : "\n");
+            }
+        }
+        return bad.empty() ? 0 : 1;
+    }
+    if (args.has("--list")) {
+        Json list = Json::array();
+        for (const comtrader::Entry& e : comtrader::registry()) {
+            Json c = Json::object();
+            c.put("name", e.info.name);
+            c.put("about", e.info.about);
+            c.put("inputs", toArray(e.info.inputs));
+            Json outs = Json::array();
+            for (const comtrader::Output& o : e.info.outputs) {
+                Json j = Json::object();
+                j.put("name", o.name);
+                j.put("unit", o.unit);
+                outs.push(j);
+            }
+            c.put("outputs", outs);
+            list.push(c);
+        }
+        if (json) {
+            Json r = Json::object();
+            r.put("ok", true);
+            r.put("calculations", list);
+            return cli::emit(r, true);
+        }
+        if (comtrader::registry().empty()) std::cout << "no calculation was built into this comtrader (calcs/, Comtrader/calc/Calc.hpp)\n";
+        for (const comtrader::Entry& e : comtrader::registry()) {
+            std::cout << e.info.name << " ";
+            for (std::size_t k = 0; k < e.info.inputs.size(); ++k) std::cout << (k ? "," : "") << e.info.inputs[k];
+            std::cout << " -> ";
+            for (std::size_t k = 0; k < e.info.outputs.size(); ++k)
+                std::cout << (k ? ", " : "") << e.info.outputs[k].name << (e.info.outputs[k].unit.empty() ? "" : " (" + e.info.outputs[k].unit + ")");
+            std::cout << "\n    " << e.info.about << "\n";
+        }
+        return 0;
+    }
+
+    std::optional<Project> project = Project::discover();
+    if (!project) return cli::emit(cli::fail("not a comtrader project (run 'comtrader init')", "calc"), json);
+    try {
+        std::vector<std::string> pos = args.positionals({"--at", "--as", "--freq"});
+        if (pos.empty()) return cli::emit(cli::fail("usage: calc NAME REC.CH,... [--at T | --series [--as P]] [--freq F0] | --list", "calc"), json);
+        const std::string name = pos.front();
+        pos.erase(pos.begin());
+        const comtrader::Entry* entry = comtrader::find(name);
+        if (entry == nullptr) {
+            std::string have;
+            for (const comtrader::Entry& e : comtrader::registry()) have += (have.empty() ? "" : ", ") + e.info.name;
+            return cli::emit(cli::fail("no calculation '" + name + "' was built into this comtrader" + (have.empty() ? "" : " (it has: " + have + ")"), "calc"), json);
+        }
+        const comtrader::Info& info = entry->info;
+        const std::vector<std::pair<std::string, std::string>> refs = expandRefs(*project, pos);
+        if (refs.size() != info.inputs.size()) {
+            std::string want;
+            for (const std::string& i : info.inputs) want += (want.empty() ? "" : ",") + i;
+            return cli::emit(cli::fail(name + " takes " + std::to_string(info.inputs.size()) + " channels (" + want + "), and " +
+                                       std::to_string(refs.size()) + " were given", "calc"), json);
+        }
+        const std::string record = refs.front().first;
+        const Json meta = metaFromStore(*project, record);
+        std::vector<store::Column> cols;
+        std::vector<std::string> channels, from;
+        for (const auto& [rec, ch] : refs) {
+            if (rec != record) throw std::runtime_error("the channels of a calculation are of one record: " + qualify(rec, ch) + " is not of " + record);
+            cols.push_back(readColumnProj(*project, record, meta, ch));
+            const store::Column& c = cols.back(), &first = cols.front();
+            if (c.values.size() != first.values.size() || c.sample_rate != first.sample_rate || c.start != first.start)
+                throw std::runtime_error(ch + " and " + refs.front().second + " are not sampled alike: a calculation takes its channels sample for sample");
+            channels.push_back(ch);
+            from.push_back(qualify(rec, ch));
+        }
+        const std::size_t n = cols.front().values.size();
+        const double rate = cols.front().sample_rate, start = cols.front().start;
+        if (n == 0 || !(rate > 0)) throw std::runtime_error("the channels hold no samples");
+
+        // the frequency of the place, when there is one to know
+        comtrader::Setup setup;
+        setup.rate = rate;
+        std::string no_frequency;
+        try {
+            setup.f0 = frequencyFor(args.value("--freq", ""), *project, record, meta, channels).hz;
+            setup.cycle = static_cast<std::size_t>(std::lround(rate / setup.f0));
+        } catch (const std::exception& ex) {
+            if (!args.value("--freq", "").empty()) throw;
+            no_frequency = ex.what();
+        }
+
+        const bool series = args.has("--series");
+        const std::string at = args.value("--at", "");
+        if (series && !at.empty()) throw std::runtime_error("--at gives the outputs at an instant, --series keeps them along the record: one or the other");
+        std::size_t last = n - 1;
+        if (!at.empty()) {
+            char* end = nullptr;
+            const double t = std::strtod(at.c_str(), &end);
+            if (end == at.c_str() || *end != '\0' || !std::isfinite(t)) throw std::runtime_error("--at takes seconds: " + at);
+            const double i = std::round((t - start) * rate);
+            if (i < 0 || i > static_cast<double>(n - 1)) {
+                char b[120];
+                std::snprintf(b, sizeof b, "--at %g s is outside the record: it runs from %g to %g s", t, start, start + static_cast<double>(n - 1) / rate);
+                throw std::runtime_error(b);
+            }
+            last = static_cast<std::size_t>(i);
+        }
+
+        const std::size_t n_out = info.outputs.size();
+        std::vector<std::vector<double>> kept(series ? n_out : 0, std::vector<double>(series ? n : 0));
+        std::vector<double> in(cols.size()), out(n_out);
+        const std::unique_ptr<comtrader::Calc> run = entry->make();
+        run->start(setup);
+        for (std::size_t i = 0; i <= last; ++i) {
+            for (std::size_t k = 0; k < cols.size(); ++k) in[k] = cols[k].values[i];
+            std::fill(out.begin(), out.end(), comtrader::none);
+            run->step(in.data(), out.data());
+            if (series) for (std::size_t k = 0; k < n_out; ++k) kept[k][i] = out[k];
+        }
+
+        Json response = Json::object();
+        response.put("ok", true);
+        response.put("calc", name);
+        response.put("record", record);
+        response.put("inputs", toArray(from));
+        if (setup.f0 > 0) response.put("frequency", setup.f0);
+        std::string given;
+        for (const std::string& ch : channels) given += (given.empty() ? "" : ",") + ch;
+
+        if (!series) {
+            const double t = start + static_cast<double>(last) / rate;
+            response.put("t", t);
+            Json outs = Json::object();
+            for (std::size_t k = 0; k < n_out; ++k) {
+                Json o = Json::object();
+                if (std::isfinite(out[k])) o.put("value", out[k]); else o.put("value", Json());
+                o.put("unit", info.outputs[k].unit);
+                outs.put(info.outputs[k].name, o);
+            }
+            response.put("outputs", outs);
+            if (json) return cli::emit(response, true);
+            std::cout << name << " " << record << "." << given << " at " << fmtMeasure(t) << " s";
+            if (setup.f0 > 0) std::cout << " (f=" << fmtMeasure(setup.f0) << ")";
+            std::cout << "\n";
+            bool any = false;
+            for (std::size_t k = 0; k < n_out; ++k) {
+                any = any || std::isfinite(out[k]);
+                std::cout << "  " << info.outputs[k].name << ": " << (std::isfinite(out[k]) ? fmtMeasure(out[k]) : std::string("none"))
+                          << (std::isfinite(out[k]) && !info.outputs[k].unit.empty() ? " " + info.outputs[k].unit : "") << "\n";
+            }
+            if (!any && !no_frequency.empty()) std::cout << "  (" << no_frequency << ")\n";
+            return 0;
+        }
+
+        // --series: each output a signal of the record, on its channels' samples
+        const std::string prefix = args.value("--as", name);
+        const fs::path record_dir = project->signalsDir() / record;
+        Json meta_out = meta;
+        Json derived = meta_out.contains("derived") ? *meta_out.getValue("derived") : Json::object();
+        std::vector<std::string> names;
+        for (std::size_t k = 0; k < n_out; ++k) {
+            const std::string signal = n_out == 1 ? prefix : prefix + "_" + info.outputs[k].name;
+            derived.put(signal, writeDerivedColumn(record_dir, signal, kept[k], start - recordOffset(*project, record), rate,
+                                                   info.outputs[k].unit, from, "comtrader calc " + name));
+            names.push_back(signal);
+        }
+        meta_out.put("derived", derived);
+        writeFile(record_dir / "meta.json", meta_out.dump());
+        Json& session = project->session();
+        Json selection = session.contains("selection") ? *session.getValue("selection") : Json::object();
+        std::vector<std::string> derived_sel = selection.getStringArray("derived");
+        for (const std::string& signal : names)
+            if (std::find(derived_sel.begin(), derived_sel.end(), qualify(record, signal)) == derived_sel.end()) derived_sel.push_back(qualify(record, signal));
+        selection.put("derived", toArray(derived_sel));
+        session.put("selection", selection);
+        project->appendHistory("calc " + name + " " + record + "." + given + " --series");
+        project->save();
+
+        response.put("points", static_cast<double>(n));
+        response.put("series", toArray(names));
+        if (json) return cli::emit(response, true);
+        std::cout << "calc " << name << " " << record << ": " << n << " points -> ";
+        for (std::size_t k = 0; k < names.size(); ++k) std::cout << (k ? "," : "") << names[k];
+        std::cout << "\n";
+        return 0;
+    } catch (const std::exception& ex) {
+        return cli::emit(cli::fail(ex.what(), "calc"), json);
     }
 }
 

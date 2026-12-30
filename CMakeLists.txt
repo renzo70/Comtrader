@@ -100,8 +100,23 @@ execute_process(COMMAND ${CMAKE_COMMAND} ${VERSION_ARGS})
 add_custom_target(comtrader_version COMMAND ${CMAKE_COMMAND} ${VERSION_ARGS} BYPRODUCTS ${VERSION_GEN}
                   COMMENT "The version and the commit")
 
+# The calculations of whoever builds (Comtrader/calc/Calc.hpp): every .cpp of
+# calcs/, and of the folders given as COMTRADER_CALCS (';' between them),
+# which may be outside the repository. They go into the command line and into
+# the page's engine: one source, built twice.
+set(COMTRADER_CALCS "" CACHE STRING "Folders of more calculations, beside calcs/")
+file(GLOB COMTRADER_CALC_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/calcs/*.cpp)
+foreach(dir ${COMTRADER_CALCS})
+    if(NOT IS_DIRECTORY ${dir})
+        message(FATAL_ERROR "COMTRADER_CALCS: ${dir} is not a folder")
+    endif()
+    file(GLOB more CONFIGURE_DEPENDS ${dir}/*.cpp)
+    list(APPEND COMTRADER_CALC_SOURCES ${more})
+endforeach()
+
 # The commands: what the command line and the web page's engine both hold.
 set(COMTRADER_COMMAND_SOURCES
+        ${COMTRADER_CALC_SOURCES}
         ${VERSION_GEN}
         Comtrader/main.cpp
         Comtrader/app/Project.cpp
@@ -227,6 +242,10 @@ add_executable(comtrader
         Comtrader/app/CommandsCapture.cpp)
 target_link_libraries(comtrader PRIVATE comtrader_lib)
 add_dependencies(comtrader comtrader_version)
+# (a calculation with a name that will not do, or with a command's, stops the build)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_custom_command(TARGET comtrader POST_BUILD COMMAND comtrader calc --check VERBATIM)
+endif()
 
 # The page of `comtrader view` (web/dist/comtrader.html, made by the web
 # build: see comtrader_engine above) goes into the binary when it is there.
@@ -330,6 +349,11 @@ add_executable(test_envelope tests/envelope.cpp)
 target_link_libraries(test_envelope PRIVATE comtrader_lib)
 add_test(NAME envelope COMMAND test_envelope)
 
+# a phasor at every sample, sliding, against the sums over each cycle
+add_executable(test_phasor_sliding tests/phasor_sliding.cpp)
+target_link_libraries(test_phasor_sliding PRIVATE comtrader_lib)
+add_test(NAME phasor_sliding COMMAND test_phasor_sliding)
+
 # 50 or 60 Hz, as the signals show it; and a run that has both
 add_executable(test_frequency tests/frequency.cpp)
 target_link_libraries(test_frequency PRIVATE comtrader_lib)
@@ -420,6 +444,8 @@ if(NOT WIN32)
              $<TARGET_FILE:test_store_writer> plot)
     add_test(NAME two_frequencies COMMAND sh ${CMAKE_SOURCE_DIR}/tests/frequency.sh $<TARGET_FILE:comtrader>
              $<TARGET_FILE:test_frequency>)
+    # a calculation built in (calcs/unbalance.cpp): the command line's side of it
+    add_test(NAME calc COMMAND sh ${CMAKE_SOURCE_DIR}/tests/calc.sh $<TARGET_FILE:comtrader> ${CMAKE_SOURCE_DIR}/examples)
 endif()
 
 # view: what its server hands out and what it refuses (with curl); and a

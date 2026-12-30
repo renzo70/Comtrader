@@ -1421,9 +1421,57 @@ nada de páginas ni de Comtrader.
   Emscripten, compila la página y la sirve. Quien mira abre un navegador y no instala nada;
   lo que mide lo calcula su computador. **Cálculos a medida**: se escriben en C++ y se
   recompila la página en esa máquina (no durante una corrida: compilar ocupa núcleos); no hay
-  lenguaje de expresiones. Falta la interfaz para registrarlos (nombre, entradas, salidas con
-  su unidad y una función que avanza muestra a muestra) sin tocar el visor ni el motor, y que
-  puedan estar en una carpeta fuera del repositorio. **Una máquina limitada** (sin disco para
+  lenguaje de expresiones.
+  **[hecho 2026-12-30]** La interfaz es `Comtrader/calc/Calc.hpp`: un cálculo deriva de
+  `comtrader::Calc`, dice su nombre, sus entradas y sus salidas con unidad (`describe`), y
+  avanza una muestra por llamada (`step`); lo que deba recordar lo guarda en sí mismo, y
+  `start` lo reinicia. Se registra con `COMTRADER_CALC` y se deja en `calcs/` o en una
+  carpeta fuera del repositorio (`-DCOMTRADER_CALCS=...`): CMake compila esos archivos dentro
+  del programa y del motor de la página, sin tocar el visor ni los comandos. Para el autor hay
+  `comtrader::Phasor` (el estimador de `phasor --series`, muestra a muestra:
+  `measure::SlidingPhasor`) y `comtrader::Rms`. En la terminal, `calc --list`, `calc NAME
+  REC.CH,... [--at T | --series [--as P]]`, y el nombre solo también es el comando; así se
+  prueba con g++ y con números antes de compilar la página. `calc --check` corre al terminar
+  de enlazar y detiene la compilación si un nombre choca con un comando o está mal formado.
+  En la página, cada cálculo tiene su casilla (`?calc=NOMBRE`): el de una entrada se aplica a
+  cada canal mostrado y el de tres a cada terna; sus salidas van en un panel por unidad, y en
+  la tabla, que en vivo da su último valor. De una corrida el motor guarda una instancia por
+  cálculo y le da las muestras en orden, una vez cada una (`ct_live_calc_step`); al empezar
+  otra corrida la instancia empieza de nuevo. `calcs/unbalance.cpp` es el ejemplo y la prueba.
+  **Falta**: cálculos con otro número de entradas en la página (hoy solo por la terminal), que
+  pide elegir los canales a mano; comandos libres del usuario (un registro adentro, una
+  respuesta afuera), con el mismo registro; y anotar en lo que produce un cálculo su versión.
+- **[hecho 2026-12-30] Un fasor por muestra sin sumar el ciclo cada vez.** Con todo marcado
+  (RMS, fasores, secuencias y un cálculo: 32 columnas derivadas de 6 canales) la página seguía
+  una corrida a 20 kHz, pero a 50 kHz dibujaba 1,7 cuadros por segundo y a 100 kHz no llegaba
+  al final: cada fasor sumaba su ciclo entero, y el costo crecía con el cuadrado de la
+  frecuencia de muestreo. Ahora, cuando se pide un fasor en cada muestra (`phasorSeries` con
+  paso 1 y `SlidingPhasor`), la salida de los filtros se desliza: la de la muestra `m` es la de
+  `m - 1` girada un paso, más la muestra que entra y menos la que sale. Se rehace con las sumas
+  una vez por ciclo, para que el redondeo no se acumule, y en cada muestra mientras falte
+  alguna del ciclo. `tests/phasor_sliding.cpp` lo compara con las sumas (falla con componente
+  continua, armónicos, corriente que se corta, muestras faltantes, 66,7 muestras por ciclo):
+  coinciden a 1e-13 de la corriente de falla. Con paso mayor que 1 (`phasor --series`, las
+  trazas de un registro) el camino es el de antes.
+  Medido en una máquina virtual de 4 núcleos (Xeon a 2,1 GHz), la página en Chromium sin
+  ventana, corrida de `tests/ring_writer.cpp` con 6 canales y todo marcado:
+
+  | muestreo | tramas | perdidas | cuadros/s | atraso mediano | atraso p99 |
+  |---|---|---|---|---|---|
+  | 4 kHz, 8 s | 32 000 | 0 | 58 | 11 ms | 29 ms |
+  | 20 kHz, 8 s | 160 000 | 0 | 56 | 10 ms | 29 ms |
+  | 50 kHz, 8 s | 400 000 | 0 | 51 | 10 ms | 20 ms |
+  | 100 kHz, 8 s | 800 000 | 0 | 43 | 8 ms | 29 ms |
+  | 100 kHz, 40 s | 4 000 000 | 0 | 55 | 8 ms | 30 ms |
+
+  El atraso es el del cuadro respecto de la última trama recibida, sobre el mejor cuadro de la
+  corrida. En la de 40 s lo retenido llega a su tope (1,17 millones de tramas) y se descarta lo
+  más viejo 17 veces: cada vez un cuadro de unos 60 ms; el motor ocupa 599 MB y no crece. Al
+  terminar la corrida, pasar lo retenido a registro con todo medido toma 2,6 s (800 000
+  tramas), una sola vez. Dibujar un cuadro (14 paneles) toma 0,7 ms. El cálculo de ejemplo
+  avanza 13,7 millones de muestras por segundo en el programa y 9,7 en la página, igual a 4 kHz
+  que a 1 MHz. **Falta**: medirlo en un navegador con ventana y en una máquina de usuario, con
+  más canales, y con CTP como origen en vez del escritor de prueba. **Una máquina limitada** (sin disco para
   Emscripten, o que ni siquiera pueda servir una página) es un caso aparte, por conversar:
   la página se puede compilar en otra parte, porque es un solo archivo.
 - **Las páginas del caso** (2026-12-19): el anillo trae, en el lugar libre de su cabecera (176/180),

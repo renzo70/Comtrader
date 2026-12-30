@@ -184,6 +184,45 @@
       this.m._ct_live_measured(dst.id, what.kind, id(what.a), id(what.b), id(what.c), id(what.ref), f0, from, to);
     }
 
+    // ---- the calculations the page was built with (calcs/, calc/Calc.hpp):
+    // [{name, about, inputs: [name], outputs: [{name, unit}]}].
+    calcs() {
+      if (!this._calcs) this._calcs = JSON.parse(this.m.UTF8ToString(this.m._ct_calcs()));
+      return this._calcs;
+    }
+    _ints(list) {
+      const m = this.m, ptr = m._malloc(4 * Math.max(1, list.length));
+      new Int32Array(m.HEAPU8.buffer, ptr, list.length).set(list);
+      return ptr;
+    }
+    // One of them (its place in calcs()) over a record's columns: a column
+    // for each output, made once.
+    calc(which, inputs, f0) {
+      const m = this.m, n = this.calcs()[which].outputs.length;
+      const ins = this._ints(inputs.map((c) => c.id)), ids = this._ints(new Array(n).fill(-1));
+      const ok = m._ct_calc(which, ins, f0 || 0, ids);
+      const made = Array.from(new Int32Array(m.HEAPU8.buffer, ids, n));
+      m._free(ins);
+      m._free(ids);
+      if (!ok) throw new Error(m.UTF8ToString(m._ct_error()));
+      return made.map((id) => ({ id, record: inputs[0].record, size: m._ct_size(id), rate: m._ct_rate(id), start: m._ct_start(id) }));
+    }
+    // On a run's columns, as they come: liveCalc() begins one (a handle),
+    // liveCalcStep() gives it the samples from..to-1 of its inputs, in order
+    // and each once, and writes its outputs' columns; liveCalcFree().
+    liveCalc(which, rate, f0) {
+      const h = this.m._ct_live_calc_new(which, rate, f0 || 0);
+      if (h < 0) throw new Error('the calculation could not begin');
+      return h;
+    }
+    liveCalcStep(handle, inputs, outputs, from, to) {
+      const m = this.m, ins = this._ints(inputs.map((c) => c.id)), outs = this._ints(outputs.map((c) => c.id));
+      m._ct_live_calc_step(handle, ins, inputs.length, outs, outputs.length, from, to);
+      m._free(ins);
+      m._free(outs);
+    }
+    liveCalcFree(handle) { this.m._ct_live_calc_free(handle); }
+
     // The phasor of the cycle of a column that ends before sample `end`, as
     // `comtrader phasor --at` measures it: {rms, angle} (degrees, as of the
     // cycle's first sample), or null when there is no whole cycle there. Of

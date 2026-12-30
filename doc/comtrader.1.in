@@ -250,6 +250,13 @@ Scalar measurements of analog signals: peaks, RMS and others.
 The fundamental phasor (or a harmonic) at a time, or as a series. With
 \-\-at, it says when the cycle is not one sine.
 .TP
+.B calc
+A calculation this comtrader was built with: a file of calcs/ (or of a
+folder given to CMake as COMTRADER_CALCS) that takes channels and gives
+signals, a sample at a time. Its outputs at a time, or kept as signals of
+the record with \-\-series. \-\-list tells which there are; the name of
+one is a command too.
+.TP
 .B sequence
 Symmetrical components of a three-phase group.
 .TP
