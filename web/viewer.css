@@ -111,23 +111,30 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #main { flex: 1; display: flex; min-height: 0; }
 #side {
   width: 270px; flex: none; overflow-y: auto;
-  background: var(--surface-1); border-right: 1px solid var(--line); padding: 10px 12px;
+  background: var(--surface-1); border-right: 1px solid var(--line); padding: 14px 14px 18px;
 }
 #side { max-width: 46vw; }
 #side:empty { display: none; }
-#side h2 { font-size: 13px; margin: 0 0 2px; overflow-wrap: anywhere; }
+#side h2 { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 2px; overflow-wrap: anywhere; }
 #side h3 {
-  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
-  color: var(--text-secondary); margin: 12px 0 4px;
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--text-secondary); margin: 18px 0 6px;
 }
-#side .rec + .rec { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+#side .rec + .rec { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; }
 #side .facts { margin: 0; color: var(--text-secondary); }
 #side .facts div { overflow-wrap: anywhere; }
-#side .facts h3 { margin: 6px 0 0; text-transform: none; letter-spacing: 0; }
+#side .facts h3 { margin: 10px 0 0; text-transform: none; letter-spacing: 0; }
 #side .facts b { color: var(--text-primary); font-weight: 600; }
-#side .pick { margin-top: 4px; }
-#side .pick button { padding: 1px 8px; margin-right: 4px; }
-#side .pick button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+/* what `analyze` concluded: a card, a row a fact; the first row, the fault, says it larger */
+#side .card { margin-top: 10px; padding: 10px 12px; background: var(--page); border-radius: 8px; }
+#side .card > div { display: grid; grid-template-columns: 54px 1fr; column-gap: 8px; padding: 2px 0; }
+#side .card > div:only-child { display: block; }
+#side .card b { font-weight: 500; }
+#side .card > div:first-child:not(:only-child) { padding-bottom: 6px; align-items: baseline; }
+#side .card > div:first-child:not(:only-child) b { font-size: 14px; font-weight: 650; }
+#side .pick { margin-top: 8px; }
+#side .pick button { padding: 1px 9px; margin-right: 4px; border-radius: 11px; }
+#side .pick button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-ink); }
 #readout[hidden] { display: none; }
 #live { font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
 #live.on::before, #live.frozen::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--accent); }
@@ -135,20 +142,21 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #s-trig { max-width: 15em; }
 #s-win, #s-trig { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--line); padding: 0 6px; }
 #bar [hidden] { display: none; }
-#side details { margin-top: 4px; }
+#side details { margin-top: 8px; }
 #side summary { cursor: pointer; color: var(--text-secondary); }
 #side pre {
   margin: 6px 0 0; padding: 8px; overflow-x: auto; background: var(--page);
   border-radius: 6px; font: 11px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
-#side .chan { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
-#side .chan input { margin: 0; }
+#side .chan { display: flex; align-items: center; gap: 7px; padding: 3px 6px; margin: 0 -6px; border-radius: 6px; }
+#side label.chan:hover { background: var(--hover); }
+#side .chan input { margin: 0; accent-color: var(--accent); }
 #side .chan .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side .chan .unit { color: var(--text-secondary); margin-left: auto; padding-left: 6px; }
 /* "Axes": the channels as a table, a column of boxes for each axis and one for a new axis */
 #side h3.withbtn { display: flex; align-items: center; }
-#side h3 .axes { margin-left: auto; padding: 1px 8px; font: inherit; font-size: 11px; text-transform: none; letter-spacing: 0; }
-#side h3 .axes[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+#side h3 .axes { margin-left: auto; padding: 1px 10px; border-radius: 11px; font: inherit; font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; }
+#side h3 .axes[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-ink); }
 #side .chan .cells { flex: none; display: flex; gap: 3px; margin-left: auto; padding-left: 8px; }
 #side .chan .cells + .unit { flex: none; margin-left: 0; width: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side .chan .cells > * { flex: none; box-sizing: border-box; width: 15px; height: 15px; text-align: center; }
@@ -157,7 +165,7 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #side .chan.heads .cells > * { cursor: default; }
 .axnum { position: absolute; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--page); font-size: 11px; line-height: 16px; text-align: center; pointer-events: none; z-index: 2; }
 #side .key { width: 14px; height: 0; border-top: 2px solid transparent; flex: none; border-radius: 1px; }
-#side .find { width: 100%; margin: 2px 0 4px; padding: 3px 6px; background: var(--page); border: 1px solid var(--line); border-radius: 6px; }
+#side .find { width: 100%; height: 28px; margin: 2px 0 6px; padding: 0 9px; background: var(--page); border: 1px solid var(--line); border-radius: 7px; }
 #side .more { color: var(--text-secondary); padding: 2px 0; }
 
 #stage { flex: 1; display: flex; flex-direction: column; min-width: 0; }

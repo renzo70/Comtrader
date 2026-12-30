@@ -1252,7 +1252,9 @@
     for (const rec of S.records.values()) {
       const box = h('div', { class: 'rec' }, h('h2', { text: rec.name }));
       const facts = h('div', { class: 'facts' });
-      const fact = (label, value) => facts.appendChild(h('div', {}, label + ' ', h('b', { text: value })));
+      // what `analyze` concluded, as a card: a row a fact, its name and what it is
+      let card = facts;
+      const fact = (label, value) => card.appendChild(h('div', {}, h('span', { class: 'k', text: label }), ' ', h('b', { text: value })));
       const head = [];
       if (rec.live) facts.appendChild(h('div', {}, h('b', { text: 'live' }), ': the run as it goes. Freeze it to measure.'));
       if (rec.f0) head.push(plain(rec.f0) + ' Hz');
@@ -1264,8 +1266,9 @@
       if (head.length) facts.appendChild(h('div', { text: head.join(', ') }));
       for (const { a, place } of rec.analyses) {
         if (rec.analyses.length > 1) facts.appendChild(h('h3', { text: place }));
+        card = facts.appendChild(h('div', { class: 'card' }));
         if (!a.found) {
-          facts.appendChild(h('div', { text: 'no fault found' + (a.reason ? ': ' + a.reason : '') }));
+          card.appendChild(h('div', { text: 'no fault found' + (a.reason ? ': ' + a.reason : '') }));
           continue;
         }
         fact('fault', a.fault.type + (a.fault.from ? ' (from the ' + a.fault.from + ')' : ''));

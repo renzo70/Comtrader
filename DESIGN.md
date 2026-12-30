@@ -1125,6 +1125,11 @@ JavaScript, ni bibliotecas de terceros en la página.
   teñidas con el acento cuando están puestas; y a la derecha lo que dicen los cursores y la
   página. Los grupos van separados por una línea corta. Una ficha es la misma casilla de
   antes (`input type=checkbox`, con su foco y su teclado), que no se ve: se ve su nombre.
+- **El panel lateral** (2026-12-30). Segundo cambio del aspecto: más aire (márgenes, filas
+  de canal más altas, con fondo al pasar) y lo que concluyó `analyze` como una tarjeta: un
+  bloque de fondo suave con una fila por hecho (su nombre a la izquierda, lo que es a la
+  derecha); la primera fila, la falla, va más grande. El texto es el mismo de antes, en el
+  mismo orden. `Axes` y los botones de frecuencia son fichas como las de la barra.
 - **Los ejes, armados en la página** (2026-12-30). Quien mira decide qué señales van juntas.
   `Axes`, sobre los canales del panel lateral, hace de la lista una tabla: una fila por
   señal, una columna por eje de su registro (numerados desde arriba; mientras la tabla está
