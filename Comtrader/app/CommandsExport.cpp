@@ -185,6 +185,7 @@ int exportCmd(const Args& args) {
         if (record.empty()) return cli::emit(cli::fail("no active record", "export"), json);
         if (!hasRecord(*project, record)) return cli::emit(cli::fail("record not found: " + record, "export"), json);
         const Json meta = metaFromStore(*project, record);
+        requireOneClock(meta, record, "export");
         const fs::path store_dir = project->signalsDir() / record;
 
         if (const std::string prefix = args.value("--comtrade", ""); !prefix.empty()) {

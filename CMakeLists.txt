@@ -442,6 +442,9 @@ if(NOT WIN32)
     add_executable(test_store_writer tests/store_writer.cpp)
     add_test(NAME ctp_store COMMAND sh ${CMAKE_SOURCE_DIR}/tests/ctp_store.sh $<TARGET_FILE:comtrader>
              $<TARGET_FILE:test_store_writer> plot)
+    # a run solved at two steps: one record with two clocks (DESIGN 21)
+    add_test(NAME clocks COMMAND sh ${CMAKE_SOURCE_DIR}/tests/clocks.sh $<TARGET_FILE:comtrader>
+             $<TARGET_FILE:test_store_writer> plot)
     add_test(NAME two_frequencies COMMAND sh ${CMAKE_SOURCE_DIR}/tests/frequency.sh $<TARGET_FILE:comtrader>
              $<TARGET_FILE:test_frequency>)
     # a calculation built in (calcs/unbalance.cpp): the command line's side of it

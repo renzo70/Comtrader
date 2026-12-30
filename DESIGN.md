@@ -210,6 +210,10 @@ Reglas:
   Auto-detectable desde `ph` + unidades; override manual con `comtrader map`.
 - **Modelo de tiempo** (`time.type`): `uniform` (start/step/samples) · `multirate`
   (`segments:[{start_sample,rate,samples}]`, COMTRADE `nrates>1`) · `explicit` (`file:"time.f64"`).
+- **Varias bases de tiempo** (`clocks`, 2026-12-30, §21): un registro cuyas señales están a
+  pasos distintos sobre el mismo tiempo (una corrida de CTP que resuelve partes del circuito
+  a pasos distintos) lleva `clocks` en vez de `time`, cada señal dice su `clock`, y `version`
+  es 2. Un lector rechaza una versión que no conoce.
 - **Un registro por frecuencia de muestreo** (2026-12-19): `open` de un COMTRADE con `nrates>1`
   hace un registro uniforme de cada tramo: el primero con el alias, los otros `ALIAS~2`,
   `ALIAS~3`... Cada uno es un `.cfg`/`.dat` de una sola frecuencia en su directorio
@@ -2130,3 +2134,245 @@ escribe las tramas byte a byte.
   La pérdida de asociación se cuenta y se avisa, no se marca como binario.
 - **Alinear.** SV y GOOSE de una captura quedan en la misma hora absoluta: `align --by
   abs-time` y `soe` los ordenan juntos.
+
+---
+
+## 21. Propuesta: varias bases de tiempo en un registro (2026-12-30, por conversar)
+
+Era la propuesta para conversarla antes de programar. La etapa 1 (formato y lectura) está
+hecha; 21.11 dice cómo quedó y en qué se aparta de lo propuesto. Lo demás sigue por hacer.
+
+### 21.1 El caso
+
+CTP resuelve partes del circuito con pasos distintos: la red a un paso, un convertidor a otro
+mucho menor. De una corrida salen entonces unos pocos grupos de señales, cada grupo con su
+tasa, todos sobre el mismo reloj. Hoy Comtrader supone una tasa por registro, en disco y en
+vivo:
+
+- `meta.json` dice un `sample_rate` y un `time` (inicio, paso, muestras) para todas las
+  señales crudas del registro. Solo una derivada puede anotar los suyos (`sample_rate`,
+  `start` en su entrada: una serie de fasores sale a otro paso y empieza después).
+- El anillo de una corrida (§14.3) tiene un `dt` en su cabecera para todos sus canales.
+
+Con dos pasos, hoy la corrida tendría que escribir todo al paso menor, repitiendo los valores
+de la parte lenta: gasta lugar, y la señal lenta parece muestreada más fino de lo que fue.
+
+### 21.2 Cómo lo hacen COMTRADE y otros formatos
+
+- **COMTRADE no tiene canales a tasas distintas.** Sus varias tasas (`nrates`, y por cada una
+  `samp, endsamp`) son trechos sucesivos: todos los canales a una tasa hasta una muestra, y
+  desde ahí todos a otra. Cada fila del `.dat` trae todos los canales. Un equipo que registra
+  a dos tasas escribe dos archivos.
+- **Los formatos de medición que sí lo tienen** lo hacen con grupos de canales dentro de un
+  archivo, cada grupo con su tiempo: MDF4 (ASAM, automotriz) y TDMS (National Instruments).
+  Es el mismo caso: pocos grupos, cada uno uniforme.
+- **Sampled Values** da una tasa por flujo (`smpRate` de cada `svID`); §20.3 hace un registro
+  por flujo, y eso se queda: otro equipo, otro reloj.
+
+### 21.3 Tramo y base de tiempo
+
+Son dos cosas, y conviene no mezclarlas:
+
+- **Tramo**: las mismas señales en otro trecho de tiempo, a otra tasa. Es lo que trae COMTRADE
+  con `nrates > 1`. Sigue siendo **otro registro** (`ALIAS~2`, §5.3): si fuera el mismo, `VA`
+  estaría dos veces.
+- **Base de tiempo**: otras señales sobre el mismo tiempo, a otro paso. Es el caso de CTP. Va
+  en **el mismo registro**: una corrida es un caso y un reloj; la estación, la corrida, la
+  alineación (§7) y el historial se dicen una vez, y `r.INV.a.i` y `r.BUS.a.v` se piden igual,
+  sin que quien las pide tenga que saber a qué paso se resolvió cada una.
+
+**El formato es uno para los dos** (decidido 2026-12-30): el nativo de CTP es el nativo de
+Comtrader. Lo que aquí se decide (el nombre del bloque, la versión, qué lleva cada señal) lo
+escribe CTP y lo lee Comtrader, sin capa de por medio; por eso cada punto de 21.9 se decide
+una vez y para los dos, y lo que cambie del formato hay que llevarlo también al escritor de
+CTP. Aquí queda la especificación y `tests/store_writer.cpp` la ejercita.
+
+No se le llama grupo: en `meta.json`, `groups` ya son las ternas (`BUS.v` con a, b, c). Aquí
+se llama `clocks` (decidido 2026-12-30), y `clock` lo que dice cada señal.
+
+### 21.4 El formato
+
+```json
+{
+  "format": "comtrader-meta",
+  "version": 2,
+  "record": "run7",
+  "clocks": {
+    "net":  { "type": "uniform", "start": 0, "step": 5e-5, "samples": 200000 },
+    "fast": { "type": "uniform", "start": 0, "step": 2e-6, "samples": 5000000 }
+  },
+  "duration": 10.0,
+  "analog": {
+    "BUS.a.v": { "file": "BUS.a.v.f64", "dtype": "<f8", "samples": 200000,  "unit": "V", "clock": "net" },
+    "INV.a.i": { "file": "INV.a.i.f64", "dtype": "<f8", "samples": 5000000, "unit": "A", "clock": "fast" }
+  }
+}
+```
+
+- **`clocks`**: nombre → modelo de tiempo, con los mismos campos que hoy tiene `time`
+  (`uniform` con `start`, `step`, `samples`; `explicit` con su `file`, que sería
+  `time.<clock>.f64`). Los nombres los pone quien escribe el registro.
+- **Los pasos de una corrida de CTP** (decidido 2026-12-30): la relación entre ellos es entera
+  (50 µs y 2 µs) y todas las partes empiezan en el mismo instante. Cada muestra de una base
+  lenta coincide entonces con una de la rápida. Es lo que se espera de `clocks` de una corrida;
+  el formato no lo exige (un registro de otro origen puede no cumplirlo), y `info` dice si se
+  cumple.
+- **Cada señal cruda dice su `clock`.** Una derivada dice su `clock` o, como hoy, su propio
+  `sample_rate` y `start` (una serie a su paso no es una base de la corrida).
+- **Muestreadas igual** pasa a tener una definición: dos señales de la misma base van muestra
+  a muestra. Es lo que pide un cálculo (`calc`) y lo que hoy se comprueba comparando tasa,
+  inicio y largo.
+- **Un registro de hoy es un registro de una base**: sigue con `time` y `sample_rate`,
+  `version` 1, y se lee como siempre. Lo escrito hasta ahora no cambia.
+- **Un registro con más de una base** lleva `clocks` y `version` 2, y no lleva `time` ni
+  `sample_rate` del registro: no hay una tasa que decir. `duration` y el inicio son los del
+  conjunto. Hoy ningún lector mira `version`: un programa anterior leería las señales de la
+  segunda base con la tasa de la primera, sin avisar. Lo primero a programar es que el lector
+  rechace una versión que no conoce.
+- **Los archivos de las señales no cambian** (`.f32`/`.f64`, sin cabecera, uno por señal): por
+  eso el cambio cabe en `meta.json`.
+- **Digitales** (`digital.json`): sus transiciones ya están en segundos, no en muestras. No
+  cambian.
+
+### 21.5 Los comandos
+
+Lo que mide ya trabaja por columna: `store::readColumn` da a cada una su tasa y su inicio, y
+ahí se resuelve el `clock`. Lo que sigue es lo que hoy lee la tasa o el tiempo del registro, o
+toma varios canales muestra a muestra. La primera columna dice si se miró el código (sí) o si
+falta mirarlo (no).
+
+| | Comando | Hoy | Con varias bases |
+|---|---|---|---|
+| sí | `store::readColumn` | tasa del registro, o la de la entrada | la de su `clock` |
+| sí | `info`, `status` | una tasa y una duración | las bases, con su paso y sus muestras |
+| no | `channels` | nombre y unidad | también su base |
+| sí | `plot`, `look`, `report` | el trecho del registro sale de `time` | el del conjunto de bases; cada traza ya se dibuja con su tasa |
+| sí | `table` | inicio y fin de `time` | los del conjunto; cada señal se lee en el instante pedido |
+| sí | `soe`, `events`, `timing` | segundos; los decimales salen de la tasa | los de la base más rápida |
+| sí | `export --comtrade`, `--cff` | un `.cfg`/`.dat` | uno por base: `PREFIX.<clock>.cfg`, con la misma hora de inicio |
+| no | `export --csv`, `samples` | una fila por muestra | un archivo por base |
+| sí | `compare` | rechaza tasas distintas | igual; compara base con base |
+| sí | `calc` | rechaza canales no muestreados igual | igual, por base |
+| no | `sequence`, `power`, `impedance`, `locate`, `analyze`, `phasor --abc` | toman V e I muestra a muestra | comprobar la base de cada uno y rechazar la mezcla, diciendo `resample` |
+| no | `stats`, `phasor`, `intervals` | un canal | sin cambio |
+| no | `align`, `window` | un desfase y una ventana, en segundos | sin cambio: valen para todas las bases |
+| sí | `view` (la página) | columnas con su tasa; la cabecera dice una | la cabecera dice las bases; lo demás, por revisar |
+| sí | `lib/Record` (`sampleRate()`) | la del registro | la de la única base; por canal cuando hay más (interfaz por decidir) |
+| no | `capture` | un anillo, un registro | 21.7 |
+
+Los lectores de otros programas (`.pl4`, PSCAD, PowerFactory, CSV, MAT) siguen dando una base.
+
+### 21.6 Mezclar bases
+
+Aparece en la frontera entre las partes: una potencia con la tensión del lado lento y la
+corriente del lado rápido. No se hace solo: llevar una señal a la rejilla de otra cambia el
+resultado según cómo se haga, y eso lo decide quien mide.
+
+- `resample REC.CH --to CLOCK [--hold | --linear] [--as NAME]`: una derivada en la base de
+  destino, con su procedencia. Es el `resample` que §7 y §19 ya anotaban como fase futura.
+- **De lenta a rápida**, con pasos en relación entera y el mismo inicio: `--hold` retiene el
+  último valor y no inventa nada; es lo que la parte rápida vio de la lenta durante la
+  corrida, y es lo que se hace si no se dice otra cosa. `--linear` interpola, para quien
+  quiera la señal lenta sin escalones.
+- **De rápida a lenta**: la muestra que coincide existe siempre, y tomarla es exacto. Promediar
+  el paso lento es otra medida (quita el rizado del convertidor): se pide aparte. Por
+  conversar, con un caso delante.
+- Si las bases no cumplen la relación entera o el mismo inicio, `resample` lo dice y pide
+  `--linear`.
+- En la página, igual que en la terminal: un cálculo se ofrece sobre canales de una base.
+
+### 21.7 En vivo: un anillo por base
+
+Cada parte del circuito escribe a su paso, sin esperar a las otras: un anillo por base, cada
+uno como el de hoy (§14.3), con su `dt` y sus canales. El formato del anillo es de OpenHIL
+(`hil/ring.h`); lo que sigue es lo que Comtrader necesita leer, y los lugares en la cabecera
+se fijan allá.
+
+- **De la misma corrida**: el mismo `run` y el mismo `epoch_ns`, que la cabecera ya tiene.
+- **El nombre de la base**, en la cabecera: es el `clock` del registro que queda al congelar o
+  capturar.
+- **El origen**: la trama `k` de cada anillo está en `k·dt`, como hoy: todas las partes
+  empiezan en el mismo instante (21.4), así que no hace falta un `t0` por anillo.
+- **Cómo se encuentran**: `openhil.<NAME>` sigue siendo el anillo de la corrida, para que un
+  lector de hoy siga sirviendo, y su cabecera dice cuántas bases hay y sus nombres; los demás
+  serían `openhil.<NAME>.<clock>`. La otra salida, que el lector busque en `/dev/shm` lo que
+  empiece igual y compare `run`, obliga a adivinar. Por decidir con OpenHIL.
+- **El servidor** (`view --live`): `/api/live/info` dice las bases; las tramas, una respuesta
+  por base o una sola con todas, por decidir.
+- **La página**: hoy sigue una corrida con una tasa (`S.live`). Pasa a un registro vivo con
+  varias bases, cada una con lo que retiene; RMS, fasores, secuencias y cálculos, por base.
+  Congelar da un registro con sus `clocks`.
+- **`capture`**: dispara con un canal de una base y toma el mismo trecho de tiempo de todas.
+- **La prueba**: `tests/ring_writer.cpp` escribe dos anillos, a 4 kHz y a 100 kHz.
+
+### 21.8 Lo que no cambia
+
+- Un archivo por señal, sin cabecera; el registro de una base, tal como está.
+- Un registro por tramo de un COMTRADE, y por flujo de Sampled Values.
+- La frecuencia es de cada lugar, no de la base ni del registro.
+- Comtrader lee: no pide a la corrida que escriba a otro paso, ni sabe qué parte del circuito
+  es cada base.
+
+### 21.9 Por decidir
+
+1. ~~El nombre: `clocks`/`clock`, u otro (`rates`, `timebases`).~~ **Decidido 2026-12-30**:
+   `clocks` el bloque del registro y `clock` en cada señal.
+2. ~~Si la relación entre los pasos es siempre entera y los inicios coinciden.~~ **Decidido
+   2026-12-30: sí a las dos** (21.4, 21.6, 21.7).
+3. Los digitales al exportar a COMTRADE: en el par de la base más rápida (su instante se
+   redondea menos), en todos, o donde se diga.
+4. El anillo: los nombres de los anillos y dónde va el de la base en la cabecera (con OpenHIL).
+5. ~~Si CTP escribe el registro con varias bases directamente, o un registro por base que
+   `open` junta.~~ **Decidido 2026-12-30**: el formato nativo de CTP es este mismo, así que CTP
+   escribe un registro con sus `clocks` y Comtrader lo lee tal cual; nada se junta al abrir.
+6. `lib/Record`: cómo da la tasa cuando hay más de una.
+
+### 21.10 Etapas
+
+1. **Formato y lectura.** `clocks` en `meta.json`, el lector rechaza la versión que no conoce,
+   `readColumn`, `info`, `channels`, `status`. Los comandos que toman varios canales muestra a
+   muestra comprueban la base. `tests/store_writer.cpp` escribe un registro con dos bases.
+2. **Figuras y página sobre registros.** `plot`, `look`, `report`, `table`, `view`.
+3. **Salidas y `resample`.** `export` (un par COMTRADE por base, CSV, PKG), `samples`.
+4. **En vivo.** Primero la especificación del anillo, con OpenHIL; luego servidor, página y
+   `capture`, probados con dos anillos del escritor de prueba.
+5. **Biblioteca.** La interfaz de `lib/Record`.
+
+### 21.11 Lo hecho: etapa 1 (2026-12-30)
+
+- **El lector** (`store/Store`): `kMetaVersion` es 2. `store::readMeta` lee `meta.json` y lo
+  pasa por `checkMeta`, que rechaza una versión mayor que la que conoce, un `clock` sin paso o
+  que no es `uniform`, una señal en un `clock` que el registro no tiene, y una señal con
+  archivo que no dice su `clock` cuando hay más de uno. `open` de un store que no pasa no deja
+  nada en el proyecto. Todos los comandos leen por ahí (`metaFromStore`).
+- **`readColumn`** da a cada señal el inicio y la tasa de su `clock`. `store::clocksOf` y
+  `clockOf` son lo que usan los demás. La tasa de un paso escrito como `1e-05` se da como
+  100 000 Hz y no como 99999.99999999999.
+- **`open`, `info`, `channels`**: `open` dice las bases (`2 clocks: net 2001 samples @ 10000
+  Hz, fast 20001 samples @ 100000 Hz`); `info` las lista con sus canales y dice si los pasos
+  están en relación entera desde un mismo inicio (`clocks`, `clocks_aligned` en `--json`), y no
+  da `sample_rate` ni `samples` del registro cuando hay más de una; `channels` pone la base de
+  cada canal. `status` no dice tasas: no cambió.
+- **Lo que mide cada canal en un instante sirve entre bases**, y no hubo que tocarlo: `phasor`,
+  `sequence`, `power`, `locate`, `stats`, `intervals`, `table`. Cada fasor sale de su columna,
+  en el tiempo del proyecto. La tabla de 21.5 decía que había que rechazarlos; no es así.
+- **Lo que toma los canales muestra a muestra rechaza dos bases** y las nombra (`P.a.v (clock
+  net, 10000 Hz) and INV.a.i (clock fast, 100000 Hz) are not sampled alike`): `calc` y
+  `analyze` ya lo comprobaban; `impedance` y `phasor --series --abc` no, y combinaban los
+  fasores por su índice. Con una tasa por registro no se notaba; con dos, `impedance` daba
+  393 Ω donde eran 188 Ω, sin avisar. Ahora comprueban (`requireAlike`), también entre
+  registros alineados.
+- **Lo que se guarda queda en la base de lo que lo produjo**: las series de `phasor` y `calc`
+  llevan su tasa e inicio, como antes; `import` toma el `clock` de sus `--from`, y lo rechaza
+  si son de dos.
+- **`export`** rechaza un registro de varias bases y lo dice, hasta la etapa 3: antes de esto
+  escribía un CSV con solo la cabecera.
+- **Figuras y página** (etapa 2): `plot`, `look`, `report` y la página ya dibujan las dos bases
+  sobre un tiempo, porque cada traza lleva su tasa; falta lo de 21.5 (el trecho del registro,
+  la cabecera de la página) y revisarlos uno por uno.
+- **Las pruebas**: `tests/store_writer.cpp` escribe `multi.store` (la red a 10 kHz y las
+  corrientes de un convertidor a 100 kHz, con rizado de 5 kHz); `tests/clocks.sh` lo abre, mide
+  en cada base y entre bases, comprueba los rechazos, los registros que no se leen, y que un
+  registro de una base se lee igual escrito con `time` (versión 1) o con un `clock` (versión 2).
+- **Para CTP**: escribir `clocks` y `clock` como en 21.4, con `version` 2 cuando hay más de
+  una base; y, si CTP lee registros, rechazar una versión que no conoce.

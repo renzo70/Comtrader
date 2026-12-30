@@ -1,6 +1,7 @@
 #ifndef COMTRADER_STORE_STORE_HPP
 #define COMTRADER_STORE_STORE_HPP
 
+#include <cmath>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -28,6 +29,45 @@ struct Column {
     double start = 0.0;    // project time of sample 0
     std::string unit;
 };
+
+// The version of the record's format (meta.json's "version") this program
+// reads: 1, a record on one time base; 2, one that may say several
+// ("clocks", DESIGN 21).
+inline constexpr int kMetaVersion = 2;
+
+// A time base of a record: the signals on it have their sample k at
+// start + k step, in the record's own time.
+struct Clock {
+    std::string name;      // "" for the one of a record that names none
+    double start = 0.0;
+    double step = 0.0;     // s; 0 when the record does not say it
+    double samples = 0.0;
+    // (a whole number of Hz when the step, as written, is not told from one: 1e-5 s is 100 kHz)
+    double rate() const {
+        if (!(step > 0.0)) return 0.0;
+        const double r = 1.0 / step, whole = std::round(r);
+        return whole > 0.0 && std::abs(r - whole) < 1e-9 * r ? whole : r;
+    }
+    double end() const { return start + (samples > 1.0 ? samples - 1.0 : 0.0) * step; }
+};
+
+// A record's time bases: those of its "clocks", the longest step first; or
+// the one its "time" (and "sample_rate") tell, without a name.
+std::vector<Clock> clocksOf(const Json& meta);
+
+// The name of the clock a channel (analog or derived) is on: what its entry
+// says, or the record's only one. "" for a record that names no clocks, and
+// for a derived signal that carries a time base of its own.
+std::string clockOf(const Json& meta, const std::string& channel);
+
+// Refuses (throws) a meta.json this program is not to read: of a version
+// newer than kMetaVersion, or with clocks that do not hold together (one
+// with no step, a signal on a clock the record does not have, a signal of a
+// record of several that says none). `what` names the record in the message.
+void checkMeta(const Json& meta, const std::string& what);
+
+// meta.json of a record's directory, read and checked.
+Json readMeta(const fs::path& record_dir);
 
 // Read a materialized analog or derived channel from the store. Throws if the
 // channel has not been materialized (no .f32/.f64 column on disk). A name

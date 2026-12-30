@@ -127,7 +127,7 @@ int select(const Args& args) {
         }
 
         const fs::path record_dir = project->signalsDir() / record;
-        Json meta = Json::parseObject(readFile(record_dir / "meta.json"));
+        Json meta = store::readMeta(record_dir);
 
         // Validate requested channels against the catalog.
         const Json* meta_analog = meta.getValue("analog");

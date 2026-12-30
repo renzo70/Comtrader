@@ -14,6 +14,11 @@
 // Each channel says its names in an ATP .pl4 (the node PA; the branch from
 // PA to QA). DIR/twin.store: the same voltages and currents, named as the
 // .pl4's reader names them (V_PA, I_PA_QA): what compare pairs the run with.
+// DIR/multi.store: a run whose parts were solved at two steps (DESIGN 21),
+// in one record with two clocks: the bus P and the line L1 as above, on the
+// clock "net" (10 kHz), and a converter's currents INV.a.i, INV.b.i, INV.c.i
+// (the group INV.i: 200 A peak with 20 A of ripple at 5 kHz) on the clock
+// "fast" (100 kHz), from the same start.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -94,6 +99,52 @@ int main(int argc, char** argv) {
         << "  },\n"
         << "  \"pages\": [\n    {\"name\": \"Fault\", \"show\": [\"L1.i\", \"P.b.v\", \"BRK.b.closed\"]},\n"
         << "    {\"name\": \"Control\", \"show\": [\"ctl.p\", \"not.there\"]}\n  ]\n}\n";
+    // the run of two steps: what the net's clock holds is the run above, copied
+    const std::filesystem::path multi = std::filesystem::path(argv[1]) / "multi.store";
+    std::filesystem::create_directories(multi);
+    for (const auto& e : std::filesystem::directory_iterator(dir))
+        if (e.path().extension() == ".f64" || e.path().filename() == "digital.json")
+            std::filesystem::copy_file(e.path(), multi / e.path().filename(), std::filesystem::copy_options::overwrite_existing);
+    std::string net = analog, fast;
+    for (std::size_t at = 0; (at = net.find("\"unit\":", at)) != std::string::npos; at += 20) net.insert(at, "\"clock\": \"net\", ");
+    const double dtf = 1e-5;
+    const int nf = 20001;
+    for (int p = 0; p < 3; ++p) {
+        std::vector<double> i(nf);
+        for (int k = 0; k < nf; ++k) {
+            const double t = k * dtf, a = w * t - p * 2 * pi / 3;
+            i[k] = 200.0 * std::cos(a - 0.5) + 20.0 * std::cos(2 * pi * 5000.0 * t + p);
+        }
+        const std::string name = std::string("INV.") + ph[p] + ".i";
+        std::ofstream f(multi / (name + ".f64"), std::ios::binary);
+        f.write(reinterpret_cast<const char*>(i.data()), static_cast<std::streamsize>(i.size() * sizeof(double)));
+        double mx = i[0], mn = i[0], sum = 0, sq = 0;
+        for (const double x : i) {
+            mx = std::max(mx, x);
+            mn = std::min(mn, x);
+            sum += x;
+            sq += x * x;
+        }
+        char stats[200];
+        std::snprintf(stats, sizeof stats, "{\"abs_max\": %.9g, \"rms\": %.9g, \"max\": %.9g, \"min\": %.9g, \"mean\": %.9g}",
+                      std::max(mx, -mn), std::sqrt(sq / i.size()), mx, mn, sum / i.size());
+        fast += ",\n    \"" + name + "\": {\"file\": \"" + name + ".f64\", \"dtype\": \"<f8\", \"samples\": " + std::to_string(nf) +
+                ", \"clock\": \"fast\", \"unit\": \"A\", \"kind\": \"branch_current\", \"stats\": " + stats + "}";
+    }
+    std::ofstream(multi / "meta.json")
+        << "{\n  \"format\": \"comtrader-meta\",\n  \"version\": 2,\n  \"record\": \"multi\",\n"
+        << "  \"source\": {\"format\": \"ctp\"},\n  \"line_frequency\": 50,\n"
+        << "  \"clocks\": {\n"
+        << "    \"net\": {\"type\": \"uniform\", \"unit\": \"s\", \"start\": 0, \"step\": " << dt << ", \"samples\": " << n << "},\n"
+        << "    \"fast\": {\"type\": \"uniform\", \"unit\": \"s\", \"start\": 0, \"step\": " << dtf << ", \"samples\": " << nf << "}\n  },\n"
+        << "  \"duration\": " << (n - 1) * dt << ",\n"
+        << "  \"analog\": {\n" << net << fast << "\n  },\n"
+        << "  \"digital\": {\"channels\": {\"BRK.b.closed\": {\"initial\": 1, \"transitions\": 1}}},\n"
+        << "  \"groups\": {\n"
+        << "    \"P.v\": {\"of\": \"bus\", \"set\": \"ac3\", \"channels\": {\"a\": \"P.a.v\", \"b\": \"P.b.v\", \"c\": \"P.c.v\"}},\n"
+        << "    \"L1.i\": {\"of\": \"element\", \"set\": \"ac3\", \"channels\": {\"a\": \"L1.a.i\", \"b\": \"L1.b.i\", \"c\": \"L1.c.i\"}},\n"
+        << "    \"INV.i\": {\"of\": \"element\", \"set\": \"ac3\", \"channels\": {\"a\": \"INV.a.i\", \"b\": \"INV.b.i\", \"c\": \"INV.c.i\"}}\n"
+        << "  }\n}\n";
     std::ofstream(twin / "meta.json")
         << "{\n  \"format\": \"comtrader-meta\",\n  \"version\": 1,\n  \"record\": \"twin\",\n"
         << "  \"source\": {\"format\": \"pl4\"},\n"

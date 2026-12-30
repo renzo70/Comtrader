@@ -247,7 +247,7 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
     // ---- their samples, on one time base, in the window
     std::array<store::Column, 6> col;
     double fs = 0.0, start = 0.0;
-    std::size_t n = static_cast<std::size_t>(-1);
+    std::size_t n = static_cast<std::size_t>(-1), first = 0;
     for (std::size_t k = 0; k < 6; ++k) {
         const std::string& name = k < 3 ? vch[k] : ich[k - 3];
         if (name.empty()) continue;
@@ -255,8 +255,9 @@ Result analyzeRecord(std::optional<Project>& project, const Args& args, const st
         if (fs == 0.0) {
             fs = col[k].sample_rate;
             start = col[k].start;
-        } else if (std::abs(col[k].sample_rate - fs) > 1e-9 * fs || std::abs(col[k].start - start) > 0.5 / fs) {
-            throw std::runtime_error("the channels are not on one time base (" + name + ")");
+            first = k;
+        } else {
+            requireAlike(meta, first < 3 ? vch[first] : ich[first - 3], col[first], meta, name, col[k], "analyze");
         }
         n = std::min(n, col[k].values.size());
     }

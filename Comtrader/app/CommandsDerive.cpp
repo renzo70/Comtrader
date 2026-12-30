@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include <set>
+
 #include "app/Helpers.hpp"
 #include "app/Project.hpp"
 #include "store/Store.hpp"
@@ -154,13 +156,29 @@ int import(const Args& args) {
         const ColumnStats st = statColumn(dest, f64);
 
         // Build the derived entry in meta.json.
-        Json meta = Json::parseObject(readFile(record_dir / "meta.json"));
+        Json meta = store::readMeta(record_dir);
         Json derived = meta.contains("derived") ? *meta.getValue("derived") : Json::object();
+        // of a record of several time bases: the clock of the signals it was
+        // made from, or the only one that has as many samples as the file
+        std::string clock;
+        if (meta.contains("clocks")) {
+            std::set<std::string> of;
+            for (const std::string& ch : splitCsv(args.value("--from", "")))
+                if (const std::string c = store::clockOf(meta, ch); !c.empty()) of.insert(c);
+            if (of.empty())
+                for (const store::Clock& c : store::clocksOf(meta))
+                    if (c.samples == static_cast<double>(st.samples)) of.insert(c.name);
+            if (of.size() != 1)
+                throw std::runtime_error(name + ": the record has several clocks, and --from does not tell one for it (its "
+                                         "channels are of " + std::to_string(of.size()) + ")");
+            clock = *of.begin();
+        }
         Json entry = Json::object();
         entry.put("file", file_name);
         entry.put("dtype", f64 ? "<f8" : "<f4");
         entry.put("samples", static_cast<double>(st.samples));
         entry.put("unit", args.value("--unit", ""));
+        if (!clock.empty()) entry.put("clock", clock);
         const std::string expr = args.value("--expr", "");
         if (!expr.empty()) entry.put("expr", expr);
         const std::vector<std::string> from = splitCsv(args.value("--from", ""));

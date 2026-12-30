@@ -170,6 +170,8 @@ int runPhasorSeries(const Args& args, Project& project) {
         measure::PhasorSeries ps;
         std::string unit;
         std::string record;
+        std::string channel;
+        store::Column base;
     };
     auto computeFor = [&](const std::string& ref, double& f0_out) -> Series {
         const ChannelRef cr = parseRef(project, ref);
@@ -187,6 +189,9 @@ int runPhasorSeries(const Args& args, Project& project) {
         s.ps = measure::phasorSeries(col.values, col.sample_rate, f0, col.start, i0, i1, filter, stride);
         s.unit = col.unit;
         s.record = cr.record;
+        s.channel = cr.channel;
+        s.base.sample_rate = col.sample_rate;     // (its time base, without its samples)
+        s.base.start = col.start;
         return s;
     };
 
@@ -220,6 +225,10 @@ int runPhasorSeries(const Args& args, Project& project) {
             const Series A = computeFor(refs[0], f0);
             const Series B = computeFor(refs[1], f0b);
             const Series C = computeFor(refs[2], f0c);
+            // the three are added phasor for phasor: theirs must be at the same instants
+            for (const Series* other : {&B, &C})
+                requireAlike(metaFromStore(project, A.record), A.channel, A.base, metaFromStore(project, other->record),
+                             other->channel, other->base, "the sequences' series");
             const std::size_t n =
                 std::min({A.ps.re.size(), B.ps.re.size(), C.ps.re.size()});
             if (n == 0) {
@@ -722,6 +731,8 @@ int impedance(const Args& args) {
         std::vector<double> times;
         double dt = 0.0;
         std::vector<std::string> from;
+        std::string first_name;
+        store::Column first_base;           // the time base of the first of the six
         double vratio = 1.0, iratio = 1.0;  // primary/secondary of the channels
         for (int k = 0; k < 6; ++k) {
             const ChannelRef cr = parseRef(*project, k < 3 ? vrefs[k] : irefs[k - 3]);
@@ -754,6 +765,14 @@ int impedance(const Args& args) {
                 }
             }
             for (std::size_t j = 0; j < ps.re.size(); ++j) ph[k].emplace_back(ps.re[j] * scale, ps.im[j] * scale);
+            // the six are combined phasor for phasor: theirs must be at the same instants
+            if (k == 0) {
+                first_name = cr.channel;
+                first_base.sample_rate = col.sample_rate;
+                first_base.start = col.start;
+            } else {
+                requireAlike(meta, first_name, first_base, meta, cr.channel, col, "an impedance");
+            }
             if (k == 0) {
                 times = ps.t;
                 dt = static_cast<double>(ps.stride) / (static_cast<double>(ps.n_cycle) * f0);

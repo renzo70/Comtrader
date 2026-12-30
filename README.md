@@ -524,6 +524,27 @@ axes, scales a channel to per unit, sets tick spacing, plots one column
 against another or as a distribution, and marks positions along the x axis.
 [DESIGN.md](DESIGN.md) describes the formats and the conventions.
 
+### A record with more than one sampling rate
+
+A simulation that solves the parts of a circuit at different steps writes one
+record, with a clock for each step and each signal on its clock. `open`,
+`info` and `channels` tell the clocks:
+
+```
+comtrader open run.store --as m
+opened m: 10 analog, 1 digital, 2 clocks: net 2001 samples @ 10000 Hz, fast 20001 samples @ 100000 Hz
+```
+
+Every signal is read at its own rate, and all are on the record's one time.
+What measures each channel at an instant (`phasor`, `sequence`, `power`,
+`locate`, `table`) takes channels of different clocks; `plot` and `look` draw
+them together. What takes its channels sample for sample (`impedance`, a
+series of sequences, `analyze`, a calculation) asks for channels of one clock,
+and says which clock each is on when they are not. `export` does not write
+such a record yet. A COMTRADE file with several rates is another thing, the
+same channels at one rate and then at another: it is opened as a record for
+each stretch.
+
 ### Calculations of your own
 
 What Comtrader does not measure, you add: a calculation is a C++ file that

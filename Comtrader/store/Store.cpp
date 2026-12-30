@@ -348,6 +348,85 @@ const Json* columnEntry(const Json& meta, const std::string& channel) {
 }
 }  // namespace
 
+namespace {
+Clock clockFrom(const std::string& name, const Json& c) {
+    Clock k;
+    k.name = name;
+    k.start = c.getDouble("start", 0.0);
+    k.step = c.getDouble("step", 0.0);
+    k.samples = c.getDouble("samples", 0.0);
+    return k;
+}
+}  // namespace
+
+std::vector<Clock> clocksOf(const Json& meta) {
+    std::vector<Clock> out;
+    if (const Json* clocks = meta.getValue("clocks"); clocks != nullptr && clocks->isObject()) {
+        for (const auto& [name, c] : clocks->objectItems()) out.push_back(clockFrom(name, c));
+        std::stable_sort(out.begin(), out.end(), [](const Clock& a, const Clock& b) { return a.step > b.step; });
+        return out;
+    }
+    Clock k;
+    if (const Json* time = meta.getValue("time")) k = clockFrom("", *time);
+    if (const double rate = meta.getDouble("sample_rate", 0.0); rate > 0.0) k.step = 1.0 / rate;
+    if (k.samples == 0.0) k.samples = meta.getDouble("samples", 0.0);
+    out.push_back(k);
+    return out;
+}
+
+std::string clockOf(const Json& meta, const std::string& channel) {
+    const Json* clocks = meta.getValue("clocks");
+    if (clocks == nullptr || !clocks->isObject()) return "";
+    const Json* entry = columnEntry(meta, channel);
+    if (entry == nullptr) return "";
+    if (const std::string said = entry->getString("clock", ""); !said.empty()) return said;
+    if (entry->contains("sample_rate")) return "";      // a derived signal on a base of its own
+    return clocks->objectItems().size() == 1 ? clocks->objectItems().begin()->first : std::string();
+}
+
+void checkMeta(const Json& meta, const std::string& what) {
+    const double version = meta.getDouble("version", 1.0);
+    if (version > kMetaVersion) {
+        std::ostringstream said;
+        said << what << " is written in version " << version << " of the record format, and this comtrader reads up to version "
+             << kMetaVersion << ": a newer comtrader reads it";
+        throw std::runtime_error(said.str());
+    }
+    const Json* clocks = meta.getValue("clocks");
+    if (clocks == nullptr) return;
+    if (!clocks->isObject() || clocks->objectItems().empty())
+        throw std::runtime_error(what + ": its clocks say no time base");
+    for (const auto& [name, c] : clocks->objectItems()) {
+        if (name.empty()) throw std::runtime_error(what + ": a clock without a name");
+        if (const std::string type = c.getString("type", "uniform"); type != "uniform")
+            throw std::runtime_error(what + ": clock " + name + " is " + type + ", and a clock is read when it is uniform (start, step, samples)");
+        if (!(c.getDouble("step", 0.0) > 0.0)) throw std::runtime_error(what + ": clock " + name + " does not say its step");
+    }
+    const bool several = clocks->objectItems().size() > 1;
+    for (const char* kind : {"analog", "derived"}) {
+        const Json* signals = meta.getValue(kind);
+        if (signals == nullptr || !signals->isObject()) continue;
+        for (const auto& [name, entry] : signals->objectItems()) {
+            const std::string said = entry.getString("clock", "");
+            if (!said.empty() && !clocks->contains(said))
+                throw std::runtime_error(what + ": " + name + " is on clock " + said + ", which the record does not have");
+            if (said.empty() && several && !entry.contains("sample_rate") && !entry.getString("file", "").empty())
+                throw std::runtime_error(what + ": " + name + " does not say which of the record's clocks it is on");
+        }
+    }
+}
+
+Json readMeta(const fs::path& record_dir) {
+    const fs::path path = record_dir / "meta.json";
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) throw std::runtime_error("record has no meta.json: " + record_dir.filename().string());
+    std::ostringstream text;
+    text << in.rdbuf();
+    Json meta = Json::parseObject(text.str());
+    checkMeta(meta, record_dir.filename().string());
+    return meta;
+}
+
 std::vector<std::string> sumTerms(const Json& meta, const std::string& channel) {
     if (columnEntry(meta, channel) != nullptr || channel.find('+') == std::string::npos) return {channel};
     std::vector<std::string> terms;
@@ -445,6 +524,18 @@ Column readColumn(const fs::path& record_dir, const Json& meta, const std::strin
         if (col.sample_rate == 0.0) {
             const double step = time->getDouble("step", 0.0);
             col.sample_rate = step > 0 ? 1.0 / step : 0.0;
+        }
+    }
+    // A record of several time bases (DESIGN 21): the signal's own.
+    if (const Json* clocks = meta.getValue("clocks"); clocks != nullptr && clocks->isObject()) {
+        const std::string name = clockOf(meta, channel);
+        if (const Json* c = name.empty() ? nullptr : clocks->getValue(name)) {
+            const Clock k = clockFrom(name, *c);
+            col.start = k.start;
+            col.sample_rate = k.rate();
+        } else if (!entry->contains("sample_rate")) {
+            throw std::runtime_error(channel + (name.empty() ? " does not say which of the record's clocks it is on"
+                                                             : " is on clock " + name + ", which the record does not have"));
         }
     }
     if (entry->contains("sample_rate")) col.sample_rate = entry->getDouble("sample_rate", col.sample_rate);

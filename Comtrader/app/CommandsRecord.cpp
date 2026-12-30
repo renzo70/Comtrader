@@ -153,11 +153,7 @@ std::vector<std::string> digitalIds(const Json& meta) {
 }
 
 Json metaFromStore(const Project& project, const std::string& record) {
-    const fs::path path = project.signalsDir() / record / "meta.json";
-    if (!fs::exists(path)) {
-        throw std::runtime_error("record has no meta.json: " + record);
-    }
-    return Json::parseObject(readFile(path));
+    return store::readMeta(project.signalsDir() / record);
 }
 
 // Resolve a target (record alias or .cfg file) to its meta model.
@@ -208,8 +204,50 @@ Json summary(const Json& meta) {
     if (duration == 0.0 && samples > 0.0 && sample_rate > 0.0) {
         duration = (samples - 1.0) / sample_rate;
     }
-    out.put("sample_rate", sample_rate);
-    out.put("samples", samples);
+    // A record of several time bases (DESIGN 21) has no rate of its own: its
+    // clocks say theirs, and its duration is what they cover together.
+    if (meta.contains("clocks")) {
+        const std::vector<store::Clock> clocks = store::clocksOf(meta);
+        Json list = Json::array();
+        double from = clocks.front().start, to = clocks.front().end(), finest = clocks.front().step;
+        for (const store::Clock& c : clocks) {
+            from = std::min(from, c.start);
+            to = std::max(to, c.end());
+            finest = std::min(finest, c.step);
+        }
+        // whether each step is a whole number of the finest, and all start together
+        bool aligned = true;
+        for (const store::Clock& c : clocks) {
+            const double ratio = c.step / finest;
+            if (std::abs(ratio - std::round(ratio)) > 1e-9 * ratio || std::abs(c.start - from) > 1e-9 * finest) aligned = false;
+            double channels = 0;
+            for (const char* kind : {"analog", "derived"})
+                if (const Json* signals = meta.getValue(kind); signals != nullptr && signals->isObject())
+                    for (const auto& [name, entry] : signals->objectItems()) {
+                        (void)entry;
+                        if (store::clockOf(meta, name) == c.name) ++channels;
+                    }
+            Json j = Json::object();
+            j.put("name", c.name);
+            j.put("start", c.start);
+            j.put("step", c.step);
+            j.put("sample_rate", c.rate());
+            j.put("samples", c.samples);
+            j.put("channels", channels);
+            list.push(j);
+        }
+        out.put("clocks", list);
+        out.put("clocks_aligned", aligned);
+        duration = to - from;
+        if (clocks.size() == 1) {
+            sample_rate = clocks.front().rate();
+            samples = clocks.front().samples;
+        }
+    }
+    if (!meta.contains("clocks") || sample_rate > 0.0) {
+        out.put("sample_rate", sample_rate);
+        out.put("samples", samples);
+    }
     out.put("duration", duration);
     out.put("nominal_frequency", meta.getDouble("line_frequency", 0.0));
     if (const Json* ts = meta.getValue("timestamps")) {
@@ -246,9 +284,22 @@ void printInfo(const Json& s, std::ostream& out) {
         << "revision:          " << s.getString("revision") << '\n'
         << "analog_channels:   " << s.getDouble("analog_channels") << '\n'
         << "digital_channels:  " << s.getDouble("digital_channels") << '\n'
-        << "samples:           " << s.getDouble("samples") << '\n'
-        << "sample_rate:       " << s.getDouble("sample_rate") << '\n'
-        << "duration:          " << s.getDouble("duration") << '\n'
+        ;
+    if (s.contains("sample_rate")) {
+        out << "samples:           " << s.getDouble("samples") << '\n'
+            << "sample_rate:       " << s.getDouble("sample_rate") << '\n';
+    } else if (const Json* clocks = s.getValue("clocks")) {
+        // several time bases: each with its rate, and whether they fall on one another
+        const char* lead = "clocks:            ";
+        for (const Json& c : clocks->arrayItems()) {
+            out << lead << c.getString("name") << ": " << c.getDouble("sample_rate") << " Hz, " << c.getDouble("samples")
+                << " samples, " << c.getDouble("channels") << " channels\n";
+            lead = "                   ";
+        }
+        out << lead << (s.getBool("clocks_aligned", false) ? "their steps in a whole ratio, from one start"
+                                                           : "their steps not in a whole ratio, or not from one start") << '\n';
+    }
+    out << "duration:          " << s.getDouble("duration") << '\n'
         << "nominal_frequency: " << s.getDouble("nominal_frequency") << '\n'
         << "start_time:        " << s.getString("start_time") << '\n'
         << "trigger_time:      " << s.getString("trigger_time") << '\n';
@@ -326,8 +377,14 @@ int open(const Args& args) {
                             : as_alias;
                 const fs::path record_dir = project->signalsDir() / alias;
                 fs::create_directories(record_dir);
+                const bool there = fs::exists(record_dir / "meta.json");
                 adoptStore(file, record_dir);
-                meta = Json::parseObject(readFile(record_dir / "meta.json"));
+                try {
+                    meta = store::readMeta(record_dir);
+                } catch (const std::exception&) {
+                    if (!there) fs::remove_all(record_dir);     // (what was copied is not a record this program reads)
+                    throw;
+                }
                 meta.put("record", alias);
                 entry.put("store", file);
                 opened_path = file;
@@ -535,8 +592,19 @@ int open(const Args& args) {
         for (const Json& rec : opened.arrayItems()) {
             std::cout << "opened " << rec.getString("record") << ": "
                       << rec.getDouble("analog_channels") << " analog, "
-                      << rec.getDouble("digital_channels") << " digital, "
-                      << rec.getDouble("samples") << " samples @ "
+                      << rec.getDouble("digital_channels") << " digital, ";
+            if (const Json* clocks = rec.getValue("clocks"); clocks != nullptr && !rec.contains("sample_rate")) {
+                std::cout << clocks->arrayItems().size() << " clocks";
+                const char* sep = ": ";
+                for (const Json& c : clocks->arrayItems()) {
+                    std::cout << sep << c.getString("name") << " " << c.getDouble("samples") << " samples @ "
+                              << c.getDouble("sample_rate") << " Hz";
+                    sep = ", ";
+                }
+                std::cout << '\n';
+                continue;
+            }
+            std::cout << rec.getDouble("samples") << " samples @ "
                       << rec.getDouble("sample_rate") << " Hz\n";
         }
         return 0;
@@ -625,6 +693,12 @@ int channels(const Args& args) {
                 Json arr = Json::array();
                 for (const auto& id : analog) arr.push(id);
                 response.put("analog", arr);
+                // of a record of several time bases: the one each channel is on
+                if (meta.contains("clocks")) {
+                    Json on = Json::object();
+                    for (const auto& id : analog) on.put(id, store::clockOf(meta, id));
+                    response.put("clock", on);
+                }
             }
             if (type != "analog") {
                 Json arr = Json::array();
@@ -635,7 +709,12 @@ int channels(const Args& args) {
         }
 
         if (type != "digital") {
-            for (const auto& id : analog) std::cout << "A " << id << '\n';
+            const bool clocks = meta.contains("clocks") && store::clocksOf(meta).size() > 1;
+            for (const auto& id : analog) {
+                std::cout << "A " << id;
+                if (clocks) std::cout << "  [" << store::clockOf(meta, id) << "]";
+                std::cout << '\n';
+            }
         }
         if (type != "analog") {
             for (const auto& id : digital) std::cout << "D " << id << '\n';

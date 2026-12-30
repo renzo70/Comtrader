@@ -66,9 +66,7 @@ inline bool hasRecord(const app::Project& project, const std::string& record) {
 }
 
 inline Json metaFromStore(const app::Project& project, const std::string& record) {
-    const fs::path path = project.signalsDir() / record / "meta.json";
-    if (!fs::exists(path)) throw std::runtime_error("record has no meta.json: " + record);
-    return Json::parseObject(readFile(path));
+    return store::readMeta(project.signalsDir() / record);
 }
 
 // The channels a group of a record stands for, in its order (a CTP run's
@@ -283,6 +281,42 @@ inline store::Column readColumnProj(const app::Project& project, const std::stri
     store::Column col = store::readColumn(project.signalsDir() / record, meta, channel);
     col.start += recordOffset(project, record);
     return col;
+}
+
+// Whether two columns have their samples at the same instants: of a record
+// of several time bases (DESIGN 21), whether they are on one clock.
+inline bool sampledAlike(const store::Column& a, const store::Column& b) {
+    return a.sample_rate > 0 && std::abs(a.sample_rate - b.sample_rate) <= 1e-9 * a.sample_rate &&
+           std::abs(a.start - b.start) <= 0.5 / a.sample_rate;
+}
+// A channel with its time base, for the message that refuses two that are
+// not sampled alike: "INV.a.i (clock fast, 100000 Hz)".
+inline std::string withBase(const Json& meta, const std::string& channel, const store::Column& col) {
+    std::ostringstream out;
+    out << channel << " (";
+    if (const std::string clock = store::clockOf(meta, channel); !clock.empty()) out << "clock " << clock << ", ";
+    out << col.sample_rate << " Hz)";
+    return out.str();
+}
+// Refuses (throws) two channels that are not sampled alike, for `what`,
+// which takes its channels sample for sample.
+inline void requireAlike(const Json& meta_a, const std::string& a, const store::Column& ca, const Json& meta_b,
+                         const std::string& b, const store::Column& cb, const std::string& what) {
+    if (sampledAlike(ca, cb)) return;
+    throw std::runtime_error(withBase(meta_a, a, ca) + " and " + withBase(meta_b, b, cb) + " are not sampled alike: " + what +
+                             " takes its channels from one time base");
+}
+
+// Refuses (throws) a record of several time bases, for a command that still
+// writes or reads a record as one of a single rate.
+inline void requireOneClock(const Json& meta, const std::string& record, const std::string& what) {
+    if (!meta.contains("clocks")) return;
+    const std::vector<store::Clock> clocks = store::clocksOf(meta);
+    if (clocks.size() < 2) return;
+    std::string names;
+    for (const store::Clock& c : clocks) names += (names.empty() ? "" : ", ") + c.name;
+    throw std::runtime_error(record + " has " + std::to_string(clocks.size()) + " clocks (" + names + "), and " + what +
+                             " takes a record of one: it does not write the others yet");
 }
 
 // Names of all registered records.
