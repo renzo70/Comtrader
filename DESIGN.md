@@ -1117,6 +1117,29 @@ JavaScript, ni bibliotecas de terceros en la página.
 - **Registros largos.** Cada canal lleva una pirámide de mínimos y máximos
   (`measure::Envelope`, bloques de 16, 256, ...): dibujar un millón de muestras cuesta lo que
   dibujar el ancho del panel, y la envolvente es exacta (ningún pico se pierde al alejar).
+- **Los ejes, armados en la página** (2026-12-30). Quien mira decide qué señales van juntas.
+  `Axes`, sobre los canales del panel lateral, hace de la lista una tabla: una fila por
+  señal, una columna por eje de su registro (numerados desde arriba; mientras la tabla está
+  abierta, cada eje del gráfico lleva su número en la esquina) y una última, `+`, para un eje
+  nuevo, que va al final. Una casilla marcada dibuja la señal en ese eje (y la muestra si no
+  estaba); desmarcada, la quita de ese eje, y al quitarla del último queda oculta. Una señal
+  puede estar en varios ejes (Renzo, 2026-12-30): en la tabla de valores sigue siendo una
+  fila, y se mide una vez. Se
+  probó antes un número junto a cada canal y arrastrar el nombre sobre el gráfico: se quitó
+  por la tabla, que se ve entera y no pide puntería (Renzo, 2026-12-30). Reglas:
+  - Lo armado es un layout como el de una figura (`axisSet` toma lo que se ve, `axesNow`, y
+    cambia una cosa), guardado en una pestaña propia (`S.mine[k].axes`): el primer cambio
+    hace la pestaña con lo que se muestra, y `All` sigue siendo todo lo que se registró.
+  - Cada señal conserva su color (el de su fase): el `slot` va con ella.
+  - Un eje tiene señales de un registro. Puede tener de dos unidades: el eje las dice.
+  - `Save layout…` descarga lo que se ve como spec de figura (`layoutSpec`): los ejes en su
+    orden, cada señal `REC.CH` con su rótulo y su color de papel, la unidad como la muestra
+    la página (`kV` desde 10 kV, con `scale`), y los digitales en un eje fino. Es el mismo
+    archivo de `plot --spec` y de `view --spec`: no hay formato nuevo, y la página no
+    escribe el proyecto. Soltado en la página, la arma otra vez igual.
+  - **Falta**: los paneles de lo medido (RMS, fasores) no van al spec; el título de un eje no
+    se edita en la página; los ejes no se reordenan (un eje nuevo va al final).
+  `tests/viewer.js` lo comprueba, y dibuja el spec guardado con `plot --spec`.
 - **Un layout: la figura de `plot --spec`** (2026-12-15). `comtrader view --spec FIG.json`
   (o un `.json` soltado en la página) dispone la página como esa figura: sus ejes analógicos son
   los paneles, en su orden, con sus señales, rótulos, colores, ganancias, escalas, límites y

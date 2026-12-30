@@ -287,6 +287,58 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       check(/P\.a\.v@10000x2001/.test(cols) && /INV\.a\.i@100000x20001,INV\.b\.i@100000x20001,INV\.c\.i@100000x20001/.test(cols), 'each trace has the samples of its clock: ' + cols);
       check(await S('S.records.get("m").t0 === 0 && Math.abs(S.records.get("m").t1 - 0.2) < 1e-9'), 'on one time, 0 to 0.2 s');
       await shot('clocks');
+
+      // ---- the axes arranged here: the axes each signal is drawn on, and new ones; saved as a figure's spec
+      const axes = () => S('S.panels.filter(p => p.kind === "analog").map(p => p.traces.map(t => t.ch).join()).join(" | ")');
+      // "Axes", in the side: the channels as a table, a column of boxes for each axis and one for a new axis
+      const row = (ch) => b.json('(() => { const c = Array.from(document.querySelectorAll("#side .chan .cells[data-ch]")).find(x => x.dataset.ch === "' + ch + '"); return c ? Array.from(c.querySelectorAll("input")).map(i => i.checked ? "x" : ".").join("") : "none"; })()');
+      const tick = (ch, k) => b.json('(() => { const c = Array.from(document.querySelectorAll("#side .chan .cells[data-ch]")).find(x => x.dataset.ch === "' + ch + '"); c.querySelectorAll("input")[' + k + '].click(); return 1; })()');
+      check((await row('INV.a.i')) === 'none' && await b.json('document.querySelectorAll("#side label.chan input[type=checkbox]").length > 0'), 'the side as it was, a box a channel, until the axes are asked for');
+      await b.json('(document.querySelector("#side h3 .axes").click(), 1)');
+      const headsNow = await b.json('Array.from(document.querySelectorAll("#side .heads .cells span")).map(x => x.textContent).join(" ")');
+      check(headsNow === '1 2 3 +' && (await row('INV.a.i')) === '..x.' && (await row('P.b.v')) === 'x...' && (await row('ctl.p')) === '....',
+        'Axes: a column for each axis and one for a new axis, a box where each signal is drawn: ' + headsNow + ', INV.a.i ' + await row('INV.a.i'));
+      check((await b.json('(comtraderViewer.drawNow(), Array.from(document.querySelectorAll("#plotwrap .axnum")).map(x => x.textContent).join(" "))')) === '1 2 3', 'and each axis of the plot says its number');
+      await tick('INV.a.i', 1);
+      check((await axes()) === 'P.a.v,P.b.v,P.c.v | L1.a.i,L1.b.i,L1.c.i,INV.a.i | INV.a.i,INV.b.i,INV.c.i' && (await row('INV.a.i')) === '.xx.',
+        'a box put on: the signal on that axis too, a signal may be on several: ' + await axes());
+      const tabsNow = await b.json('Array.from(document.querySelectorAll("#tabs [role=tab]")).map(x => x.textContent + (x.getAttribute("aria-selected") === "true" ? "*" : "")).join(" ")');
+      check(tabsNow === 'All Tab 1*', 'what is arranged is on a tab of its own: ' + tabsNow);
+      check(await S('S.panels.find(p => p.kind === "analog" && p.traces.length === 4).traces[3].slot === 1'), 'the signal keeps its colour, the phase a\'s');
+      // a figure with a signal on two axes is one `plot --spec` draws
+      fs.writeFileSync(path.join(cd, 'two.json'), JSON.stringify(await b.json('comtraderViewer.layoutSpec()')));
+      const two = JSON.parse(execFileSync(ct, ['plot', '--spec', 'two.json', '-o', 'two.svg', '--json'], { cwd: cd }));
+      check(two.ok && two.axes === 4, 'and comtrader plot --spec draws it so: ' + two.axes + ' axes');
+      await tick('INV.a.i', 2);
+      check((await axes()) === 'P.a.v,P.b.v,P.c.v | L1.a.i,L1.b.i,L1.c.i,INV.a.i | INV.b.i,INV.c.i' && (await row('INV.a.i')) === '.x..', 'a box put off: off that axis, and on the other still: ' + await axes());
+      // the last column: a new axis, the last
+      await tick('P.b.v', 3);
+      check((await axes()) === 'P.a.v,P.b.v,P.c.v | L1.a.i,L1.b.i,L1.c.i,INV.a.i | INV.b.i,INV.c.i | P.b.v' && (await row('P.b.v')) === 'x..x.', 'the last column, a new axis: ' + await axes());
+      await tick('P.b.v', 0);
+      check((await axes()) === 'P.a.v,P.c.v | L1.a.i,L1.b.i,L1.c.i,INV.a.i | INV.b.i,INV.c.i | P.b.v' && (await row('P.b.v')) === '...x.' && (await row('P.a.v')) === 'x....', 'and off the first: P.b.v ' + await row('P.b.v'));
+      // a channel not shown is shown by a box of its row, and hidden by its last one
+      await tick('ctl.p', 0);
+      check((await axes()) === 'P.a.v,P.c.v,ctl.p | L1.a.i,L1.b.i,L1.c.i,INV.a.i | INV.b.i,INV.c.i | P.b.v' && (await row('ctl.p')) === 'x....', 'a channel not shown, put on an axis by its box: ' + await axes());
+      await tick('ctl.p', 0);
+      check((await axes()) === 'P.a.v,P.c.v | L1.a.i,L1.b.i,L1.c.i,INV.a.i | INV.b.i,INV.c.i | P.b.v' && (await row('ctl.p')) === '.....' && await S('!S.records.get("m").shownA.has("ctl.p")'), 'and off its last axis, hidden: ' + await row('ctl.p'));
+      await tick('ctl.p', 4);
+      check(/\| ctl\.p$/.test(await axes()) && (await row('ctl.p')) === '....x.', 'a channel on an axis of its own: ' + await axes());
+      // the layout, as a figure's spec
+      const spec = await b.json('comtraderViewer.layoutSpec()');
+      const an = spec.axes.filter((a) => a.type === 'analog'), dg = spec.axes.filter((a) => a.type === 'digital');
+      check(spec.title === 'Tab 1' && an.length === 5 && dg.length === 1 && dg[0].signals[0].ref === 'm.BRK.b.closed', 'the layout as a figure\'s spec: ' + an.length + ' axes of waveforms and the digitals');
+      check(JSON.stringify(an[0]) === JSON.stringify({ type: 'analog', ylabel: 'kV', scale: 0.001, height: 1, signals: [{ ref: 'm.P.a.v', label: 'P.a.v', color: '#c0392b' }, { ref: 'm.P.c.v', label: 'P.c.v', color: '#239b56' }] }),
+        'an axis of it: the signals by record and channel, their colours, the unit as the page shows it: ' + JSON.stringify(an[0]).slice(0, 90));
+      fs.writeFileSync(path.join(cd, 'mine.json'), JSON.stringify(spec));
+      // `comtrader plot --spec` draws it
+      const drawn = JSON.parse(execFileSync(ct, ['plot', '--spec', 'mine.json', '-o', 'mine.svg', '--json'], { cwd: cd }));
+      check(drawn.ok && drawn.axes === 6 && fs.statSync(path.join(cd, 'mine.svg')).size > 1000, 'comtrader plot --spec draws the layout saved: ' + drawn.axes + ' axes');
+      // and the page lays itself out as it again
+      await b.json('(comtraderViewer.tabTo(""), 1)');
+      check((await axes()) === 'P.a.v,P.b.v,P.c.v | L1.a.i,L1.b.i,L1.c.i | INV.a.i,INV.b.i,INV.c.i', 'the first tab lays itself out, as before: ' + await axes());
+      await b.json('(comtraderViewer.setLayout(' + JSON.stringify(spec) + ', ""), 1)');
+      check((await axes()) === 'P.a.v,P.c.v | L1.a.i,L1.b.i,L1.c.i,INV.a.i | INV.b.i,INV.c.i | P.b.v | ctl.p', 'the spec given back lays the page out as it was arranged: ' + await axes());
+      await shot('axes');
       multi.srv.kill();
     }
 

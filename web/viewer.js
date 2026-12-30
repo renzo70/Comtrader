@@ -86,6 +86,8 @@
     tabShown: new Map(), // tab + record -> what was chosen on it
     mine: [],          // the tabs made here: [{id: '+N', name}], in their order; the page's only, never the project's
     nextTab: 1,
+    axesEdit: false,   // the side's channels as the table of the axes ("Axes")
+    axnum: false,
     held: new Map(),   // the scales set by hand: a panel's key -> [lo, hi]
     colors: null,
     geom: null,        // the last layout
@@ -417,7 +419,7 @@
   // each called by its phase, after the signal's label when it has one).
   function layoutRefs(rec, g, list) {
     const ch = layoutChannel(rec, g.ref, list);
-    if (ch !== null) return [{ ch, label: g.label, color: g.color, slot: 0 }];
+    if (ch !== null) return [{ ch, label: g.label, color: g.color, slot: g.slot || 0 }];
     const groups = (rec.meta && rec.meta.groups) || {};
     let name = g.ref;
     if (!groups[name]) {
@@ -465,6 +467,8 @@
   }
   function tabLayout() {
     if (S.tab === '=') return S.spec;
+    const own = S.mine.find((m) => m.id === S.tab);
+    if (own && own.axes) return own.axes;      // arranged here (axisSet)
     const show = S.tab ? pagesOf().get(S.tab) : null;
     if (!show) return null;
     const recs = Array.from(S.records.values()), isDig = (s) => recs.some((r) => r.digital.indexOf(s) >= 0);
@@ -608,6 +612,7 @@
       if (mine) bar.appendChild(h('button', { type: 'button', class: 'tabx', text: '×', title: 'Close the tab', 'aria-label': 'Close ' + text, tabindex: '-1', onclick: () => tabClose(tab) }));
     }
     if (tabs.length) bar.appendChild(h('button', { type: 'button', class: 'tabnew', text: '+', title: 'A new tab, with what is shown: then choose its channels (Channels)', 'aria-label': 'New tab', onclick: tabNew }));
+    if (tabs.length) bar.appendChild(h('button', { type: 'button', class: 'tabsave', text: 'Save layout…', title: 'What is shown, axis by axis, as a figure\'s spec (.json): comtrader plot --spec draws it, and dropped here (or comtrader view --spec) it lays the page out again', onclick: layoutSave }));
     const on = bar.querySelector('[aria-selected="true"]');
     if (on) { on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); if (held) on.focus(); }
   }
@@ -645,6 +650,139 @@
     if (digital && !rec.live) { rec.shownD = d; rec.shownP = legs; }
   }
 
+  // ------------------------------------------------------------- axes arranged here
+  // The page lays its axes out by itself (a three-phase set an axis, the rest
+  // by unit). One may say the axes each signal is drawn on, one or several,
+  // and make new ones: "Axes", over the channels in the side, makes of them a
+  // table with a column for each axis and a box where a signal is drawn (and
+  // a last column for a new axis). What is arranged is a
+  // layout as a figure's, kept on a tab of one's own (the first change makes
+  // one, from what is shown); "Save layout" writes it as a figure's spec,
+  // which `comtrader plot --spec` draws and `comtrader view --spec`, or
+  // dropping it here, lays out again. The project is not written.
+  const axesShown = () => S.panels.filter((p) => p.kind === 'analog' && !p.made);
+  // The numbers of the axes a channel is drawn on (1 the first from the top).
+  function axesOf(rec, ch) {
+    const on = [];
+    axesShown().forEach((p, i) => { if (p.rec === rec && p.traces.some((tr) => tr.ch === ch)) on.push(i + 1); });
+    return on;
+  }
+  // An axis shown, as a layout's: its signals, each with its colour. It is what
+  // a change is made on (axisSet) and what is saved (layoutSpec).
+  function axisFrom(p) {
+    const scale = p.scale || 1;
+    return {
+      title: p.name || '', ylabel: p.ylabel || '', scale, weight: p.weight || 1, ylim: p.ylim || null,
+      signals: p.traces.map((tr) => ({ ref: tr.rec.name + '.' + tr.ch, label: tr.label || '', color: tr.color || '', gain: (tr.k || scale) / scale, slot: tr.slot })),
+    };
+  }
+  const axesNow = () => axesShown().map(axisFrom);
+  // The channel drawn on the axis `n` (its number, from the top) or, with
+  // `on` false, taken off it; n = 0 is a new axis, the last. A signal may be on
+  // several axes; taken off the last one it is on, it is hidden.
+  function axisSet(recName, ch, n, on) {
+    const rec = S.records.get(recName);
+    if (!rec || rec.analog.indexOf(ch) < 0) return false;
+    const shown = axesShown(), axes = axesNow(), ref = rec.name + '.' + ch;
+    if (n !== 0 && (!shown[n - 1] || shown[n - 1].rec !== rec)) {
+      status('an axis holds the signals of one record: ' + ch + ' is of ' + rec.name, true);
+      return false;
+    }
+    const at = (a) => a.signals.findIndex((g) => g.ref === ref);
+    const next = new Set(rec.shownA);            // what the record shows, after
+    if (on === false) {
+      if (n === 0 || at(axes[n - 1]) < 0) return true;
+      axes[n - 1].signals.splice(at(axes[n - 1]), 1);
+      if (!axes.some((a) => at(a) >= 0)) next.delete(ch);
+    } else {
+      if (n > 0 && at(axes[n - 1]) >= 0) return true;
+      // its colour: the one it is drawn with, or its phase's
+      let slot = 0;
+      for (const p of shown) for (const tr of p.traces) if (!slot && tr.rec === rec && tr.ch === ch) slot = tr.slot;
+      for (const set of rec.sets) if (!slot) slot = inSet(set.ch, ch) + 1;
+      const sig = { ref, label: '', color: '', gain: 1, slot };
+      if (n > 0) {
+        // on an axis that says its unit (a figure's "kV"), a signal of another: the axis says the units of both
+        const target = axes[n - 1], first = shown[n - 1].traces[0];
+        if (target.ylabel && first && (rec.units[first.ch] || '') !== (rec.units[ch] || '')) {
+          for (const g of target.signals) g.gain *= target.scale;
+          Object.assign(target, { ylabel: '', scale: 1, ylim: null });
+        }
+        target.signals.push(sig);
+      } else axes.push({ title: '', ylabel: '', scale: 1, weight: 1, ylim: null, signals: [sig] });
+      next.add(ch);
+    }
+    const kept = axes.filter((a) => a.signals.length > 0);
+    let m = S.mine.find((x) => x.id === S.tab);
+    if (!m) {
+      // a tab of one's own, with what is shown: the tab left stays as it was
+      m = { id: '+' + S.nextTab++, name: 'Tab ' + (S.mine.length + 1), axes: kept };
+      S.mine.push(m);
+      for (const r of S.records.values())
+        S.tabShown.set(m.id + '\n' + r.name, { a: r === rec ? next : new Set(r.shownA), d: new Set(r.shownD), p: new Set(r.shownP) });
+      tabTo(m.id);
+      status('arranged on a tab of its own, ' + m.name + ': double click its name to change it');
+      return true;
+    }
+    rec.shownA = next;
+    m.axes = kept;
+    S.layout = kept;
+    refreshAll();
+    return true;
+  }
+  // What is shown as a figure's spec: the axes in their order, each signal by
+  // its record and channel, in the colours a figure is drawn with on paper
+  // (viewer.css's light series; the first three are the phases').
+  const PAPER = ['#c0392b', '#2e86c1', '#239b56', '#f2a600', '#ee7fac', '#f47230', '#6a4ce2', '#17a589'];
+  function layoutSpec() {
+    const axes = [];
+    for (const p of S.panels) {
+      if (p.kind === 'digital') {     // a thin axis, a row a channel, as `look` draws them
+        axes.push({ type: 'digital', height: 0.12 * (p.rows.length + 1), signals: p.rows.map((n) => ({ ref: p.rec.name + '.' + n, label: n, color: '#222222' })) });
+        continue;
+      }
+      if (p.kind !== 'analog' || p.made) continue;
+      const ax = axisFrom(p), a = { type: 'analog' };
+      let scale = ax.scale, ylabel = ax.ylabel;
+      // the unit as the page shows it (kV from 10 kV, MV from 10 MV), which the figure is told
+      const units = new Set(p.traces.map((tr) => tr.rec.units[tr.ch] || ''));
+      if (!ylabel && scale === 1 && units.size === 1 && p.unit && p.full) {
+        const top = Math.max(Math.abs(p.full[0]), Math.abs(p.full[1]));
+        const div = top >= 1e7 ? 1e6 : top >= 1e4 ? 1e3 : 1;
+        if (div > 1) { scale = 1 / div; ylabel = (div === 1e6 ? 'M' : 'k') + p.unit; }
+      }
+      if (ax.title) a.title = ax.title;
+      if (ylabel) a.ylabel = ylabel;
+      if (scale !== 1) a.scale = scale;
+      if (ax.ylim) a.ylim = [ax.ylim[0] / ax.scale, ax.ylim[1] / ax.scale];
+      a.height = ax.weight;
+      a.signals = ax.signals.map((g) => {
+        // on paper: its name and the colour of its place, when the layout says neither
+        const out = { ref: g.ref, label: g.label || g.ref.slice(p.rec.name.length + 1), color: g.color || PAPER[(g.slot - 1) % 8] };
+        if (Math.abs(g.gain - 1) > 1e-12) out.gain = g.gain;
+        return out;
+      });
+      axes.push(a);
+    }
+    const own = S.mine.find((m) => m.id === S.tab), spec = {};
+    if (own) spec.title = own.name;
+    spec.axes = axes;
+    return spec;
+  }
+  function layoutSave() {
+    const spec = layoutSpec();
+    if (!spec.axes.some((a) => a.type === 'analog')) return status('nothing is shown to lay out', true);
+    const own = S.mine.find((m) => m.id === S.tab), first = S.records.values().next().value;
+    const stem = ((own && own.name) || (first && first.name) || 'layout').replace(/[^A-Za-z0-9._-]+/g, '_');
+    const url = URL.createObjectURL(new Blob([JSON.stringify(spec, null, 2) + '\n'], { type: 'application/json' }));
+    const a = h('a', { href: url, download: stem + '.json' });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status('saved ' + stem + '.json: comtrader plot --spec ' + stem + '.json -o FIGURE.pdf draws it; dropped here, it lays the page out again');
+  }
+
   // ------------------------------------------------------------- panels
   // One panel for each three-phase set shown, one for the other channels of
   // each unit (eight to a panel), one for each record's digitals. A channel
@@ -661,15 +799,18 @@
         // the layout's axes first, in its order
         for (const ax of S.layout) {
           if (ax.digital) continue;
-          const traces = [];
+          const traces = [], here = new Set();     // (a signal may be on several axes: once on each)
           ax.signals.forEach((g) => {
             for (const r of layoutRefs(rec, g, rec.analog)) {
-              if (!rec.shownA.has(r.ch) || done.has(r.ch)) continue;
+              if (!rec.shownA.has(r.ch) || here.has(r.ch)) continue;
+              here.add(r.ch);
               done.add(r.ch);
-              traces.push({ rec, ch: r.ch, slot: r.slot || traces.length + 1, color: r.color, name: r.label || r.ch, k: g.gain * ax.scale });
+              traces.push({ rec, ch: r.ch, slot: r.slot || traces.length + 1, color: r.color, name: r.label || r.ch, label: r.label, k: g.gain * ax.scale });
             }
           });
-          if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: rec.units[traces[0].ch], title: ax.ylabel || rec.units[traces[0].ch] || '', name: ax.title, ylim: ax.ylim, weight: ax.weight, traces, key: rec.name + '/' + S.tab + '/axis ' + S.layout.indexOf(ax) });
+          // (signals of two units on one axis, as one puts them: both said)
+          const units = Array.from(new Set(traces.map((tr) => rec.units[tr.ch] || ''))).filter(Boolean).join(', ');
+          if (traces.length > 0) panels.push({ kind: 'analog', rec, unit: rec.units[traces[0].ch], title: ax.ylabel || units, name: ax.title, ylabel: ax.ylabel, scale: ax.scale, ylim: ax.ylim, weight: ax.weight, traces, key: rec.name + '/' + S.tab + '/axis ' + S.layout.indexOf(ax) });
         }
       }
       for (const set of rec.sets) {
@@ -1013,6 +1154,7 @@
     pace.took(dpr === full, performance.now() - began);
     S.geom = { W: g.W, H: g.H, dpr, x0: g.x0, x1: g.x1, yAxis: g.yAxis };
     S.panels.forEach((p, i) => { Object.assign(p, { y: g.panels[i].y, h: g.panels[i].h, lo: g.panels[i].lo, hi: g.panels[i].hi }); });
+    if (S.axesEdit || S.axnum) { S.axnum = S.axesEdit; axisNumbers(); }
   }
 
   function frame() {
@@ -1048,6 +1190,59 @@
       }
       const tr = rec ? traceOf(rec, key.dataset.ch) : null;
       key.style.borderTopColor = tr ? strokeOf(tr) : 'transparent';
+    }
+    axisCells();
+  }
+  // The table of the axes ("Axes" in the side): under each axis of the record,
+  // counted from the top, a box that is on where the signal is drawn; a last
+  // column for a new axis. A box put on draws the signal there too (a signal
+  // may be on several axes); put off, takes it off that one, and off its last
+  // one hides it.
+  function axisCells() {
+    // (the side a little wider when the axes are many: a column is 18 px)
+    const most = S.axesEdit ? Math.max(0, ...Array.from(S.records.values()).map((r) => axesShown().filter((p) => p.rec === r).length)) : 0;
+    $('side').style.width = most > 4 ? (270 + (most - 4) * 18) + 'px' : '';
+    if (!S.axesEdit) return;
+    for (const heads of document.querySelectorAll('#side .heads')) {
+      const rec = S.records.get(heads.dataset.rec);
+      if (!rec) continue;
+      const all = axesShown(), mine = all.map((p, i) => (p.rec === rec ? i + 1 : 0)).filter(Boolean);
+      const top = heads.querySelector('.cells');
+      top.textContent = '';
+      mine.forEach((n, k) => top.appendChild(h('span', { text: String(k + 1), title: 'Axis ' + (k + 1) + ': ' + all[n - 1].traces.map((tr) => tr.ch).join(', ') })));
+      top.appendChild(h('span', { text: '+', title: 'A new axis, the last' }));
+      for (const cells of heads.parentElement.querySelectorAll('.chan .cells[data-ch]')) {
+        const ch = cells.dataset.ch, at = rec.shownA.has(ch) ? axesOf(rec, ch) : [];
+        cells.textContent = '';
+        mine.concat([0]).forEach((n, k) => {
+          const box = h('input', { type: 'checkbox', 'aria-label': n ? ch + ' on axis ' + (k + 1) : ch + ' on a new axis' });
+          box.checked = n !== 0 && at.indexOf(n) >= 0;
+          box.addEventListener('change', () => {
+            axisSet(rec.name, ch, n, box.checked);
+            paintKeys();
+            // the box of that column again, for the keyboard to go on from
+            const row = Array.from(heads.parentElement.querySelectorAll('.chan .cells[data-ch]')).find((c) => c.dataset.ch === ch);
+            const again = row && (row.querySelectorAll('input')[k] || row.querySelector('input'));
+            if (again) again.focus();
+          });
+          cells.appendChild(box);
+        });
+      }
+    }
+  }
+  // The number of each axis at its corner of the plot, while the table is open.
+  function axisNumbers() {
+    const wrap = $('plotwrap');
+    for (const old of wrap.querySelectorAll('.axnum')) old.remove();
+    if (!S.axesEdit || !S.geom) return;
+    const count = new Map();
+    for (const p of axesShown()) {
+      const k = (count.get(p.rec) || 0) + 1;
+      count.set(p.rec, k);
+      const n = h('div', { class: 'axnum', text: String(k) });
+      n.style.left = (S.geom.x0 + 6) + 'px';
+      n.style.top = (p.y + 4) + 'px';
+      wrap.appendChild(n);
     }
   }
 
@@ -1107,7 +1302,12 @@
       for (const { text, place, args, id } of rec.analyses)
         box.appendChild(h('details', {}, h('summary', { text: 'analyze' + (rec.analyses.length > 1 ? ' ' + place : '') + (id ? ' (' + id + ')' : ''), title: ['comtrader analyze', rec.name].concat(args).join(' ') }), h('pre', { text })));
 
-      box.appendChild(h('h3', { text: 'Analog' }));
+      // the channels, each with its box; or, with "Axes", the table of where each is drawn
+      const axesBtn = h('button', { type: 'button', class: 'axes', 'aria-pressed': String(S.axesEdit), text: 'Axes', title: 'Choose the axis each signal is drawn on: a column for each axis, counted from the top of the plot, and one more for a new axis', onclick: () => { S.axesEdit = !S.axesEdit; renderSide(); redraw(); } });
+      box.appendChild(h('h3', { class: 'withbtn' }, 'Analog', axesBtn));
+      const heads = h('div', { class: 'chan heads' }, h('span', { class: 'name' }), h('span', { class: 'cells' }), h('span', { class: 'unit' }));
+      heads.dataset.rec = rec.name;
+      if (S.axesEdit) box.appendChild(heads);
       for (const ch of rec.analog) {
         const input = h('input', { type: 'checkbox' });
         input.checked = rec.shownA.has(ch);
@@ -1121,7 +1321,13 @@
         const key = h('span', { class: 'key' });
         key.dataset.rec = rec.name;
         key.dataset.ch = ch;
-        box.appendChild(h('label', { class: 'chan' }, input, key, h('span', { class: 'name', text: ch, title: ch }), h('span', { class: 'unit', text: rec.units[ch] })));
+        // "Axes": in place of the one box, a box under each axis (axisCells fills them)
+        const cells = h('span', { class: 'cells' });
+        cells.dataset.ch = ch;
+        const row = S.axesEdit
+          ? h('div', { class: 'chan' }, key, h('span', { class: 'name', text: ch, title: ch }), cells, h('span', { class: 'unit', text: rec.units[ch] }))
+          : h('label', { class: 'chan' }, input, key, h('span', { class: 'name', text: ch, title: ch }), h('span', { class: 'unit', text: rec.units[ch] }));
+        box.appendChild(row);
       }
 
       if (rec.pwm.length > 0) {
@@ -1198,9 +1404,13 @@
     const table = h('table', {}, caption,
       h('thead', {}, h('tr', {}, ...['Channel', 'Unit', 'Pointer', 'A', 'B', 'B − A', S.live && S.live.running ? 'Last cycle' : 'RMS, cycle to A', 'Angle'].map((t) => h('th', { scope: 'col', text: t })))));
     const body = h('tbody');
+    const listed = new Set();          // a signal on two axes is a row, not two
     for (const p of S.panels) {
       if (p.kind === 'analog') {
         for (const tr of p.traces) {
+          const id = tr.rec.name + '\n' + tr.ch + (tr.tag || '');
+          if (listed.has(id)) continue;
+          listed.add(id);
           const td = {};
           const key = h('span', { class: 'key' });
           key.style.borderTopColor = strokeOf(tr);
@@ -1299,7 +1509,7 @@
       for (const rec of S.records.values()) {
         const refs = [];
         if (rec.live) continue;   // measured once frozen: then it is a record
-        for (const p of S.panels) if (p.kind === 'analog' && !p.made && p.rec === rec) for (const tr of p.traces) refs.push(rec.name + '.' + tr.ch);
+        for (const p of S.panels) if (p.kind === 'analog' && !p.made && p.rec === rec) for (const tr of p.traces) if (refs.indexOf(rec.name + '.' + tr.ch) < 0) refs.push(rec.name + '.' + tr.ch);
         if (refs.length === 0) continue;
         const r = S.ct.run(['phasor', refs.join(','), '--at', String(at), '--json'].concat(rec.freqArgs));
         if (!r.json || !r.json.ok) continue;
@@ -1321,7 +1531,7 @@
   function commandText() {
     if (S.live) return 'comtrader view --live ' + S.live.name;
     const refs = [];
-    for (const p of S.panels) if (p.kind === 'analog' && !p.made) for (const tr of p.traces) refs.push(tr.rec.name + '.' + tr.ch);
+    for (const p of S.panels) if (p.kind === 'analog' && !p.made) for (const tr of p.traces) if (refs.indexOf(tr.rec.name + '.' + tr.ch) < 0) refs.push(tr.rec.name + '.' + tr.ch);
     let freq = '';
     for (const rec of S.records.values()) if (!freq && rec.freqArgs.length) freq = ' ' + rec.freqArgs.join(' ');
     if (S.A !== null && refs.length > 0) return 'comtrader phasor ' + refs.join(',') + ' --at ' + Number(S.A.toFixed(6)) + freq;
@@ -2624,6 +2834,6 @@
   // demonstrator's terminal) has it read again with follow(show): the
   // records named in show, or as `comtrader view` chooses.
   const follow = (show) => loadServed({ mode: 'project', show: show || [] });
-  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setRms, setMeasured, setCalc, setLayout, tabTo, goTo, showSignal, hasSignal, follow };
+  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setRms, setMeasured, setCalc, setLayout, tabTo, goTo, showSignal, hasSignal, follow, axisSet, axesEdit: (on) => { S.axesEdit = !!on; renderSide(); redraw(); }, axesOf: (rec, ch) => axesOf(S.records.get(rec), ch), layoutSpec, layoutSave };
   window.comtraderViewer.ready = boot().catch((e) => { status(e && e.message ? e.message : String(e), true); document.body.dataset.ready = 'failed'; });
 })();

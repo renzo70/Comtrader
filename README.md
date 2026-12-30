@@ -342,6 +342,23 @@ comtrader view --live energ500        # a real-time run on this computer, as it 
 comtrader view --live gfl --spec fig.json   # laid out as the figure plot --spec draws, followed as it is edited
 ```
 
+The page lays its axes out by itself: a three-phase set an axis, the other
+channels by unit. To arrange them, **Axes**, over the channels, makes of the
+list a table: a row for each signal, a column for each axis (numbered from
+the top, as the plot numbers them meanwhile) and a last one, `+`, for a new
+axis. A box put on draws the signal on that axis, and a signal may be on
+several; put off, it is taken off that one, and off its last one it is
+hidden. What is arranged stays on a tab of its own, so the
+first tab keeps all that was recorded. **Save layout** writes what is shown
+as a figure's spec, the JSON that `plot --spec` draws:
+
+```
+comtrader plot --spec "Tab_1.json" -o fig.pdf      # the same axes, on paper
+comtrader view --spec "Tab_1.json"                 # or the page laid out so again (or the file dropped on it)
+```
+
+The page never writes the project: the layout is a file of yours.
+
 ```
 comtrader capture --live pwm --on conv.GHA --pre 0.001 --post 0.002   # when the gate switches
 comtrader capture --live gfl --on Lf.a.i --above 2000 --follow --json            # every rise above 2 kA, a line each
