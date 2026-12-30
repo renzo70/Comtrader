@@ -125,6 +125,14 @@ List a record's analog and digital channels.
 Show a record's header: its station, its revision, its time stamps and
 their quality, its warnings.
 .TP
+.B check
+Hold a COMTRADE record against its revision of C37.111 (1991, 1999, 2013):
+the .cfg by the letter, the .dat against what the .cfg declares.
+Each thing off is an error, a warning or a note, with its file, its line
+or sample, and the clause.
+No project is needed, and nothing is written.
+It ends with 0 when every record conforms, 1 when one does not.
+.TP
 .B view
 Show the records in the browser: zoom, cursors, values, phasors.
 Read only; in a project it follows the project's changes.

@@ -16,6 +16,7 @@ int status(const cli::Args& args);
 
 int open(const cli::Args& args);
 int info(const cli::Args& args);
+int check(const cli::Args& args);
 int channels(const cli::Args& args);
 
 int select(const cli::Args& args);

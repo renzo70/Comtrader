@@ -56,6 +56,8 @@ const std::vector<CommandSpec>& catalog() {
          "comtrader channels [REC] [analog|digital] [--json]", true},
         {"info", "Show a record's header metadata",
          "comtrader info [REC|FILE] [--json]", true},
+        {"check", "Hold a COMTRADE record against its revision of C37.111: the .cfg by the letter, the .dat against what the .cfg declares; no project needed",
+         "comtrader check FILE.cfg|FILE.cff... [--json]", true},
         {"select", "Materialize selected channels to the .f32/.f64 store",
          "comtrader select [REC] -a A,B|all -d X,Y|all [--dtype f32|f64]", true},
         {"window", "Set the project time window",
@@ -270,6 +272,9 @@ int comtraderMain(int argc, char** argv) {
 
     if (command == "init") {
         return commands::init(args);
+    }
+    if (command == "check") {
+        return commands::check(args);
     }
     if (command == "status") {
         return commands::status(args);

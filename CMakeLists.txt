@@ -38,6 +38,7 @@ add_library(comtrade_format STATIC
         Comtrader/core/SignalFile.cpp
         Comtrader/core/Limits.cpp
         Comtrader/io/ComtradeReader.cpp
+        Comtrader/io/ComtradeCheck.cpp
         Comtrader/io/ComtradeWriter.cpp
         Comtrader/io/ComtradeStream.cpp)
 set_target_properties(comtrade_format PROPERTIES OUTPUT_NAME comtrade EXPORT_NAME comtrade)
@@ -107,6 +108,7 @@ set(COMTRADER_COMMAND_SOURCES
         Comtrader/app/CommandArgs.cpp
         Comtrader/app/CommandsCore.cpp
         Comtrader/app/CommandsRecord.cpp
+        Comtrader/app/CommandsCheck.cpp
         Comtrader/app/CommandsStore.cpp
         Comtrader/app/CommandsDerive.cpp
         Comtrader/app/CommandsAnalyze.cpp
@@ -273,7 +275,7 @@ install(TARGETS comtrade_format comtrader_lib EXPORT ComtraderTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT library EXCLUDE_FROM_ALL)
 install(DIRECTORY Comtrader/core/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/comtrader/core
         COMPONENT library EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.hpp")
-install(FILES Comtrader/io/ComtradeReader.hpp Comtrader/io/ComtradeWriter.hpp Comtrader/io/ComtradeStream.hpp
+install(FILES Comtrader/io/ComtradeReader.hpp Comtrader/io/ComtradeCheck.hpp Comtrader/io/ComtradeWriter.hpp Comtrader/io/ComtradeStream.hpp
               Comtrader/io/Pl4Reader.hpp Comtrader/io/CevReader.hpp Comtrader/io/Import.hpp
               Comtrader/io/CsvReader.hpp Comtrader/io/MatReader.hpp Comtrader/io/Inflate.hpp
               Comtrader/io/PscadReader.hpp Comtrader/io/PowerFactoryReader.hpp Comtrader/io/CsvTable.hpp
@@ -405,6 +407,9 @@ if(NOT WIN32)
     # C37.111's records, as each revision allows them
     add_test(NAME comtrade_conformance COMMAND sh ${CMAKE_SOURCE_DIR}/tests/comtrade_conformance.sh
              $<TARGET_FILE:comtrader>)
+    # comtrader check: what is off is said, what the program writes conforms
+    add_test(NAME comtrade_check COMMAND sh ${CMAKE_SOURCE_DIR}/tests/comtrade_check.sh
+             $<TARGET_FILE:comtrader> ${CMAKE_SOURCE_DIR}/examples)
 endif()
 
 # a run's store as CTP writes it: channels named as the case names them, in

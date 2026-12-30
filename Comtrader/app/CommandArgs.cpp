@@ -81,6 +81,9 @@ std::map<std::string, std::vector<Arg>> build() {
         pos("KIND", "word", "the channels listed").oneOf("analog|digital|all"),
     };
     t["info"] = {recordOrFile(kActiveOrFile)};
+    t["check"] = {
+        pos("FILE", "path", "a COMTRADE record: its .cfg (the .dat beside it), its name with no extension, or a .cff; several files, each checked").req().many(),
+    };
     t["select"] = {
         record(kActive),
         opt("-a", "A,B", "channel", "the analog channels read into the store").aka("--analog").csv().orWords("all"),

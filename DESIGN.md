@@ -412,6 +412,7 @@ comtrader replay                                  # reconstruye session.json des
 ```
 comtrader status                                 # records, alineación, selección, ventana
 comtrader info [REC]                              # cabecera del registro
+comtrader check ARCHIVO.cfg|.cff...               # el archivo contra su revisión de C37.111 (sin proyecto)
 comtrader channels [REC] [analog|digital]        # catálogo de canales
 comtrader events [--ch ...]                       # transiciones digitales (por registro)
 comtrader soe [--summary] [--first] [--limit N] [--window a,b] [--ch ...]   # secuencia fusionada y ordenada
@@ -1594,6 +1595,44 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
   lleva su fecha de creación; con `SOURCE_DATE_EPOCH` (convención de builds reproducibles)
   la fecha queda fija y la misma figura da el mismo archivo (los `run.sh` de los ejemplos la fijan).
 
+### 16.1 El validador: `comtrader check` (2026-12-30)
+
+El lector es tolerante: lee lo que puede y avisa poco. `check` es lo contrario: lee el `.cfg`
+otra vez, a la letra y por su cuenta (`io/ComtradeCheck`, en `libcomtrade`, sin el lector de
+por medio), y luego el `.dat` contra lo que el `.cfg` declara. No necesita proyecto y no escribe
+nada.
+
+- **El `.cfg`, por revisión (1991, 1999, 2013).** Cantidad de campos de cada línea (10 o 13 un
+  analógico, 3 o 5 un digital), `TT = ##A + ##D`, canales numerados desde 1 y en orden, unidad
+  no vacía (desde 1999), `a`, `b`, `skew`, mínimo y máximo numéricos y en orden, relación
+  primario/secundario, `P` o `S`, estado normal 0 o 1, frecuencia, `nrates` y sus líneas
+  `samp,endsamp` crecientes, las dos fechas (formato, que sean una fecha y una hora, seis
+  decimales; el disparo dentro del registro), tipo del `.dat` (los de 2013 solo en 2013),
+  `timemult`, y en 2013 las dos líneas de código de tiempo. Líneas de más, y líneas terminadas
+  solo en LF.
+- **El `.dat` contra el `.cfg`.** Tamaño binario múltiplo del tamaño de una muestra; cantidad de
+  muestras igual a la declarada; números de muestra desde 1 y consecutivos; estampas que no
+  retroceden; estampas contra la tasa declarada (media muestra de diferencia ya es la hora de
+  otra muestra: error si las estampas corren a otra tasa, aviso si es deriva); con `nrates 0`,
+  toda muestra con su estampa; en ASCII, campos por línea, valores numéricos, digitales 0 o 1;
+  valores dentro del mínimo y máximo del canal; bits sobrantes de la última palabra de
+  digitales en 0. Los valores marcados como faltantes se cuentan (nota).
+- **Tres gravedades.** `error`: la norma no se cumple. `warning`: se lee como se quiso, pero no
+  está escrito como la norma lo escribe. `note`: permitido, y conviene saberlo (un nombre
+  repetido, valores faltantes, sin año de revisión). Cada hallazgo lleva su archivo, su línea
+  (del `.cfg` o de un `.dat` ASCII) o su muestra, y la cláusula de C37.111-1999 (la misma
+  numeración que IEC 60255-24:2001), por número: el texto de la norma no se copia.
+- **Salida.** Texto, o `--json` (`conforms`, `revision`, `format`, `samples.declared`,
+  `samples.found`, `errors`, `warnings`, `notes`, `findings[]`). Código de salida 0 si todo
+  conforma, 1 si algún registro no, 2 si alguno no se pudo leer. Varios archivos, cada uno.
+- **Qué no es.** Valida el archivo, no las señales: una fase invertida, una relación de TC mal
+  puesta, una tasa declarada que no es la real cuando las estampas la repiten, son de `analyze`.
+- **El arreglo.** No hay orden que corrija el archivo dado, que nunca se toca. Lo que `open`
+  lee igual, `export --comtrade` lo escribe conforme (lo prueba `tests/comtrade_check.sh`:
+  un registro con faltas, leído y vuelto a escribir, pasa `check`). Una orden que lo haga en un
+  paso y diga qué cambió queda por conversar (§19): no toda falta tiene un arreglo único
+  (si el `.dat` trae menos muestras que las declaradas, ¿cuál de los dos manda?).
+
 ## 17. Concurrencia
 
 - Escritura **atómica** de `session.json` y del store: temporal + `rename`.
@@ -1626,6 +1665,11 @@ comtrader report --template templates/fault.json folder/*.cfg --merge -o book.pd
 
 ## 19. Decisiones abiertas y fases futuras
 
+- **[por conversar 2026-12-30] Arreglar un COMTRADE que no conforma.** `check` dice qué falta
+  (§16.1) y `open` + `export --comtrade` ya escriben una copia conforme. Falta decidir si hay
+  una orden de un paso (¿`check --write PREFIJO`?, ¿`export` desde el archivo sin proyecto?)
+  que escriba la copia, la valide y liste qué cambió y qué no pudo decidir sola. El archivo
+  dado no se modifica.
 - **[hecho 2026-12-21] Versión y autoría.** `comtrader version` dice el número, el commit con que
   se compiló, el autor con su correo como contacto (Renzo Fabian <renzo.fe@ieee.org>), la
   licencia, sin garantía, y el repositorio; `help` termina con una línea de autor. Texto solo ASCII (una consola de Windows sin

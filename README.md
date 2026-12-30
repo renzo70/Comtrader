@@ -304,6 +304,33 @@ comtrader analyze relay.cfg           # the fault: its type, onset, clearing, tr
 comtrader report relay.cfg            # relay.report.pdf: what analyze concludes, over the waveforms
 ```
 
+Whether a COMTRADE file is what its revision of C37.111 says (1991, 1999,
+2013): `check` reads the `.cfg` by the letter and the `.dat` against what the
+`.cfg` declares, and says what is off, where, and under which clause.
+
+```
+comtrader check relay.cfg             # each thing off: error, warning or note; its file, line and clause
+comtrader check *.cfg --json          # a folder of records, for a program
+```
+
+```
+relay.cfg: C37.111-1999, ASCII, 2 analog and 2 status channels, 5 samples
+  error   relay.cfg:4  [5.3.3]  analog channel 2 (IA) has no unit: it is one character at least
+  warning relay.cfg:10  [5.3.7]  the seconds of the first sample have 3 decimals, six in 1999
+  error   relay.dat  [5.3.6]  the .dat holds 5 samples, and the .cfg counts 6
+does not conform: 2 errors, 1 warning, 0 notes
+(in brackets, the clause of C37.111-1999, which is IEC 60255-24:2001)
+```
+
+It ends with 0 when every record conforms, 1 when one does not, 2 when one
+cannot be read. An error is the standard not met; a warning, something read
+as meant but not written as the standard writes it; a note, something
+allowed and worth knowing (a name given to two channels, values marked
+missing). It is the file that is checked, not the signals: a phase turned
+or a ratio wrong is `analyze`'s to tell. A record that is off and that
+`open` reads all the same is written again as a conforming one by
+`export --comtrade`; the file given is never changed.
+
 ```
 comtrader view relay.cfg              # the record in the browser: zoom, cursors, values
 comtrader view                        # in a project: its records, followed as the project changes
