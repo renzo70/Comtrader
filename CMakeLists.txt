@@ -104,6 +104,7 @@ set(COMTRADER_COMMAND_SOURCES
         ${VERSION_GEN}
         Comtrader/main.cpp
         Comtrader/app/Project.cpp
+        Comtrader/app/CommandArgs.cpp
         Comtrader/app/CommandsCore.cpp
         Comtrader/app/CommandsRecord.cpp
         Comtrader/app/CommandsStore.cpp
@@ -385,6 +386,14 @@ if(WIN32)
     add_test(NAME windows COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_SOURCE_DIR}/tests/windows.ps1
              $<TARGET_FILE:comtrader> ${CMAKE_SOURCE_DIR}/examples)
 endif()
+# help --json: what it tells of each command's arguments, against the usage
+# lines and against the options the sources read
+add_executable(test_help_schema tests/help_schema.cpp)
+target_link_libraries(test_help_schema PRIVATE comtrader_lib)
+if(NOT WIN32)
+    add_test(NAME help_schema COMMAND test_help_schema $<TARGET_FILE:comtrader> ${CMAKE_SOURCE_DIR})
+endif()
+
 if(NOT WIN32)
     add_test(NAME version COMMAND sh ${CMAKE_SOURCE_DIR}/tests/version.sh $<TARGET_FILE:comtrader>
              ${CMAKE_COMMAND} ${CMAKE_SOURCE_DIR})

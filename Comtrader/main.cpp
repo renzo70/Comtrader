@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "app/Cli.hpp"
+#include "app/CommandArgs.hpp"
 #include "app/Commands.hpp"
 #include "app/FileMode.hpp"
 #include "io/PowerFactoryReader.hpp"
@@ -41,7 +42,8 @@ struct CommandSpec {
 
 // The command catalog is the discoverability contract (`help --json`). Commands
 // are filled in as the implementation phases land; `implemented=false` ones are
-// listed but dispatch to a clean "not implemented" response.
+// listed but dispatch to a clean "not implemented" response. What each one
+// takes, argument by argument, is in app/CommandArgs.cpp.
 const std::vector<CommandSpec>& catalog() {
     static const std::vector<CommandSpec> commands = {
         {"init", "Create a .comtrader/ project in the current directory",
@@ -127,6 +129,9 @@ int runCommandHelp(const CommandSpec& spec, bool json_mode) {
         response.put("summary", spec.summary);
         response.put("usage", spec.usage);
         response.put("implemented", spec.implemented);
+        cmdargs::put(response, spec.name);
+        response.put("common", cmdargs::common());
+        response.put("types", cmdargs::types());
         return cli::emit(response, true);
     }
     std::cout << "comtrader " << spec.name << ": " << spec.summary << (spec.implemented ? "" : "   [not implemented]") << "\n\n"
@@ -154,12 +159,15 @@ int runHelp(const Args& args, bool json_mode) {
             item.put("summary", spec.summary);
             item.put("usage", spec.usage);
             item.put("implemented", spec.implemented);
+            cmdargs::put(item, spec.name);
             commands.push(item);
         }
         Json response = cli::ok();
         response.put("version", kVersion);
         response.put("commit", kComtraderCommit);
         response.put("commands", commands);
+        response.put("common", cmdargs::common());
+        response.put("types", cmdargs::types());
         std::cout << response.dump() << '\n';
         return 0;
     }

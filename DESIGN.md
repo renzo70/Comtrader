@@ -907,7 +907,25 @@ distinta de `history` (comandos replayables) y del store (datos): son mediciones
 - **stdout**: JSON de resultado. **stderr**: diagnósticos. **exit code**: `0` ok, `2` error.
 - Respuesta siempre con `"ok": true|false`. En error: `{"ok":false,"error":"...","cmd":"..."}`.
 - Los comandos que materializan señales devuelven los **paths** del store + `dtype`/`samples`/`unit`.
-- `comtrader help --json` lista comandos y flags (descubribilidad para el agente).
+- `comtrader help --json` lista los comandos y lo que cada uno recibe (descubribilidad para el
+  agente). Además de `name`, `summary` y `usage` (el texto para la persona), cada comando trae
+  `positionals` y `options`, dato por dato (`app/CommandArgs.cpp`), para que un programa que
+  escribe órdenes —la gramática de un agente, el completado de una shell— no nombre una opción
+  que no existe y dé a cada una un valor de la forma correcta:
+  - `arg` (posicional) o `flag` (opción, con sus `alias`); `value` es el nombre del valor como
+    lo escribe el uso; `help`, una línea.
+  - `type`: `switch` (sin valor), `word` (una de `words`), `number`, `integer`, `text`, `path`,
+    `id`, `record`, `channel`. El propio JSON los define en `types`.
+  - `or`: otros tipos que el valor admite; `words` con otro tipo: palabras que también valen
+    (`--rate 20000|auto|full`).
+  - `list`: varios separados por comas en un argumento; `size`: exactamente tantos
+    (`--v VA,VB,VC`, `--z1 MAG,DEG`).
+  - `required`; `repeat` (un posicional: varios; una opción: más de una vez).
+  - `common`: las opciones de todo comando (`--json`, `--help`).
+  Qué opciones van juntas o se excluyen sigue en `usage`; eso lo responde el comando con su
+  error. `tests/help_schema.cpp` contrasta el esquema con las líneas de uso y con las opciones
+  que lee el código de cada comando: una opción nueva sin declarar, o declarada sin existir,
+  hace fallar la prueba.
 - Selección por nombre (comillas si hay espacios), índice (`--an 1,3`) o patrón (`--match "V*"`).
 
 ```
