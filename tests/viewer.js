@@ -191,6 +191,26 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
     check(same, 'they are those of `' + cmd + '` run in the terminal (IAW ' + rows[3][6] + ' A at ' + rows[3][7] + ')');
     await shot('cursors');
 
+    // a cursor is moved by its flag: it goes to the sample under the pointer, and the other and the window stay
+    {
+      const flagY = box[1] + 11, step = await S('1 / S.panels.find((p) => p.kind === "analog").traces[0].col.rate');
+      await b.drag(X(0.1865, view), flagY, X(0.17, view), flagY);
+      await wait(200);
+      const moved = { A: await S('S.A'), B: await S('S.B'), view: await S('S.view') };
+      const perPx = (view[1] - view[0]) / (g.x1 - g.x0);
+      const onSample = Math.abs(moved.B / step - Math.round(moved.B / step)) < 1e-6;
+      check(Math.abs(moved.B - 0.17) <= perPx + step && onSample && Math.abs(moved.A - 0.1525) < 1e-9 && moved.view[0] === view[0] && moved.view[1] === view[1],
+        'a drag by its flag moves cursor B, to a sample; A and the window stay: ' + JSON.stringify(moved));
+      check(await until('/^From A to B: 17\\.[0-9] ms$|^From A to B: 1[78]\\.[0-9]+ ms$/.test(document.getElementById("span-said").textContent) && document.querySelector("#between tbody td:nth-child(6)").textContent !== ""'),
+        'and the table of the stretch follows it: ' + await text('span-said'));
+      // (a drag anywhere else in that strip is the window's, as before: here, back and forth)
+      await b.drag(X(0.1865, view), flagY, X(0.1765, view), flagY);
+      await wait(200);
+      const slid = await S('S.view');
+      check(Math.abs(slid[0] - view[0] - 0.01) < 0.002 && Math.abs((await S('S.B')) - moved.B) < 1e-9, 'a drag beside the flags moves the window and no cursor');
+      await b.eval('comtraderViewer.setView(' + view[0] + ', ' + view[1] + ')');
+      await wait(200);
+    }
     // the wheel zooms about the pointer, a drag moves the window, the keys move the cursor
     await b.wheel(X(0.1525, view), Y, -600);
     await wait(200);

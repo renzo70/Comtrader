@@ -1739,6 +1739,21 @@
     redraw();
   }
 
+  // The cursor whose flag is at (x, y): the flags are in the strip over the
+  // first panel (the engine's TOP), and a drag by one moves its cursor. The
+  // nearer of two; B, drawn over A, where they are one on the other.
+  const FLAGS = 22;
+  function flagAt(x, y) {
+    if (!S.geom || !S.view || y < 0 || y > FLAGS) return '';
+    let which = '', best = 9.5;
+    for (const k of ['A', 'B']) {
+      if (S[k] === null) continue;
+      const far = Math.abs(x - (S.geom.x0 + (S[k] - S.view[0]) / (S.view[1] - S.view[0]) * (S.geom.x1 - S.geom.x0)));
+      if (far <= best) { best = far; which = k; }
+    }
+    return which;
+  }
+
   function wirePlot() {
     const cv = $('plot');
     const local = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
@@ -1746,6 +1761,14 @@
       if (!S.geom || S.records.size === 0) return;
       const [x, y] = local(e);
       cv.classList.toggle('axis', S.drag ? !!S.drag.axis : x < S.geom.x0 && !!panelAt(y));
+      cv.classList.toggle('flag', S.drag ? !!S.drag.cursor : !!flagAt(x, y));
+      if (S.drag && S.drag.cursor) {
+        // a cursor taken by its flag goes with the pointer, from sample to sample, and no further than what is shown
+        const t = timeAt(Math.min(S.geom.x1, Math.max(S.geom.x0, x)));
+        S.drag.moved = true;
+        if (t !== S[S.drag.cursor]) { S[S.drag.cursor] = t; askPhasors(); updateReadout(); redraw(); }
+        return;
+      }
       if (S.drag && S.drag.axis) {
         const d = S.drag, dv = (y - d.y) / d.axis.h * (d.lim[1] - d.lim[0]);
         if (Math.abs(y - d.y) > 3) d.moved = true;
@@ -1783,6 +1806,14 @@
       if (x > S.geom.x1) return;
       cv.setPointerCapture(e.pointerId);
       cv.focus({ preventScroll: true });
+      const flag = flagAt(x, y);
+      if (flag) {
+        S.drag = { cursor: flag };
+        S.hover = null;
+        $('tip').hidden = true;
+        redraw();
+        return;
+      }
       S.drag = { x, xNow: x, y, yNow: y, view: S.view.slice(), moved: false, band: e.shiftKey, panel: panelAt(y) };
       $('tip').hidden = true;
     });
@@ -1791,6 +1822,7 @@
       S.drag = null;
       cv.classList.remove('grab');
       if (!d || d.axis) return;
+      if (d.cursor) { askPhasors(); updateReadout(); redraw(); return; }   // (a press on a flag and no more leaves its cursor where it is)
       const [x, y] = local(e);
       d.xNow = x;
       d.yNow = y;

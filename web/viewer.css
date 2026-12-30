@@ -264,6 +264,7 @@ body:not(.has) #left { display: none; }
 #plot { display: block; width: 100%; cursor: crosshair; touch-action: none; }
 #plot.grab { cursor: grabbing; }
 #plot.axis { cursor: ns-resize; }
+#plot.flag { cursor: ew-resize; }
 #empty {
   position: absolute; inset: 0; margin: auto; width: min(560px, calc(100% - 48px)); height: max-content;
   display: flex; flex-direction: column; align-items: center;

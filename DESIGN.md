@@ -1218,6 +1218,14 @@ JavaScript, ni bibliotecas de terceros en la página.
   dar nada; cerrada, dan la lectura sin gastar la columna izquierda. No hay control nuevo:
   la página lo pide en cada cuadro (`read`) y el motor devuelve cuántos escribió. Queda una
   reserva: con muchas ondas en un eje se apilan y dejan de estar a la altura de su punto.
+- **Un cursor se mueve por su bandera** (2026-12-30). Arrastrar la bandera (la letra sobre
+  el gráfico) lleva el cursor con el puntero, de muestra en muestra y sin salir de lo que
+  se ve; el puntero cambia a ↔ sobre ella. Las tablas y la cota lo siguen mientras se
+  mueve. Solo la bandera: arrastrar en cualquier otro punto, también en esa franja, sigue
+  desplazando la ventana, y un clic sigue poniendo A (B con mayúsculas). Donde las dos
+  banderas coinciden se toma B, que es la que se ve encima. Es lo que el visor de Typhoon
+  HIL hace arrastrando el cursor entero; aquí el arrastre sobre las ondas ya era de la
+  ventana y no se le quita.
 - **Sin registro** (2026-12-30). La barra es el nombre, `Open…` y el tema: lo que se muestra
   no tiene qué mostrar, y no se ve. El sitio donde se suelta un registro es un recuadro de
   línea cortada, al centro, con `Open…` como botón principal. El botón del tema es un
