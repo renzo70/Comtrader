@@ -2139,8 +2139,9 @@ escribe las tramas byte a byte.
 
 ## 21. Propuesta: varias bases de tiempo en un registro (2026-12-30, por conversar)
 
-Era la propuesta para conversarla antes de programar. La etapa 1 (formato y lectura) está
-hecha; 21.11 dice cómo quedó y en qué se aparta de lo propuesto. Lo demás sigue por hacer.
+Era la propuesta para conversarla antes de programar. Las etapas 1 (formato y lectura), 2
+(figuras y página) y 3 (salidas y `resample`) están hechas; 21.11 y 21.12 dicen cómo
+quedaron y en qué se apartan de lo propuesto. Faltan la 4 (en vivo) y la 5 (biblioteca).
 
 ### 21.1 El caso
 
@@ -2320,7 +2321,8 @@ se fijan allá.
 2. ~~Si la relación entre los pasos es siempre entera y los inicios coinciden.~~ **Decidido
    2026-12-30: sí a las dos** (21.4, 21.6, 21.7).
 3. Los digitales al exportar a COMTRADE: en el par de la base más rápida (su instante se
-   redondea menos), en todos, o donde se diga.
+   redondea menos), en todos, o donde se diga. **Hecho con la primera (21.12), por
+   confirmar**: es una línea de `partsOf` en `CommandsExport.cpp`.
 4. El anillo: los nombres de los anillos y dónde va el de la base en la cabecera (con OpenHIL).
 5. ~~Si CTP escribe el registro con varias bases directamente, o un registro por base que
    `open` junta.~~ **Decidido 2026-12-30**: el formato nativo de CTP es este mismo, así que CTP
@@ -2376,3 +2378,47 @@ se fijan allá.
   registro de una base se lee igual escrito con `time` (versión 1) o con un `clock` (versión 2).
 - **Para CTP**: escribir `clocks` y `clock` como en 21.4, con `version` 2 cuando hay más de
   una base; y, si CTP lee registros, rechazar una versión que no conoce.
+
+### 21.12 Lo hecho: etapas 2 y 3 (2026-12-30)
+
+**Etapa 2, figuras y página.**
+
+- `store::spanOf(meta)` da lo que cubre un registro (del primer instante de sus bases al
+  último) y `store::fastestRate(meta)` la tasa de la más rápida. `plot`, `look`, `report`,
+  `table`, `timing` y `soe` los usan en vez de leer `time` cada uno: el trecho de un digital,
+  el recorte de la página de la falla, la validez de una fila de `table` y los decimales de
+  un instante salen del conjunto de bases.
+- `report` dice la tasa de cada base (`sampled at 10000 Hz (net) and 100000 Hz (fast)`).
+- La página: la cabecera dice la tasa de cada base, el trecho del registro es el del conjunto
+  de bases (y no solo el de los canales mostrados), y cada traza se dibuja con las muestras
+  de la suya. `tests/viewer.js` lo comprueba con `multi.store`.
+
+**Etapa 3, salidas y `resample`.**
+
+- `resample REC.CH,... --to CLOCK [--hold | --linear] [--as NAME]` escribe una derivada en
+  la base de destino (`clock` en su entrada, `producer` con el modo, `derived_from`). A una
+  base más lenta toma la muestra que cae en cada instante; a una más rápida retiene cada
+  muestra durante su paso; `--linear` traza una recta entre dos. Sin relación entera o sin
+  el mismo inicio, pide `--linear`. Donde el origen no cubre el destino queda NaN y se dice.
+  El nombre por defecto es `CH_CLOCK`. Promediar el paso lento sigue sin hacerse (21.6).
+- Medido en la prueba: retenida de 10 kHz a 100 kHz, una tensión de 50 Hz queda 0,81° tarde
+  (0,45 del paso lento, en promedio); con `--linear`, 0,00°. Es la razón de no hacerlo solo.
+- `export`: una salida por base con el nombre de la base (`PREFIX.<clock>.cfg/.dat`,
+  `FILE.<clock>.cff`, `analog.<clock>.csv`), solo de las bases con alguna señal elegida. Los
+  dos pares de la prueba pasan `check` y se leen de vuelta con el mismo fasor. Los digitales
+  van con la base más rápida (21.9, 3: por confirmar). `--pkg` copia `clocks` al manifiesto
+  y dice el `clock` de cada señal. Un registro de una base se escribe como antes.
+- `clockOf` da por señal de una base a la serie guardada con su tasa e inicio cuando tiene
+  las muestras de esa base una por una (un cálculo a lo largo de sus señales): así entra en
+  el archivo de esa base.
+
+**Errores que salieron al probar, anteriores a las bases:**
+
+- `samples` solo leía registros COMTRADE y `.pl4`: con uno que vive en el formato propio (una
+  corrida de CTP, un `.cev`, un CSV) respondía `cannot open`. Ahora lee del registro, toma
+  los nombres con puntos y los grupos como los demás comandos, y pide canales de una base.
+- `export` escribía una serie guardada a otra tasa (un fasor cada cuarto de ciclo, 36
+  puntos) como un canal más del archivo, de 2001 muestras. Ahora la deja fuera y lo avisa.
+- `export --comtrade` en 2013 escribía vacía la unidad de una señal sin unidad (la salida de
+  un control), y el archivo no pasaba el `check` del propio programa (5.3.3: un carácter al
+  menos). Ahora escribe `-` y lo avisa, como ya hacía en 1999.

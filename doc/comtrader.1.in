@@ -238,6 +238,14 @@ Remove a record or a selected signal.
 .B import
 Register a derived signal made elsewhere.
 .TP
+.B resample
+Write a signal of one of the record's clocks on another of them: to a
+faster clock each sample is held through its step
+.RB ( \-\-linear
+draws a line between two), to a slower one the sample on each instant is
+taken. What takes its channels sample for sample (an impedance, a
+calculation) can then take it beside that clock's own.
+.TP
 .B note
 Append a conclusion to
 .IR findings.jsonl .

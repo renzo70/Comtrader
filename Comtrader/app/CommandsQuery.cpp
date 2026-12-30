@@ -148,7 +148,7 @@ int timing(const Args& args) {
         if (record.empty()) return cli::emit(cli::fail("no active record", "timing"), json);
         const Json digital = readDigital(*project, record);
         const Json meta = metaFromStore(*project, record);
-        const double duration = meta.getDouble("duration", 0.0);
+        const double duration = store::spanOf(meta).duration;
         const std::vector<std::string> filter = splitCsv(args.value("--ch", ""));
         const std::set<std::string> wanted(filter.begin(), filter.end());
 
@@ -235,7 +235,7 @@ int soe(const Args& args) {
         const Json ref_meta = metaFromStore(*project, records.front());
         bool trig_ok = false;
         const double trig = triggerOffset(ref_meta, trig_ok) + recordOffset(*project, records.front());
-        const double rate = ref_meta.getDouble("sample_rate", 0.0);
+        const double rate = store::fastestRate(ref_meta);
         const int ms_dec = rate > 0 ? std::clamp(static_cast<int>(std::ceil(std::log10(rate / 1e3) - 1e-9)), 1, 6) : 3;
         auto when = [&](double t) {
             char b[48];

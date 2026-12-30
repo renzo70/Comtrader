@@ -86,11 +86,8 @@ int report(const Args& args) {
         bool trig_ok = false;
         const double off = recordOffset(*project, rec);
         const double trig = triggerOffset(meta, trig_ok) + off;
-        double t0 = off, dur = meta.getDouble("duration", 0.0);
-        if (const Json* tm = meta.getValue("time")) {
-            t0 += tm->getDouble("start", 0.0);
-            if (dur == 0.0) dur = (tm->getDouble("samples", 1.0) - 1.0) * tm->getDouble("step", 0.0);
-        }
+        const store::Span span = store::spanOf(meta);
+        const double t0 = off + span.start, dur = span.duration;
         const double tref = trig_ok ? trig : t0;
         auto ms = [&](double t) { return num((t - tref) * 1e3, "%.1f") + " ms"; };
         const double f0 = a.getDouble("frequency", 0.0);
@@ -174,8 +171,12 @@ int report(const Args& args) {
         }
         if (f0 > 0.0) {
             std::string rate;
-            if (const Json* tm = meta.getValue("time"); tm && tm->getDouble("step", 0.0) > 0.0)
-                rate = ", sampled at " + fmtMeasure(1.0 / tm->getDouble("step", 0.0)) + " Hz";
+            // (a record of several clocks: the rate of each, the slowest first)
+            if (meta.contains("time") || meta.contains("clocks"))
+                for (const store::Clock& c : store::clocksOf(meta))
+                    if (c.step > 0.0)
+                        rate += (rate.empty() ? ", sampled at " : " and ") + fmtMeasure(c.rate()) + " Hz" +
+                                (meta.contains("clocks") && store::clocksOf(meta).size() > 1 ? " (" + c.name + ")" : "");
             fact("frequency", fmtMeasure(f0) + " Hz" + rate);
         }
 

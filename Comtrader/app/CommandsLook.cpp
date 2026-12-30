@@ -451,11 +451,8 @@ int look(const Args& args) {
                 {
                     const Json meta = metaFromStore(*project, recs.front());
                     const double off = recordOffset(*project, recs.front());
-                    double t0 = off, dur = meta.getDouble("duration", 0.0);
-                    if (const Json* tm = meta.getValue("time")) {
-                        t0 += tm->getDouble("start", 0.0);
-                        if (dur == 0.0) dur = (tm->getDouble("samples", 1.0) - 1.0) * tm->getDouble("step", 0.0);
-                    }
+                    const store::Span span = store::spanOf(meta);
+                    const double t0 = off + span.start, dur = span.duration;
                     if (dur > 0.0) { a = std::max(a, t0); b = std::min(b, t0 + dur); }
                 }
                 fs::path zp(out);

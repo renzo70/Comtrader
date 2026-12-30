@@ -538,12 +538,32 @@ opened m: 10 analog, 1 digital, 2 clocks: net 2001 samples @ 10000 Hz, fast 2000
 Every signal is read at its own rate, and all are on the record's one time.
 What measures each channel at an instant (`phasor`, `sequence`, `power`,
 `locate`, `table`) takes channels of different clocks; `plot` and `look` draw
-them together. What takes its channels sample for sample (`impedance`, a
-series of sequences, `analyze`, a calculation) asks for channels of one clock,
-and says which clock each is on when they are not. `export` does not write
-such a record yet. A COMTRADE file with several rates is another thing, the
-same channels at one rate and then at another: it is opened as a record for
-each stretch.
+them together, and the page shows each trace with the samples of its clock.
+What takes its channels sample for sample (`impedance`, a series of
+sequences, `analyze`, `samples`, a calculation) asks for channels of one
+clock, and says which clock each is on when they are not. `resample` carries
+a signal to another clock of its record, so that they can be taken together:
+
+```
+comtrader resample m.INV.i --to net          # to a slower clock: the sample on each of its instants
+comtrader resample m.P.v --to fast           # to a faster one: each sample held through its step
+comtrader resample m.P.a.v --to fast --linear --as PaL     # or a line between two samples
+comtrader impedance --loop ag --v m.P.v --i m.INV.a.i_net,INV.b.i_net,INV.c.i_net --at 0.08
+```
+
+Nothing is carried unasked, because how it is done changes what is measured:
+a sample held is, on the whole, late by nearly half its step (0.81 degrees at
+50 Hz, from 10 kHz to 100 kHz), and a line between samples is not what the
+simulation saw.
+
+A COMTRADE file and a CSV hold one rate, so `export` writes one for each
+clock, with the clock's name: `export m --comtrade out` writes `out.net.cfg`
+and `out.fast.cfg` with their `.dat`, `--cff run.cff` writes `run.net.cff`
+and `run.fast.cff`, `--csv DIR` writes `analog.net.csv` and
+`analog.fast.csv`. The digitals go with the fastest clock, where the instant
+of a change is rounded least. A COMTRADE file with several rates is another
+thing, the same channels at one rate and then at another: it is opened as a
+record for each stretch.
 
 ### Calculations of your own
 

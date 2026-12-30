@@ -374,13 +374,51 @@ std::vector<Clock> clocksOf(const Json& meta) {
     return out;
 }
 
+Span spanOf(const Json& meta) {
+    const std::vector<Clock> clocks = clocksOf(meta);
+    Span s;
+    if (meta.contains("clocks")) {
+        double first = 0.0, last = 0.0;
+        bool any = false;
+        for (const Clock& c : clocks) {
+            if (!(c.samples > 0.0)) continue;
+            first = any ? std::min(first, c.start) : c.start;
+            last = any ? std::max(last, c.end()) : c.end();
+            any = true;
+        }
+        s.start = first;
+        s.duration = last - first;
+        return s;
+    }
+    s.start = clocks.front().start;
+    s.duration = meta.getDouble("duration", 0.0);
+    if (s.duration == 0.0 && clocks.front().samples > 0.0) s.duration = clocks.front().end() - clocks.front().start;
+    return s;
+}
+
+double fastestRate(const Json& meta) {
+    double rate = 0.0;
+    for (const Clock& c : clocksOf(meta)) rate = std::max(rate, c.rate());
+    return rate;
+}
+
 std::string clockOf(const Json& meta, const std::string& channel) {
     const Json* clocks = meta.getValue("clocks");
     if (clocks == nullptr || !clocks->isObject()) return "";
     const Json* entry = columnEntry(meta, channel);
     if (entry == nullptr) return "";
     if (const std::string said = entry->getString("clock", ""); !said.empty()) return said;
-    if (entry->contains("sample_rate")) return "";      // a derived signal on a base of its own
+    if (entry->contains("sample_rate")) {
+        // a series kept with its own rate and start: on a clock when it has that
+        // clock's samples, one for one (a calculation along a clock's signals)
+        const double rate = entry->getDouble("sample_rate", 0.0), start = entry->getDouble("start", 0.0);
+        if (rate > 0.0)
+            for (const Clock& c : clocksOf(meta))
+                if (c.step > 0.0 && std::abs(rate * c.step - 1.0) < 1e-9 && std::abs(start - c.start) < 0.5 * c.step &&
+                    entry->getDouble("samples", -1.0) == c.samples)
+                    return c.name;
+        return "";
+    }
     return clocks->objectItems().size() == 1 ? clocks->objectItems().begin()->first : std::string();
 }
 

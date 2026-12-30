@@ -7,6 +7,8 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -65,10 +67,53 @@ std::vector<int> reconstruct(const Json& sig, long n, double step, double start)
     return states;
 }
 
-// Gather the active record's selection into a WriteRecord (physical units).
+// One of the files a record is written as: all of a record of one time base;
+// of a record of several clocks, the signals of one of them (a COMTRADE file,
+// a CSV, hold one rate), with the digitals where `digitals` says.
+struct Part {
+    store::Clock clock;       // (its name: "" for a record of one base)
+    bool one_of_several = false;
+    bool digitals = true;
+};
+
+// The parts a record is written in: one, or one for each of its clocks that
+// has a selected signal, the slowest first. The digitals go with the fastest
+// clock, where the instant of a change is rounded least (DESIGN 21.9, 3).
+std::vector<Part> partsOf(const Project& project, const std::string& record, const Json& meta, std::vector<std::string>& left_out) {
+    const std::vector<store::Clock> clocks = store::clocksOf(meta);
+    if (!meta.contains("clocks") || clocks.size() < 2) return {Part{}};
+    std::map<std::string, int> count;
+    for (const char* kind : {"channels", "derived"})
+        for (const std::string& name : selectedFor(project, kind, record)) {
+            const std::string c = store::clockOf(meta, name);
+            if (c.empty()) left_out.push_back(name);  // a series on a time base of its own
+            else ++count[c];
+        }
+    const bool any_digital = !selectedFor(project, "digital", record).empty();
+    std::vector<Part> parts;
+    for (std::size_t k = 0; k < clocks.size(); ++k) {
+        const bool fastest = k + 1 == clocks.size();
+        if (count[clocks[k].name] == 0 && !(fastest && any_digital)) continue;
+        parts.push_back({clocks[k], true, fastest});
+    }
+    return parts;
+}
+
+// PREFIX or FILE.ext with the part's clock in it: out/run -> out/run.fast, run.cff -> run.fast.cff
+std::string pathFor(const std::string& path, const Part& part, bool has_extension) {
+    if (!part.one_of_several) return path;
+    if (!has_extension) return path + "." + part.clock.name;
+    const fs::path p(path);
+    return (p.parent_path() / (p.stem().string() + "." + part.clock.name + p.extension().string())).string();
+}
+
+// Gather the active record's selection into a WriteRecord (physical units):
+// all of it, or the signals of one clock.
 io::WriteRecord gather(const Project& project, const std::string& record, const Json& meta,
-                       const std::string& revision, const std::string& freq = "", bool need_freq = true) {
+                       const std::string& revision, const std::string& freq = "", bool need_freq = true,
+                       const Part& part = {}, std::vector<std::string>* left_out = nullptr) {
     const fs::path dir = project.signalsDir() / record;
+    const auto ofPart = [&](const std::string& name) { return !part.one_of_several || store::clockOf(meta, name) == part.clock.name; };
     // COMTRADE-born records carry samples/sample_rate at the top; a canonical
     // store carries its time base under "time" (start/step/samples)
     long n = static_cast<long>(meta.getDouble("samples", 0.0));
@@ -80,8 +125,14 @@ io::WriteRecord gather(const Project& project, const std::string& record, const 
             if (st > 0.0) rate = 1.0 / st;
         }
     }
+    double start = meta.getValue("time") != nullptr ? meta.getValue("time")->getDouble("start", 0.0) : 0.0;
+    if (meta.contains("clocks")) {  // the part's clock, or the record's only one
+        const store::Clock c = part.one_of_several ? part.clock : store::clocksOf(meta).front();
+        n = static_cast<long>(c.samples);
+        rate = c.rate();
+        start = c.start;
+    }
     const double step = rate > 0 ? 1.0 / rate : 0.0;
-    const double start = meta.getValue("time") != nullptr ? meta.getValue("time")->getDouble("start", 0.0) : 0.0;
 
     io::WriteRecord rec;
     rec.station = meta.getString("station", "");
@@ -105,6 +156,7 @@ io::WriteRecord gather(const Project& project, const std::string& record, const 
 
     const Json* meta_analog = meta.getValue("analog");
     for (const std::string& name : selectedFor(project, "channels", record)) {
+        if (!ofPart(name)) continue;
         const store::Column col = store::readColumn(dir, meta, name);
         io::WriteChannel ch;
         ch.name = name;
@@ -118,7 +170,15 @@ io::WriteRecord gather(const Project& project, const std::string& record, const 
         rec.analog.push_back(std::move(ch));
     }
     for (const std::string& name : selectedFor(project, "derived", record)) {
+        if (!ofPart(name)) continue;
         const store::Column col = store::readColumn(dir, meta, name);
+        // a series kept on a time of its own (a phasor a cycle, a stretch): the
+        // file holds one rate, and its samples are not the file's
+        if (static_cast<long>(col.values.size()) != n || (rate > 0.0 && std::abs(col.sample_rate / rate - 1.0) > 1e-9) ||
+            std::abs(col.start - start) > 0.5 * step) {
+            if (left_out != nullptr) left_out->push_back(name);
+            continue;
+        }
         io::WriteChannel ch;
         ch.name = name;
         ch.unit = col.unit;
@@ -126,7 +186,7 @@ io::WriteRecord gather(const Project& project, const std::string& record, const 
         rec.analog.push_back(std::move(ch));  // derived: no comtrade passthrough
     }
 
-    const std::vector<std::string> digitals = selectedFor(project, "digital", record);
+    const std::vector<std::string> digitals = part.digitals ? selectedFor(project, "digital", record) : std::vector<std::string>{};
     if (!digitals.empty() && fs::exists(dir / "digital.json")) {
         const Json digital = Json::parseObject(readFile(dir / "digital.json"));
         const Json* meta_dig =
@@ -148,15 +208,15 @@ io::WriteRecord gather(const Project& project, const std::string& record, const 
 }
 
 void writeCsvBundle(const fs::path& outdir, const io::WriteRecord& rec, const fs::path& store_dir,
-                    const Json& meta) {
+                    const Json& meta, const std::string& analog_file = "analog.csv", double start = 0.0) {
     fs::create_directories(outdir);
-    std::ofstream csv(outdir / "analog.csv");
+    std::ofstream csv(outdir / analog_file);
     csv << std::setprecision(17) << "time";
     for (const auto& ch : rec.analog) csv << "," << ch.name;
     csv << "\n";
     const double step = rec.sample_rate > 0 ? 1.0 / rec.sample_rate : 0.0;
     for (long i = 0; i < rec.samples; ++i) {
-        csv << i * step;
+        csv << start + i * step;
         for (const auto& ch : rec.analog) {
             csv << "," << (static_cast<std::size_t>(i) < ch.values.size() ? ch.values[i] : 0.0);
         }
@@ -185,61 +245,127 @@ int exportCmd(const Args& args) {
         if (record.empty()) return cli::emit(cli::fail("no active record", "export"), json);
         if (!hasRecord(*project, record)) return cli::emit(cli::fail("record not found: " + record, "export"), json);
         const Json meta = metaFromStore(*project, record);
-        requireOneClock(meta, record, "export");
         const fs::path store_dir = project->signalsDir() / record;
+        // a record of several clocks: a file for each, which hold one rate
+        std::vector<std::string> left_out;
+        const std::vector<Part> parts = partsOf(*project, record, meta, left_out);
+        const bool several = parts.empty() || parts.front().one_of_several;
+        if (parts.empty()) throw std::runtime_error("nothing of " + record + " is selected to write: comtrader select " + record + " -a all");
+        // (a record of one base: gather finds them, and they are said once)
+        const auto warnLeftOut = [&] {
+            std::sort(left_out.begin(), left_out.end());
+            left_out.erase(std::unique(left_out.begin(), left_out.end()), left_out.end());
+            for (const std::string& name : left_out)
+                std::cerr << "warning: " << name << " is a series on a time of its own, not sampled as " << record
+                          << (several ? "'s clocks" : "") << ": left out\n";
+        };
 
         if (const std::string prefix = args.value("--comtrade", ""); !prefix.empty()) {
             const std::string rev = args.value("--rev", "2013");
             // FLOAT32 is 2013's; before it, 16-bit integers
             const std::string dat = args.value("--dat", rev == "2013" ? "float32" : "int16");
-            const io::WriteRecord rec = gather(*project, record, meta, rev, args.value("--freq", ""));
-            std::string cfg_out, dat_out;
-            std::vector<std::string> notes;
-            io::writeComtrade(prefix, rec, dat, cfg_out, dat_out, &notes);
-            for (const std::string& n : notes) std::cerr << "warning: " << n << '\n';
             Json response = cli::ok();
-            response.put("cfg", cfg_out);
-            response.put("dat", dat_out);
-            response.put("analog", static_cast<double>(rec.analog.size()));
-            response.put("digital", static_cast<double>(rec.digital.size()));
-            response.put("format", dat);
+            Json files = Json::array();
+            std::ostringstream said;
+            for (const Part& part : parts) {
+                const io::WriteRecord rec = gather(*project, record, meta, rev, args.value("--freq", ""), true, part, &left_out);
+                std::string cfg_out, dat_out;
+                std::vector<std::string> notes;
+                io::writeComtrade(pathFor(prefix, part, false), rec, dat, cfg_out, dat_out, &notes);
+                for (const std::string& n : notes) std::cerr << "warning: " << n << '\n';
+                Json one = several ? Json::object() : cli::ok();
+                one.put("cfg", cfg_out);
+                one.put("dat", dat_out);
+                one.put("analog", static_cast<double>(rec.analog.size()));
+                one.put("digital", static_cast<double>(rec.digital.size()));
+                one.put("format", dat);
+                said << "wrote " << cfg_out << " + " << dat_out << " (" << rec.analog.size() << " analog, " << rec.digital.size()
+                     << " digital, " << dat;
+                if (several) {
+                    one.put("clock", part.clock.name);
+                    one.put("sample_rate", part.clock.rate());
+                    files.push(one);
+                    said << "; clock " << part.clock.name << ", " << fmtMeasure(part.clock.rate()) << " Hz";
+                } else {
+                    response = one;
+                }
+                said << ")\n";
+            }
+            warnLeftOut();
+            if (several) response.put("files", files);
             if (json) return cli::emit(response, true);
-            std::cout << "wrote " << cfg_out << " + " << dat_out << " (" << rec.analog.size()
-                      << " analog, " << rec.digital.size() << " digital, " << dat << ")\n";
+            std::cout << said.str();
             return 0;
         }
 
         if (const std::string file = args.value("--cff", ""); !file.empty()) {
             const std::string dat = args.value("--dat", "float32");
-            const io::WriteRecord rec = gather(*project, record, meta, "2013", args.value("--freq", ""));
             std::string hdr;
             if (const std::string h = args.value("--hdr", ""); !h.empty()) {
                 std::ifstream in(h, std::ios::binary);
                 if (!in.is_open()) return cli::emit(cli::fail("cannot read " + h, "export"), json);
                 hdr.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             }
-            std::vector<std::string> notes;
-            io::writeCff(file, rec, dat, hdr, &notes);
-            for (const std::string& n : notes) std::cerr << "warning: " << n << '\n';
             Json response = cli::ok();
-            response.put("cff", file);
-            response.put("analog", static_cast<double>(rec.analog.size()));
-            response.put("digital", static_cast<double>(rec.digital.size()));
-            response.put("format", dat);
+            Json files = Json::array();
+            std::ostringstream said;
+            for (const Part& part : parts) {
+                const io::WriteRecord rec = gather(*project, record, meta, "2013", args.value("--freq", ""), true, part, &left_out);
+                const std::string out = pathFor(file, part, true);
+                std::vector<std::string> notes;
+                io::writeCff(out, rec, dat, hdr, &notes);
+                for (const std::string& n : notes) std::cerr << "warning: " << n << '\n';
+                Json one = several ? Json::object() : cli::ok();
+                one.put("cff", out);
+                one.put("analog", static_cast<double>(rec.analog.size()));
+                one.put("digital", static_cast<double>(rec.digital.size()));
+                one.put("format", dat);
+                said << "wrote " << out << " (" << rec.analog.size() << " analog, " << rec.digital.size() << " digital, " << dat;
+                if (several) {
+                    one.put("clock", part.clock.name);
+                    one.put("sample_rate", part.clock.rate());
+                    files.push(one);
+                    said << "; clock " << part.clock.name << ", " << fmtMeasure(part.clock.rate()) << " Hz";
+                } else {
+                    response = one;
+                }
+                said << ")\n";
+            }
+            warnLeftOut();
+            if (several) response.put("files", files);
             if (json) return cli::emit(response, true);
-            std::cout << "wrote " << file << " (" << rec.analog.size() << " analog, " << rec.digital.size()
-                      << " digital, " << dat << ")\n";
+            std::cout << said.str();
             return 0;
         }
 
         if (const std::string dir = args.value("--csv", ""); !dir.empty()) {
-            const io::WriteRecord rec = gather(*project, record, meta, args.value("--rev", "2013"), args.value("--freq", ""), false);
-            writeCsvBundle(dir, rec, store_dir, meta);
             Json response = cli::ok();
             response.put("dir", dir);
-            response.put("analog", static_cast<double>(rec.analog.size()));
+            Json files = Json::array();
+            std::size_t analog = 0;
+            std::ostringstream said;
+            for (const Part& part : parts) {
+                const io::WriteRecord rec = gather(*project, record, meta, args.value("--rev", "2013"), args.value("--freq", ""), false, part, &left_out);
+                // (a record of one base: analog.csv, its time from 0 as it always was)
+                const std::string name = several ? "analog." + part.clock.name + ".csv" : "analog.csv";
+                writeCsvBundle(dir, rec, store_dir, meta, name, several ? part.clock.start : 0.0);
+                analog += rec.analog.size();
+                if (!several) continue;
+                Json one = Json::object();
+                one.put("file", name);
+                one.put("clock", part.clock.name);
+                one.put("sample_rate", part.clock.rate());
+                one.put("analog", static_cast<double>(rec.analog.size()));
+                one.put("rows", static_cast<double>(rec.samples));
+                files.push(one);
+                said << "  " << name << ": " << rec.analog.size() << " analog, " << rec.samples << " rows (clock " << part.clock.name
+                     << ", " << fmtMeasure(part.clock.rate()) << " Hz)\n";
+            }
+            response.put("analog", static_cast<double>(analog));
+            warnLeftOut();
+            if (several) response.put("files", files);
             if (json) return cli::emit(response, true);
-            std::cout << "wrote CSV bundle to " << dir << "\n";
+            std::cout << "wrote CSV bundle to " << dir << "\n" << said.str();
             return 0;
         }
 
@@ -260,6 +386,7 @@ int exportCmd(const Args& args) {
                     me.put("dtype", e.getString("dtype", "<f4"));
                     if (const Json* s = e.getValue("samples")) me.put("samples", *s);
                     if (const Json* s = e.getValue("stats")) me.put("stats", *s);
+                    if (const std::string c = store::clockOf(meta, name); !c.empty()) me.put("clock", c);
                     analog.put(name, me);
                 }
             };
@@ -272,8 +399,14 @@ int exportCmd(const Args& args) {
             Json manifest = Json::object();
             manifest.put("format", "comtrader-package-v1");
             manifest.put("record", record);
-            manifest.put("samples", meta.getDouble("samples", 0.0));
-            manifest.put("sample_rate", meta.getDouble("sample_rate", 0.0));
+            // the time of its signals: the record's rate, or its clocks as the record says them
+            if (const Json* clocks = meta.getValue("clocks")) {
+                manifest.put("clocks", *clocks);
+            } else {
+                const store::Clock c = store::clocksOf(meta).front();
+                manifest.put("samples", c.samples);
+                manifest.put("sample_rate", c.rate());
+            }
             manifest.put("digital", "digital.json");
             manifest.put("analog", analog);
             writeFile(fs::path(dir) / "manifest.json", manifest.dump());

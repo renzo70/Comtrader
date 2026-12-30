@@ -253,7 +253,9 @@ int main() {
             s.sample({-40.0});
             std::vector<std::string> notes;
             s.close(&notes);
-            check(notes.size() == 1 && notes[0] == "IA: 2 samples past its range, written at its end",
+            // (and its unit, which it does not say: '-' from 1999 on)
+            check(notes.size() == 2 && notes[0] == "IA: 2 samples past its range, written at its end" &&
+                      notes[1] == "IA: no unit, written as '-'",
                   "past the range: written at its end, and said");
             check(cfgLine(s.cfg(), 2).find(",-32767,32767,") != std::string::npos, "its .cfg range, the ends");
         }

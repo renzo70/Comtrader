@@ -521,13 +521,9 @@ int plot(const Args& args) {
                                                      static_cast<int>(p.arrayItems()[1].asDouble(0.0)));
                     }
                     std::sort(d.trans.begin(), d.trans.end());
-                    double start = offset, duration = metaOf(rec).getDouble("duration", 0.0);
-                    if (const Json* tm = metaOf(rec).getValue("time")) {
-                        start += tm->getDouble("start", 0.0);
-                        // a canonical store gives its span as samples x step
-                        if (duration == 0.0)
-                            duration = (tm->getDouble("samples", 1.0) - 1.0) * tm->getDouble("step", 0.0);
-                    }
+                    // (what the record covers: all its clocks, where it has several)
+                    const store::Span span = store::spanOf(metaOf(rec));
+                    const double start = offset + span.start, duration = span.duration;
                     d.d0 = start; d.d1 = start + duration;
                     dmin = std::min(dmin, d.d0); dmax = std::max(dmax, d.d1);
                     ax.digital.push_back(std::move(d));

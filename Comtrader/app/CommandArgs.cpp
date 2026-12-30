@@ -99,6 +99,13 @@ std::map<std::string, std::vector<Arg>> build() {
         opt("-o", "FILE.csv", "path", "the file written (else the standard output)").aka("--output"),
     };
     t["rm"] = {pos("TARGET", "record", "the record removed, or one selected signal of a record (REC.CH)").orType("channel").req()};
+    t["resample"] = {
+        pos("REC.CH,...", "channel", "the signals carried to another clock of their record (a group stands for its members)").csv().req(),
+        opt("--to", "CLOCK", "id", "the clock they are written on, one of the record's (info lists them)").req(),
+        sw("--hold", "to a faster clock: each sample held through its step (what is done when nothing is said)"),
+        sw("--linear", "a line between two samples: for steps that are not in a whole ratio, or a slow signal without its stairs"),
+        opt("--as", "NAME", "id", "the name of the signal written, for one signal (else CH_CLOCK)"),
+    };
     t["import"] = {
         pos("REC", "record", "the record the signal belongs to").req(),
         pos("FILE", "path", "the signal's samples, a .f32 or .f64 file as long as the record's").req(),

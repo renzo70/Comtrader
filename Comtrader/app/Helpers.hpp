@@ -307,18 +307,6 @@ inline void requireAlike(const Json& meta_a, const std::string& a, const store::
                              " takes its channels from one time base");
 }
 
-// Refuses (throws) a record of several time bases, for a command that still
-// writes or reads a record as one of a single rate.
-inline void requireOneClock(const Json& meta, const std::string& record, const std::string& what) {
-    if (!meta.contains("clocks")) return;
-    const std::vector<store::Clock> clocks = store::clocksOf(meta);
-    if (clocks.size() < 2) return;
-    std::string names;
-    for (const store::Clock& c : clocks) names += (names.empty() ? "" : ", ") + c.name;
-    throw std::runtime_error(record + " has " + std::to_string(clocks.size()) + " clocks (" + names + "), and " + what +
-                             " takes a record of one: it does not write the others yet");
-}
-
 // Names of all registered records.
 inline std::vector<std::string> recordNames(const app::Project& project) {
     std::vector<std::string> names;

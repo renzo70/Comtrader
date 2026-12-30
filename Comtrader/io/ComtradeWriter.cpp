@@ -119,10 +119,11 @@ void writeCfg(const std::string& path, const CfgText& t, std::vector<std::string
         if (out != text) note(what + " '" + text + "' written as '" + out + "'");
         return out;
     };
-    // 1999's unit is critical, one character at least (5.3.3)
+    // from 1999 on the unit is critical, one character at least (5.3.3): a
+    // signal without one (a control's output, a ratio) says '-'
     auto unit = [&](const std::string& text, const std::string& channel) {
         std::string out = field(text, 32, "unit");
-        if (r1999 && out.find_first_not_of(' ') == std::string::npos) {
+        if (!r1991 && out.find_first_not_of(' ') == std::string::npos) {
             note(channel + ": no unit, written as '-'");
             out = "-";
         }

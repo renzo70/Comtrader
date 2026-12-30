@@ -60,6 +60,12 @@
   };
   // A number as it is, without the zeros that say nothing: 50, 2000, 15625.5
   const plain = (v) => String(Number(Number(v).toPrecision(7)));
+  // The time bases a record names (DESIGN 21), the longest step first: its
+  // "clocks", or none when it has the one time of a record of one rate.
+  const clocksOf = (meta) => (meta && meta.clocks && typeof meta.clocks === 'object'
+    ? Object.entries(meta.clocks).map(([name, c]) => ({ name, start: c.start || 0, step: c.step, samples: c.samples }))
+      .filter((c) => c.step > 0).sort((a, b) => b.step - a.step)
+    : []);
 
   // ------------------------------------------------------------- state
   const S = {
@@ -208,6 +214,12 @@
         t0 = Math.min(t0, c.start);
         t1 = Math.max(t1, c.start + (c.size - 1) / c.rate);
       } catch (e) { rec.said = e.message; rec.shownA.delete(ch); }
+    }
+    // (a record of several clocks: what all of them cover, whichever is shown)
+    for (const c of clocksOf(meta)) {
+      if (!(c.samples > 0 && c.step > 0)) continue;
+      t0 = Math.min(t0, c.start || 0);
+      t1 = Math.max(t1, (c.start || 0) + (c.samples - 1) * c.step);
     }
     if (!(t1 > t0)) { t0 = 0; t1 = meta.duration || 1; }
     rec.t0 = t0;
@@ -1049,7 +1061,11 @@
       const head = [];
       if (rec.live) facts.appendChild(h('div', {}, h('b', { text: 'live' }), ': the run as it goes. Freeze it to measure.'));
       if (rec.f0) head.push(plain(rec.f0) + ' Hz');
-      if (rec.meta.sample_rate) head.push('sampled at ' + plain(rec.meta.sample_rate) + ' Hz');
+      const clocks = clocksOf(rec.meta);
+      if (clocks.length > 1) head.push('sampled at ' + clocks.map((c) => plain(1 / c.step) + ' Hz (' + c.name + ')').join(' and '));
+      else if (rec.meta.sample_rate) head.push('sampled at ' + plain(rec.meta.sample_rate) + ' Hz');
+      else if (clocks.length === 1) head.push('sampled at ' + plain(1 / clocks[0].step) + ' Hz');
+      else if (rec.meta.time && rec.meta.time.step > 0) head.push('sampled at ' + plain(1 / rec.meta.time.step) + ' Hz');
       if (head.length) facts.appendChild(h('div', { text: head.join(', ') }));
       for (const { a, place } of rec.analyses) {
         if (rec.analyses.length > 1) facts.appendChild(h('h3', { text: place }));

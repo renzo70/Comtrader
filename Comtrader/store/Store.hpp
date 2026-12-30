@@ -55,6 +55,19 @@ struct Clock {
 // the one its "time" (and "sample_rate") tell, without a name.
 std::vector<Clock> clocksOf(const Json& meta);
 
+// What a record covers on its own time: from the first sample of its clocks
+// to the last of them (a record of one base: its "duration" where it says
+// one, else its samples by its step).
+struct Span {
+    double start = 0.0;
+    double duration = 0.0;
+};
+Span spanOf(const Json& meta);
+
+// The rate of the record's fastest clock (0 when it says none): what tells
+// one sample from the next in a list of times.
+double fastestRate(const Json& meta);
+
 // The name of the clock a channel (analog or derived) is on: what its entry
 // says, or the record's only one. "" for a record that names no clocks, and
 // for a derived signal that carries a time base of its own.

@@ -69,6 +69,8 @@ const std::vector<CommandSpec>& catalog() {
          "comtrader rm ALIAS | REC.CH", true},
         {"import", "Register an externally produced derived signal",
          "comtrader import REC FILE --as NAME --expr E --from A,B --unit U", true},
+        {"resample", "Write a signal of one of the record's clocks on another of them",
+         "comtrader resample REC.CH,... --to CLOCK [--hold | --linear] [--as NAME]", true},
         {"align", "Align records onto a common project time base",
          "comtrader align --by abs-time|trigger | --by onset --ch REC.CH,...\n"
          "                | --by wave --ch REF.CH,REC.CH,... [--window a,b] | --set REC --offset O|--clock REF", true},
@@ -305,6 +307,9 @@ int comtraderMain(int argc, char** argv) {
     }
     if (command == "import") {
         return commands::import(args);
+    }
+    if (command == "resample") {
+        return commands::resample(args);
     }
     if (command == "stats") {
         return commands::stats(args);

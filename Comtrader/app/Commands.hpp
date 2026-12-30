@@ -25,6 +25,7 @@ int samples(const cli::Args& args);
 int rm(const cli::Args& args);
 
 int import(const cli::Args& args);
+int resample(const cli::Args& args);
 
 int stats(const cli::Args& args);
 int compare(const cli::Args& args);

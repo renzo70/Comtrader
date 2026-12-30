@@ -268,6 +268,26 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       execFileSync(ct, ['open', 'run.store', '--as', 'run'], { cwd: pd });
       check(await until('/^All.*Line/.test(document.getElementById("tabs").textContent)') && (await tabs()) === 'All* Line Control', 'run again with other pages, the tabs follow: ' + await tabs());
       run.srv.kill();
+
+      // ---- a run solved at two steps: one record with two clocks, each signal at its rate
+      const cd = path.join(tmp, 'clocks');
+      fs.mkdirSync(cd);
+      execFileSync(stores, [cd]);
+      execFileSync(ct, ['init'], { cwd: cd });
+      execFileSync(ct, ['open', 'multi.store', '--as', 'm'], { cwd: cd });
+      const multi = await serve([], cd);
+      procs.push(multi.srv);
+      await b.go(multi.url);
+      await b.ready(30000);
+      const said = await b.json('document.querySelector("#side .facts").textContent');
+      check(/sampled at 10000 Hz \(net\) and 100000 Hz \(fast\)/.test(said), 'a record of two clocks: the page says the rate of each: ' + said.slice(0, 70));
+      check(/fault BG/.test(said), 'and its fault is found, in the signals of the net: ' + (/fault[^,]*/.exec(said) || [''])[0]);
+      await b.json('(comtraderViewer.showSignal("INV.i"), 1)');
+      const cols = await S('S.panels.filter(p => p.kind === "analog").map(p => p.traces.map(t => t.ch + "@" + t.col.rate + "x" + t.col.size).join()).join(" | ")');
+      check(/P\.a\.v@10000x2001/.test(cols) && /INV\.a\.i@100000x20001,INV\.b\.i@100000x20001,INV\.c\.i@100000x20001/.test(cols), 'each trace has the samples of its clock: ' + cols);
+      check(await S('S.records.get("m").t0 === 0 && Math.abs(S.records.get("m").t1 - 0.2) < 1e-9'), 'on one time, 0 to 0.2 s');
+      await shot('clocks');
+      multi.srv.kill();
     }
 
     // ---- a live run: followed as it goes, frozen, measured, saved, followed again

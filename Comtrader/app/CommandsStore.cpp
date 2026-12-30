@@ -331,19 +331,14 @@ int samples(const Args& args) {
         // channels of the active record.
         std::string record = activeRecord(*project);
         std::vector<std::string> channels;
-        {
-            std::string last;
-            for (const std::string& token : splitCsv(args.value("--ch", ""))) {
-                cmdutil::ChannelRef r = cmdutil::parseRef(*project, token);
-                // a bare name after REC.CH is of that record, as elsewhere
-                if (!last.empty() && token.find_first_of(".:") == std::string::npos) r = {last, token};
-                last = r.record;
-                if (channels.empty()) record = r.record;
-                else if (r.record != record)
-                    throw std::runtime_error("samples writes one record: " + token + " is of " + r.record + ", "
-                                             + channels.front() + " of " + record);
-                channels.push_back(r.channel);
-            }
+        // (as every list of channels: a name after REC.CH is of that record, a
+        // name with dots is a channel when the record has it, a group its members)
+        for (const auto& [rec, ch] : cmdutil::expandRefs(*project, {args.value("--ch", "")})) {
+            if (channels.empty()) record = rec;
+            else if (rec != record)
+                throw std::runtime_error("samples writes one record: " + ch + " is of " + rec + ", " + channels.front() +
+                                         " of " + record);
+            channels.push_back(ch);
         }
         if (record.empty()) {
             return cli::emit(cli::fail("no active record", "samples"), json);
@@ -432,6 +427,60 @@ int samples(const Args& args) {
             }
             std::cout << "wrote " << n_rows << " rows x " << channels.size()
                       << " channels to " << output_path << '\n';
+            return 0;
+        }
+
+        // A record that lives in the store (a CTP run, a SEL event report, a
+        // CSV, a capture...): the same CSV from its columns, which are to be on
+        // one time base (of a record of several clocks, on one of them).
+        if (entry->getString("cfg", "").empty()) {
+            const Json meta = cmdutil::metaFromStore(*project, record);
+            std::vector<store::Column> cols;
+            for (const std::string& ch : channels) {
+                if (!store::hasColumn(meta, ch)) {
+                    std::vector<std::string> has;
+                    if (const Json* an = meta.getValue("analog"))
+                        for (const auto& [name, e] : an->objectItems()) has.push_back(name);
+                    check(has);
+                }
+                cols.push_back(store::readColumn(project->signalsDir() / record, meta, ch));
+                if (cols.size() > 1)
+                    cmdutil::requireAlike(meta, channels.front(), cols.front(), meta, ch, cols.back(), "samples (a row is a sample)");
+            }
+            const store::Column& first = cols.front();
+            if (!(first.sample_rate > 0)) throw std::runtime_error(record + " does not say its sampling rate");
+            std::size_t n = first.values.size();
+            for (const store::Column& c : cols) n = std::min(n, c.values.size());
+            bool has_trigger = false;
+            const double trigger = cmdutil::triggerOffset(meta, has_trigger);
+            // the window counts from the first sample, or from the trigger where the record has one
+            const double from = first.start + (ref == "trigger" && has_trigger ? trigger : 0.0);
+            std::ostringstream rows;
+            rows << std::setprecision(17) << "sample,time,relative_time";
+            for (const auto& ch : channels) rows << ',' << ch;
+            rows << '\n';
+            long n_rows = 0;
+            for (std::size_t k = 0; k < n; ++k) {
+                const double t = first.start + static_cast<double>(k) / first.sample_rate, rel = t - from;
+                if (we > ws && (rel < ws || rel > we)) continue;
+                rows << (k + 1) << ',' << t << ',' << rel;
+                for (const store::Column& c : cols) rows << ',' << c.values[k];
+                rows << '\n';
+                ++n_rows;
+            }
+            if (output_path.empty() || output_path == "-") {
+                std::cout << rows.str();
+                return 0;
+            }
+            std::ofstream out(output_path, std::ios::trunc);
+            if (!out.is_open()) return cli::emit(cli::fail("cannot open output: " + output_path, "samples"), json);
+            out << rows.str();
+            Json response = cli::ok();
+            response.put("output", output_path);
+            response.put("channels", static_cast<double>(channels.size()));
+            response.put("rows", static_cast<double>(n_rows));
+            if (json) return cli::emit(response, true);
+            std::cout << "wrote " << n_rows << " rows x " << channels.size() << " channels to " << output_path << '\n';
             return 0;
         }
 

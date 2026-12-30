@@ -174,10 +174,10 @@ int table(const Args& args) {
                     }
                 }
                 std::sort(s.trans.begin(), s.trans.end());
-                double start = offset;
-                if (const Json* tm = meta.getValue("time")) start += tm->getDouble("start", 0.0);
+                const store::Span span = store::spanOf(meta);
+                const double start = offset + span.start;
                 s.dstart = start;  // validity spans the whole record, not just the window
-                s.dend = start + meta.getDouble("duration", 0.0);
+                s.dend = start + span.duration;
                 double lo = s.dstart, hi = s.dend;  // window only bounds the time axis
                 if (has) { lo = std::max(lo, ws); hi = std::min(hi, we); }
                 if (hi <= lo) continue;
