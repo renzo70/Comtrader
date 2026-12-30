@@ -1135,6 +1135,38 @@ JavaScript, ni bibliotecas de terceros en la página.
   gasta 20 px de alto por eje, que es lo que falta. Los gráficos quedan como estaban: la
   rejilla ya es tenue y los rótulos van en gris; su letra es la del motor, y cambiarla sería
   incrustar otra.
+- **La barra en una ventana estrecha** (2026-12-30). Con 820 px de ancho la barra cortaba
+  lo que no cabía (`Table` y el tema quedaban fuera de alcance), y con una corrida, que
+  añade `Freeze`, la ventana y el disparo, antes aún. Ahora pasa a una segunda fila lo que
+  no cabe (38 px más, solo entonces). Lo que dicen los cursores y la página toma el sitio
+  que queda y nunca pide fila: se recorta con puntos suspensivos.
+- **Matices de color** (2026-12-30, a pedido de Renzo). La página era de grises neutros.
+  Tres matices, todos en CSS y sin gastar alto: (1) los grises tiran un poco al azul
+  (fondo, líneas, texto secundario), en claro y en oscuro: los colores de las fases
+  resaltan más sobre un fondo frío; (2) la marca lleva tres trazos con los colores de las
+  fases, como la clave de una traza; (3) la tarjeta de la falla tiene al borde una franja
+  con el color de las fases que tomó (BG: el de b; AB: el de a sobre el de b). Los colores
+  de las trazas no cambian: son los de las figuras.
+  Renzo precisó que hablaba de los paneles, y que busca algo elegante, moderno y ligero:
+  (4) la columna de la izquierda (canales y tabla de valores) tiene un tono propio
+  (`--panel`), algo más frío que el gráfico, que sigue blanco como el papel; la tarjeta de
+  la falla y las cajas donde se escribe van sobre él en el blanco del gráfico, con un filo
+  de un píxel. En oscuro es al revés: la columna es más oscura que el gráfico.
+  Y pidió bordes, para algo que se vea industrial y robusto sin dejar de ser ligero:
+  (5) los paneles son tarjetas (canales, tabla de valores, gráfico con sus pestañas), cada
+  una con filo de un píxel y esquina pequeña, separadas 6 px sobre el tono de la página,
+  algo más oscuro que ellas. Cuesta 14 px de alto (dos separaciones y dos filos); la barra
+  bajó de 38 a 35 px para devolver parte: el gráfico queda con 821 px de alto donde tenía
+  832 (ventana de 900). Dentro de otra página (`embed`) no hay tarjetas: ahí todo píxel es
+  del gráfico.
+  (6) Una sola esquina, y pequeña (Renzo: "borde redondeado, pero poco ángulo"). La página
+  mezclaba siete radios (4, 6, 7, 8, 11, 12 y 14 px) y las fichas eran píldoras. Ahora hay
+  dos, en variables: `--r` de 4 px para los paneles y lo que flota (la caja para soltar un
+  registro, la etiqueta del puntero) y `--r-sm` de 3 px para lo que va dentro (botones,
+  fichas, cajas de texto, la tarjeta de la falla, la fila bajo el puntero). Quedan aparte
+  los círculos (el tema, el punto de la corrida) y las pestañas, que no tienen esquina. Con
+  esquinas de instrumento las fichas ya no se distinguen de los botones por la forma: los
+  distingue el tono al estar puestas.
 - **Sin registro** (2026-12-30). La barra es el nombre, `Open…` y el tema: lo que se muestra
   no tiene qué mostrar, y no se ve. El sitio donde se suelta un registro es un recuadro de
   línea cortada, al centro, con `Open…` como botón principal. El botón del tema es un

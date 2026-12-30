@@ -1272,6 +1272,10 @@
           card.appendChild(h('div', { text: 'no fault found' + (a.reason ? ': ' + a.reason : '') }));
           continue;
         }
+        // at the card's edge, the colours of the phases the fault took (AG: a's; BC: b's over c's)
+        const took = ['A', 'B', 'C'].map((l, k) => ((a.fault.type || '').indexOf(l) >= 0 ? 'var(--series-' + (k + 1) + ')' : '')).filter(Boolean);
+        card.classList.add('fault');
+        if (took.length) card.style.setProperty('--phases', 'linear-gradient(' + took.map((c, k) => c + ' ' + (100 * k / took.length) + '% ' + (100 * (k + 1) / took.length) + '%').join(', ') + ')');
         fact('fault', a.fault.type + (a.fault.from ? ' (from the ' + a.fault.from + ')' : ''));
         if (a.onset) fact('onset', fmtTime(a.onset.t) + ', first in ' + a.onset.channel);
         if (a.clearing && a.clearing.cleared) fact('cleared', fmtTime(a.clearing.t) + ', ' + sig(a.clearing.duration_ms, 3) + ' ms');

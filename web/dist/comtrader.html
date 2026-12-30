@@ -8,16 +8,19 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'">
 <title>Comtrader</title>
 <link rel="icon" href="data:,">
-<style>/* Comtrader's viewer. Colours by role; the dark values are selected, not flipped. */
+<style>/* Comtrader's viewer. Colours by role; the dark values are selected, not flipped.
+   The greys lean to blue, a little: a cool page under the three colours of the phases. */
 .viz-root {
   color-scheme: light;
-  --page:           #f4f4f2;
+  --page:           #e9edf3;
   --surface-1:      #ffffff;
-  --text-primary:   #191919;
-  --text-secondary: #666666;
-  --line:           #dcdcdc;
-  --grid:           #ececec;
-  --hover:          #f0f0ee;
+  --text-primary:   #171a1f;
+  --text-secondary: #5d6876;
+  --line:           #dfe3e9;
+  --grid:           #ebeef2;
+  --hover:          #eef1f5;
+  --panel:          #f5f7fa;
+  --panel-hover:    #e8ecf2;
   --accent:         #257de0;
   --accent-soft:    #e6f0fc;
   --accent-ink:     #1a5fb4;
@@ -26,17 +29,21 @@
   /* 1, 2, 3: the phases a, b, c, as in the figures the command writes (red, blue, green) */
   --series-1: #c0392b; --series-2: #2e86c1; --series-3: #239b56; --series-4: #f2a600;
   --series-5: #ee7fac; --series-6: #f47230; --series-7: #6a4ce2; --series-8: #17a589;
+  /* One corner for the whole page, and a small one, as on an instrument: the panels' and, inside them, the controls'. */
+  --r: 4px; --r-sm: 3px;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .viz-root {
     color-scheme: dark;
-    --page:           #111111;
-    --surface-1:      #191919;
-    --text-primary:   #efefef;
-    --text-secondary: #9c9c9c;
-    --line:           #3a3a3a;
-    --grid:           #2a2a2a;
-    --hover:          #242424;
+    --page:           #0b0e12;
+    --surface-1:      #171b21;
+    --text-primary:   #eceff3;
+    --text-secondary: #98a2af;
+    --line:           #323943;
+    --grid:           #262c34;
+    --hover:          #20262e;
+    --panel:          #11151a;
+    --panel-hover:    #1d232b;
     --accent:         #338ced;
     --accent-soft:    #17304e;
     --accent-ink:     #8fc2ff;
@@ -48,13 +55,15 @@
 }
 :root[data-theme="dark"] .viz-root {
   color-scheme: dark;
-  --page:           #111111;
-  --surface-1:      #191919;
-  --text-primary:   #efefef;
-  --text-secondary: #9c9c9c;
-  --line:           #3a3a3a;
-  --grid:           #2a2a2a;
-  --hover:          #242424;
+  --page:           #0b0e12;
+  --surface-1:      #171b21;
+  --text-primary:   #eceff3;
+  --text-secondary: #98a2af;
+  --line:           #323943;
+  --grid:           #262c34;
+  --hover:          #20262e;
+  --panel:          #11151a;
+  --panel-hover:    #1d232b;
   --accent:         #338ced;
   --accent-soft:    #17304e;
   --accent-ink:     #8fc2ff;
@@ -73,7 +82,7 @@ body {
 }
 button, input, select { font: inherit; color: inherit; }
 button {
-  background: var(--surface-1); border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--r-sm);
   padding: 3px 10px; cursor: pointer;
 }
 button:hover { background: var(--hover); }
@@ -85,11 +94,22 @@ button:focus-visible, input:focus-visible, canvas:focus-visible, summary:focus-v
    or off), and at the right what the cursors and the page say. */
 #bar {
   display: flex; align-items: center; gap: 6px; flex: none;
-  min-height: 38px; padding: 4px 14px; background: var(--surface-1); border-bottom: 1px solid var(--line);
+  min-height: 34px; padding: 4px 12px; background: var(--surface-1); border-bottom: 1px solid var(--line);
   white-space: nowrap; overflow: hidden;
+  /* a window too narrow for the buttons and the chips: a second row, not controls out of reach.
+     What the cursors and the page say takes the room that is left, and never asks for a row. */
+  flex-wrap: wrap; row-gap: 4px;
 }
 #brand { font-size: 14px; font-weight: 650; letter-spacing: -0.01em; margin-right: 8px; }
-#bar button, #bar select { height: 26px; padding: 0 10px; border-radius: 7px; }
+/* its mark: three strokes in the colours of the phases, as the key of a trace is drawn */
+#brand::before {
+  content: ""; display: inline-block; width: 12px; height: 10px; margin-right: 7px;
+  background:
+    linear-gradient(var(--series-1) 0 0) 0 0 / 100% 2px no-repeat,
+    linear-gradient(var(--series-2) 0 0) 0 4px / 100% 2px no-repeat,
+    linear-gradient(var(--series-3) 0 0) 0 8px / 100% 2px no-repeat;
+}
+#bar button, #bar select { height: 26px; padding: 0 10px; border-radius: var(--r-sm); }
 #bar button { background: transparent; }
 #bar button:hover { background: var(--hover); }
 #b-theme { border-color: transparent; padding: 0 7px; color: var(--text-secondary); }
@@ -103,32 +123,45 @@ body.embed #b-side { display: inline-block; }
 #b-side[aria-pressed="true"] { border-color: var(--accent); }
 body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #bar .sep { flex: none; width: 1px; height: 18px; background: var(--line); margin: 0 6px; }
-#bar .grow { flex: 1; }
+/* a line sets two groups apart: none after the run's controls when there is no run, none before cursors that say nothing */
+#live[hidden] + .sep, #bar .sep:has(+ #cursors:empty) { display: none; }
+#bar .grow { display: none; }
 /* a chip: a box that is not seen, over its name; on, it is tinted */
 #bar .check { position: relative; display: inline-flex; flex: none; }
 #bar .check input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 #bar .check span {
   display: inline-flex; align-items: center; height: 24px; padding: 0 10px;
-  border: 1px solid var(--line); border-radius: 12px; color: var(--text-secondary);
+  border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--text-secondary);
 }
 #bar .check:hover span { background: var(--hover); color: var(--text-primary); }
 #bar .check input:checked + span { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-ink); }
 #bar .check input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
 #calc-boxes { display: inline-flex; gap: 6px; }
 #calc-boxes:empty { display: none; }
-#cursors { color: var(--text-secondary); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+#cursors { flex: 1 1 0; min-width: 0; color: var(--text-secondary); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 #cursors b { color: var(--text-primary); font-weight: 600; }
-#status { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+#status { flex: 1 1 0; min-width: 0; text-align: right; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; }
+#status:empty { display: none; }
 #status.bad { color: var(--text-primary); font-weight: 600; }
 
 #main { flex: 1; display: flex; min-height: 0; }
+/* The panels are cards: each with a fine edge and a corner, set apart on the page's tone.
+   (Not when the page is inside another: there every pixel is the plot's.) */
+body:not(.embed) #main { padding: 6px; gap: 6px; }
+body:not(.embed) #left { gap: 6px; }
+body:not(.embed) #side, body:not(.embed) #readout, body:not(.embed) #stage { border: 1px solid var(--line); border-radius: var(--r); }
+body:not(.embed) #stage { overflow: hidden; }
+body:not(.has) #left { display: none; }
 /* The column at the left: the records and their channels and, under them,
    the table of values (Table): the page has width to spare, not height. The
    column is as wide as the widest of the two. */
-#left { flex: none; display: flex; flex-direction: column; min-height: 0; max-width: 46vw; }
+#left { flex: none; display: flex; flex-direction: column; min-height: 0; max-width: 46vw; --hover: var(--panel-hover); }
+/* The column has a tone of its own, a little cooler than the plot, which stays as white
+   as paper: the cards and the boxes to write in stand on it in the plot's white. */
+#side, #readout { scrollbar-color: var(--line) var(--panel); }
 #side {
   width: 270px; min-width: 100%; flex: 1; min-height: 0; overflow-y: auto;
-  background: var(--surface-1); border-right: 1px solid var(--line); padding: 14px 14px 18px;
+  background: var(--panel); border-right: 1px solid var(--line); padding: 14px 14px 18px;
 }
 #side:empty { display: none; }
 /* (the column may be wider, for the table under it: the list keeps its width, but for the table of the axes) */
@@ -144,14 +177,17 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #side .facts h3 { margin: 10px 0 0; text-transform: none; letter-spacing: 0; }
 #side .facts b { color: var(--text-primary); font-weight: 600; }
 /* what `analyze` concluded: a card, a row a fact; the first row, the fault, says it larger */
-#side .card { margin-top: 10px; padding: 10px 12px; background: var(--page); border-radius: 8px; }
+#side .card { position: relative; overflow: hidden; margin-top: 10px; padding: 10px 12px; background: var(--surface-1); border-radius: var(--r-sm); box-shadow: 0 0 0 1px var(--line); }
+/* a fault's card has at its edge the colours of the phases it took */
+#side .card.fault { padding-left: 15px; }
+#side .card.fault::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--phases, var(--text-secondary)); }
 #side .card > div { display: grid; grid-template-columns: 54px 1fr; column-gap: 8px; padding: 2px 0; }
 #side .card > div:only-child { display: block; }
 #side .card b { font-weight: 500; }
 #side .card > div:first-child:not(:only-child) { padding-bottom: 6px; align-items: baseline; }
 #side .card > div:first-child:not(:only-child) b { font-size: 14px; font-weight: 650; }
 #side .pick { margin-top: 8px; }
-#side .pick button { padding: 1px 9px; margin-right: 4px; border-radius: 11px; }
+#side .pick button { padding: 1px 9px; margin-right: 4px; border-radius: var(--r-sm); }
 #side .pick button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-ink); }
 #readout[hidden] { display: none; }
 #live { font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
@@ -163,17 +199,17 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #side details { margin-top: 8px; }
 #side summary { cursor: pointer; color: var(--text-secondary); }
 #side pre {
-  margin: 6px 0 0; padding: 8px; overflow-x: auto; background: var(--page);
-  border-radius: 6px; font: 11px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  margin: 6px 0 0; padding: 8px; overflow-x: auto; background: var(--surface-1);
+  border-radius: var(--r-sm); font: 11px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
-#side .chan { display: flex; align-items: center; gap: 7px; padding: 3px 6px; margin: 0 -6px; border-radius: 6px; }
+#side .chan { display: flex; align-items: center; gap: 7px; padding: 3px 6px; margin: 0 -6px; border-radius: var(--r-sm); }
 #side label.chan:hover { background: var(--hover); }
 #side .chan input { margin: 0; accent-color: var(--accent); }
 #side .chan .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side .chan .unit { color: var(--text-secondary); margin-left: auto; padding-left: 6px; }
 /* "Axes": the channels as a table, a column of boxes for each axis and one for a new axis */
 #side h3.withbtn { display: flex; align-items: center; }
-#side h3 .axes { margin-left: auto; padding: 1px 10px; border-radius: 11px; font: inherit; font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; }
+#side h3 .axes { margin-left: auto; padding: 1px 10px; border-radius: var(--r-sm); font: inherit; font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; }
 #side h3 .axes[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-ink); }
 #side .chan .cells { flex: none; display: flex; gap: 3px; margin-left: auto; padding-left: 8px; }
 #side .chan .cells + .unit { flex: none; margin-left: 0; width: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -181,9 +217,9 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #side .chan.heads .cells > * { height: auto; }
 #side .chan.heads { color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
 #side .chan.heads .cells > * { cursor: default; }
-.axnum { position: absolute; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--page); font-size: 11px; line-height: 16px; text-align: center; pointer-events: none; z-index: 2; }
+.axnum { position: absolute; min-width: 16px; padding: 0 4px; border-radius: var(--r-sm); background: var(--accent); color: var(--page); font-size: 11px; line-height: 16px; text-align: center; pointer-events: none; z-index: 2; }
 #side .key { width: 14px; height: 0; border-top: 2px solid transparent; flex: none; border-radius: 1px; }
-#side .find { width: 100%; height: 28px; margin: 2px 0 6px; padding: 0 9px; background: var(--page); border: 1px solid var(--line); border-radius: 7px; }
+#side .find { width: 100%; height: 28px; margin: 2px 0 6px; padding: 0 9px; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--r-sm); }
 #side .more { color: var(--text-secondary); padding: 2px 0; }
 
 #stage { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -198,7 +234,7 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #tabs .tabx:hover { color: var(--text-primary); }
 #tabs .tabnew { padding: 5px 10px 4px; font-size: 15px; line-height: 1; }
 #tabs .tabsave { margin-left: auto; font-size: 12px; }
-#tabs .tabname { flex: none; align-self: center; margin: 0 4px; padding: 2px 6px; border: 1px solid var(--accent); border-radius: 4px; background: var(--page); }
+#tabs .tabname { flex: none; align-self: center; margin: 0 4px; padding: 2px 6px; border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--page); }
 #plotwrap { flex: 1; position: relative; overflow-y: auto; overflow-x: hidden; min-height: 0; background: var(--surface-1); }
 #plot { display: block; width: 100%; cursor: crosshair; touch-action: none; }
 #plot.grab { cursor: grabbing; }
@@ -207,12 +243,12 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
   position: absolute; inset: 0; margin: auto; width: min(560px, calc(100% - 48px)); height: max-content;
   display: flex; flex-direction: column; align-items: center;
   text-align: center; color: var(--text-secondary); padding: 36px 40px;
-  border: 1.5px dashed var(--line); border-radius: 14px;
+  border: 1.5px dashed var(--line); border-radius: var(--r);
 }
 #empty p { margin: 4px 0; text-wrap: balance; }
 #empty .big { font-size: 20px; font-weight: 650; letter-spacing: -0.01em; color: var(--text-primary); margin-bottom: 6px; }
 #empty .note { margin-top: 14px; font-size: 12px; }
-#empty .primary { margin-top: 12px; height: 30px; padding: 0 16px; border-radius: 8px; border-color: var(--accent); background: var(--accent); color: #fff; }
+#empty .primary { margin-top: 12px; height: 30px; padding: 0 16px; border-radius: var(--r-sm); border-color: var(--accent); background: var(--accent); color: #fff; }
 #empty .primary:hover { filter: brightness(1.08); background: var(--accent); }
 body.over #empty { border-color: transparent; }
 body.over #plotwrap { outline: 2px dashed var(--accent); outline-offset: -8px; }
@@ -221,7 +257,7 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
 
 #tip {
   position: absolute; z-index: 5; pointer-events: none; min-width: 150px; max-width: 320px;
-  background: var(--surface-1); border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--r);
   box-shadow: 0 4px 14px rgba(0, 0, 0, .12); padding: 6px 8px; font-variant-numeric: tabular-nums;
 }
 #tip .t { color: var(--text-secondary); margin-bottom: 3px; }
@@ -233,15 +269,15 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
 #tip .dkey, #readout .dkey { display: inline-block; width: 12px; height: 6px; border-radius: 2px; background: var(--digital); vertical-align: middle; }
 
 #readout {
-  flex: none; max-height: 55%; overflow: auto; background: var(--surface-1);
+  flex: none; max-height: 55%; overflow: auto; background: var(--panel);
   border-right: 1px solid var(--line); border-top: 1px solid var(--line); padding: 6px 14px 10px;
 }
 #readout table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 #readout caption { text-align: left; color: var(--text-secondary); padding: 4px 0; caption-side: top; }
-#readout caption button { margin-left: 8px; padding: 1px 10px; border-radius: 11px; font-size: 12px; }
+#readout caption button { margin-left: 8px; padding: 1px 10px; border-radius: var(--r-sm); font-size: 12px; }
 #readout th, #readout td { padding: 3px 10px 3px 0; text-align: right; white-space: nowrap; }
 #readout tbody tr:hover td { background: var(--hover); }
-#readout th { font-weight: 500; font-size: 12px; color: var(--text-secondary); border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface-1); }
+#readout th { font-weight: 500; font-size: 12px; color: var(--text-secondary); border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
 #readout th:first-child, #readout td:first-child, #readout th:nth-child(2) { text-align: left; }
 #readout td.u { color: var(--text-secondary); text-align: left; }
 #readout tr.group td { color: var(--text-secondary); padding-top: 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; text-align: left; }
@@ -259,6 +295,7 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
   <select id="s-win" title="How much of the run is shown while it goes" aria-label="Window" hidden></select>
   <select id="s-trig" title="What holds the picture still while the run goes: each sweep starts where this channel rises through the middle of its swing, as a scope's trigger. Roll: no trigger, the window ends now" aria-label="Trigger" hidden></select>
   <span id="live" role="status" hidden></span>
+  <span class="sep"></span>
   <button id="b-fit" type="button" title="Show the whole record (double click on the plot)">Whole record</button>
   <button id="b-fault" type="button" title="Show the fault, from before its onset to after its clearing" hidden>Fault</button>
   <label class="check" title="Scale each panel to what the window shows, not to the whole record"><input id="c-autoy" type="checkbox"><span>Scale to the window</span></label>
@@ -1875,6 +1912,10 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
           card.appendChild(h('div', { text: 'no fault found' + (a.reason ? ': ' + a.reason : '') }));
           continue;
         }
+        // at the card's edge, the colours of the phases the fault took (AG: a's; BC: b's over c's)
+        const took = ['A', 'B', 'C'].map((l, k) => ((a.fault.type || '').indexOf(l) >= 0 ? 'var(--series-' + (k + 1) + ')' : '')).filter(Boolean);
+        card.classList.add('fault');
+        if (took.length) card.style.setProperty('--phases', 'linear-gradient(' + took.map((c, k) => c + ' ' + (100 * k / took.length) + '% ' + (100 * (k + 1) / took.length) + '%').join(', ') + ')');
         fact('fault', a.fault.type + (a.fault.from ? ' (from the ' + a.fault.from + ')' : ''));
         if (a.onset) fact('onset', fmtTime(a.onset.t) + ', first in ' + a.onset.channel);
         if (a.clearing && a.clearing.cleared) fact('cleared', fmtTime(a.clearing.t) + ', ' + sig(a.clearing.duration_ms, 3) + ' ms');
