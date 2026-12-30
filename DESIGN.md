@@ -1167,6 +1167,15 @@ JavaScript, ni bibliotecas de terceros en la página.
   los círculos (el tema, el punto de la corrida) y las pestañas, que no tienen esquina. Con
   esquinas de instrumento las fichas ya no se distinguen de los botones por la forma: los
   distingue el tono al estar puestas.
+  (7) La barra es el frente del instrumento (Renzo: "prueba el diseño que veas más pro;
+  debemos tener algo mejor que RTDS"). Es oscura, azul pizarra, también en el tema claro:
+  da peso y marca arriba sin gastar alto, y el gráfico blanco resalta bajo ella. Las fichas
+  de un mismo tipo (`RMS`, `Phasors`, `Sequences` y los cálculos propios) van juntas en un
+  bloque de segmentos, como las teclas de un instrumento: un filo entre dos y la esquina
+  solo en los extremos; así se distinguen de los botones, que van sueltos. La ficha puesta
+  es azul lleno con texto blanco. Dentro de otra página (`embed`) la barra sigue clara: esa
+  página tiene sus colores. Los ejes del gráfico siguen sin recuadro (decisión del
+  2026-12-29): no se tocaron.
 - **Sin registro** (2026-12-30). La barra es el nombre, `Open…` y el tema: lo que se muestra
   no tiene qué mostrar, y no se ve. El sitio donde se suelta un registro es un recuadro de
   línea cortada, al centro, con `Open…` como botón principal. El botón del tema es un

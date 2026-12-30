@@ -21,6 +21,9 @@
   --series-5: #ee7fac; --series-6: #f47230; --series-7: #6a4ce2; --series-8: #17a589;
   /* One corner for the whole page, and a small one, as on an instrument: the panels' and, inside them, the controls'. */
   --r: 4px; --r-sm: 3px;
+  /* The bar is the instrument's front: dark in the light theme too, the name and the controls on it. */
+  --bar-bg: #1a222d; --bar-text: #f1f4f8; --bar-text-2: #aeb8c5; --bar-line: #3d4756; --bar-hover: #283341;
+  --bar-on: #2a5d9f; --bar-on-ink: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .viz-root {
@@ -90,6 +93,13 @@ button:focus-visible, input:focus-visible, canvas:focus-visible, summary:focus-v
      What the cursors and the page say takes the room that is left, and never asks for a row. */
   flex-wrap: wrap; row-gap: 4px;
 }
+/* (not inside another page: that page has its colours) */
+body:not(.embed) #bar {
+  --surface-1: var(--bar-bg); --text-primary: var(--bar-text); --text-secondary: var(--bar-text-2);
+  --line: var(--bar-line); --hover: var(--bar-hover); --accent-soft: var(--bar-on); --accent-ink: var(--bar-on-ink);
+  background: var(--bar-bg); border-bottom-color: var(--bar-bg); color: var(--bar-text);
+}
+body:not(.embed) #bar select { color-scheme: dark; }
 #brand { font-size: 14px; font-weight: 650; letter-spacing: -0.01em; margin-right: 8px; }
 /* its mark: three strokes in the colours of the phases, as the key of a trace is drawn */
 #brand::before {
@@ -120,13 +130,20 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #bar .check { position: relative; display: inline-flex; flex: none; }
 #bar .check input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 #bar .check span {
-  display: inline-flex; align-items: center; height: 24px; padding: 0 10px;
-  border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--text-secondary);
+  display: inline-flex; align-items: center; height: 26px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 0; color: var(--text-secondary);
 }
 #bar .check:hover span { background: var(--hover); color: var(--text-primary); }
 #bar .check input:checked + span { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-ink); }
 #bar .check input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
-#calc-boxes { display: inline-flex; gap: 6px; }
+#calc-boxes { display: inline-flex; }
+/* The boxes of one kind, side by side, are one block of segments, as the keys of an
+   instrument: an edge between two, the corner at the ends of the block. */
+#bar .check + .check, #bar .check + #calc-boxes { margin-left: -7px; }
+#calc-boxes .check + .check { margin-left: -1px; }
+#bar .sep + .check span, #bar button + .check span { border-top-left-radius: var(--r-sm); border-bottom-left-radius: var(--r-sm); }
+#bar .check:has(+ .sep) span, #bar .check:has(+ #calc-boxes:empty) span, #calc-boxes .check:last-child span { border-top-right-radius: var(--r-sm); border-bottom-right-radius: var(--r-sm); }
+#bar .check:hover, #bar .check:has(input:checked) { z-index: 1; }
 #calc-boxes:empty { display: none; }
 #cursors { flex: 1 1 0; min-width: 0; color: var(--text-secondary); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 #cursors b { color: var(--text-primary); font-weight: 600; }
