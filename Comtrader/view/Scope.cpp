@@ -143,6 +143,8 @@ struct Scope::Impl {
     double A = NaN, B = NaN, hover = NaN, bandA = NaN, bandB = NaN;
     double boxA = NaN, boxB = NaN;      // the band's, when it is a box: from here down to here
     bool autoY = false, sweep = false, trig = false;
+    bool read = false;      // the values written beside the cursors: when no table says them
+    int said = 0;           // how many of them the last frame wrote
     double tref = 0;
     std::string trigBy;
     double x0 = LEFT, x1 = 0, yAxis = 0;
@@ -408,6 +410,7 @@ void Scope::Impl::draw(draw::Context& c, const Columns& cols) {
 // what changes as the pointer moves: drawn over the rest, kept
 void Scope::Impl::drawOver(draw::Context& c, const Columns& cols) {
     c.set_font(draw::FontId::Sans);
+    said = 0;
     // The cursors, each in its colour: its line, its letter on a flag and,
     // beside the flag, its time; where it meets a trace, a dot on the sample
     // it reads (the nearest, as the table of values does). Between two, how
@@ -425,6 +428,12 @@ void Scope::Impl::drawOver(draw::Context& c, const Columns& cols) {
         c.stroke();
         for (const Panel& p : panels) {
             if (p.digital || p.pwm || !(p.hi > p.lo)) continue;
+            // (the value of each, beside its dot, when the page asks for them: with its table of
+            // values open they would say it twice. In the axis's own figures, thousands where it counts in thousands)
+            const double topv = std::max(std::abs(p.lo), std::abs(p.hi));
+            const double div = topv >= 1e7 ? 1e6 : topv >= 1e4 ? 1e3 : 1;
+            struct Read { double y; std::string s; RGB k; };
+            std::vector<Read> reads;
             for (const Trace& tr : p.traces) {
                 if (!cols.has(tr.col)) continue;
                 const double rate = cols.rate(tr.col), start = cols.start(tr.col);
@@ -443,6 +452,28 @@ void Scope::Impl::drawOver(draw::Context& c, const Columns& cols) {
                 c.begin_new_sub_path();
                 c.arc(px, py, 3, 0, 2 * M_PI);
                 c.fill();
+                const double u = v / div, mag = std::abs(u);
+                reads.push_back({ py, fixed(u, mag > 0 ? std::clamp(3 - static_cast<int>(std::floor(std::log10(mag))), 0, 3) : 0), tr.color });
+            }
+            // The values, each at the height of its dot, on the side away from the
+            // other cursor; those that would write over one another move apart.
+            if (reads.empty() || !read) continue;
+            said += static_cast<int>(reads.size());
+            std::sort(reads.begin(), reads.end(), [](const Read& a, const Read& b) { return a.y < b.y; });
+            const double pitch = 13, top = p.y + 6, low = p.y + p.h - 6;
+            for (std::size_t i = 0; i < reads.size(); ++i) reads[i].y = std::max(reads[i].y, i ? reads[i - 1].y + pitch : top);
+            for (std::size_t i = reads.size(); i-- > 0;) reads[i].y = std::min(reads[i].y, i + 1 < reads.size() ? reads[i + 1].y - pitch : low);
+            double wide = 0;
+            for (const Read& r : reads) wide = std::max(wide, width(c, r.s, 10));
+            bool right = side >= 0;
+            if (right ? x + 9 + wide + 3 > x1 : x - 9 - wide - 3 < x0) right = !right;
+            for (const Read& r : reads) {
+                const double w = width(c, r.s, 10);
+                rgb(c, surface, 0.86);
+                c.rectangle(right ? x + 6 : x - 6 - w - 6, r.y - 6.5, w + 6, 13);
+                c.fill();
+                rgb(c, r.k);
+                say(c, r.s, right ? x + 9 : x - 9, r.y, right ? Al::Left : Al::Right, 10, true);
             }
         }
         rgb(c, k);
@@ -463,6 +494,15 @@ void Scope::Impl::drawOver(draw::Context& c, const Columns& cols) {
         else if (side > 0) put(true);
         else if (!put(true)) put(false);
     };
+    // the stretch from one cursor to the other, a shade lighter than a mark: what the table measures
+    if (!std::isnan(A) && !std::isnan(B) && A != B) {
+        const double xa = std::clamp(xOf(std::min(A, B)), x0, x1), xb = std::clamp(xOf(std::max(A, B)), x0, x1);
+        if (xb > xa) {
+            rgb(c, text, 0.045);
+            for (const Panel& p : panels) c.rectangle(xa, p.y, xb - xa, p.h);
+            c.fill();
+        }
+    }
     const bool both = shown(A) && shown(B);
     if (both) {     // how far apart, on a line from one flag to the other, when there is room for it
         const double xa = std::round(xOf(std::min(A, B))), xb = std::round(xOf(std::max(A, B)));
@@ -991,6 +1031,7 @@ bool Scope::frame(const std::string& text, const Columns& cols, const draw::Font
                 held += e.dump();
             }
         s.autoY = j.getBool("autoY");
+        s.read = j.getBool("read");
         s.sweep = false;
         if (const Json* sw = j.getValue("sweep"); sw && sw->isObject()) {
             s.sweep = true;
@@ -1034,8 +1075,8 @@ bool Scope::frame(const std::string& text, const Columns& cols, const draw::Font
         s.drawOver(over, cols);
         over.rgba(px_, true);
         // where things are, for the page to point at them
-        char b[160];
-        std::snprintf(b, sizeof b, "{\"W\":%.6g,\"H\":%.6g,\"x0\":%.6g,\"x1\":%.6g,\"yAxis\":%.6g,\"panels\":[", s.W, s.H, s.x0, s.x1, s.yAxis);
+        char b[200];
+        std::snprintf(b, sizeof b, "{\"W\":%.6g,\"H\":%.6g,\"x0\":%.6g,\"x1\":%.6g,\"yAxis\":%.6g,\"read\":%d,\"panels\":[", s.W, s.H, s.x0, s.x1, s.yAxis, s.said);
         geo_ = b;
         for (std::size_t i = 0; i < s.panels.size(); ++i) {
             const Panel& p = s.panels[i];

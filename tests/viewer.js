@@ -135,16 +135,37 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       return { columns: new Set(at).size, wide: document.getElementById('side').clientWidth, rows: at.length };
     })()`);
     const narrow = await lists();
+    const reads = async () => { await b.eval('comtraderViewer.drawNow()'); return S('S.geom.read'); };
+    const beside = await reads();
     await b.eval('document.getElementById("c-table").click()');
     const wide = await lists();
+    const withTable = await reads();
     await b.eval('document.getElementById("c-table").click()');
+    // (the table shut: each trace's value is written beside the cursors; open, the table says them)
+    const traces = await S('S.panels.filter((p) => p.kind === "analog").reduce((n, p) => n + p.traces.length, 0)');
+    check(beside === 2 * traces && withTable === 0 && (await reads()) === beside, 'the values beside the cursors, one a trace and cursor, while the table is shut: ' + JSON.stringify({ beside, withTable, traces }));
     check(narrow.columns === 1 && wide.wide > narrow.wide + 150 && wide.columns === 2 && (await lists()).columns === 1,
       'the channels, in one column; in two beside the table of values; in one again: ' + JSON.stringify([narrow, wide]));
-    const rows = await b.json('Array.from(document.querySelectorAll("#readout tbody tr")).map(r => Array.from(r.cells).map(c => c.textContent.trim()))');
+    const rows = await b.json('Array.from(document.querySelectorAll("#readout table:not(#between) tbody tr")).map(r => Array.from(r.cells).map(c => c.textContent.trim()))');
     const cmd = await b.json('comtraderViewer.commandText()');
+    // under it, the stretch from A to B: the least, the most, the mean and the RMS of each signal there
+    check(await until('!document.getElementById("between").hidden && document.querySelector("#between tbody td:nth-child(6)").textContent !== ""'), 'with both cursors, the table of the stretch between them comes');
+    const span = await b.json('({ said: document.getElementById("span-said").textContent, cmd: comtraderViewer.spanCommand(), rows: Array.from(document.querySelectorAll("#between tbody tr")).map(r => Array.from(r.cells).map(c => c.textContent.trim().replace(/\\s/g, ""))) })');
     // (in the terminal the channels are selected first: the page read them in its own memory)
     execFileSync(ct, ['select', 'sel', '-a', 'all'], { cwd: dir });
     const native = JSON.parse(execFileSync(ct, cmd.split(' ').slice(1).concat(['--json']), { cwd: dir, encoding: 'utf8' }));
+    {
+      const told = JSON.parse(execFileSync(ct, span.cmd.split(' ').slice(1).concat(['--json']), { cwd: dir, encoding: 'utf8' }));
+      let same = span.rows.length > 0 && /^comtrader stats sel\.\S+ --window 0\.1525,0\.1865 --metric min,max,mean,rms$/.test(span.cmd), worst = '';
+      for (const r of span.rows) {
+        const m = told['sel.' + r[0]];
+        ['min', 'max', 'mean', 'rms'].forEach((k, i) => {
+          const v = parseFloat(r[2 + i].replace('−', '-'));
+          if (!m || !(Math.abs(v - m[k]) <= 6e-4 * Math.max(Math.abs(m[k]), Math.abs(m.rms)))) { same = false; worst = r[0] + ' ' + k + ': ' + r[2 + i] + ', the terminal ' + (m && m[k]); }
+        });
+      }
+      check(same && /^From A to B: 34(\.00)? ms$/.test(span.said), 'its figures are those of `comtrader stats --window A,B`, the command it gives: ' + span.said + ', ' + span.rows.length + ' signals' + (worst ? '; ' + worst : '') + '; ' + JSON.stringify(span.rows[0]));
+    }
     await wait(1500);   // the page takes the project's change in
     // an analysis kept in the terminal (analyze --save) comes to the open page, with its text; of the same channels, the last
     execFileSync(ct, ['analyze', 'sel', '--save'], { cwd: dir });

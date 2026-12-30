@@ -299,6 +299,8 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
 }
 #readout table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 #readout caption { text-align: left; color: var(--text-secondary); padding: 4px 0; caption-side: top; }
+/* (under the table of values, that of the stretch between the cursors) */
+#between { margin-top: 12px; }
 #readout caption button { margin-left: 8px; padding: 1px 10px; border-radius: var(--r-sm); font-size: 12px; }
 #readout th, #readout td { padding: 3px 10px 3px 0; text-align: right; white-space: nowrap; }
 #readout tbody tr:hover td { background: var(--hover); }

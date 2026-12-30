@@ -1196,6 +1196,28 @@ JavaScript, ni bibliotecas de terceros en la página.
   los ejes (`Axes`) no: sus filas son tan anchas como sus casillas. Es CSS (`columns` y una
   consulta al ancho del propio panel); en el script solo cambia que cada lista va en un
   bloque suyo (`.chans`).
+- **El tramo entre los cursores** (2026-12-30, a pedido de Renzo, tras mirar cómo mide el
+  visor de Typhoon HIL: dos cursores y un panel con sus posiciones, la diferencia, mínimo,
+  máximo, media y RMS; su manual no dice sobre qué tramo). Con A y B puestos, bajo la tabla
+  de valores sale otra, `From A to B: 50.60 ms`, con el mínimo, el máximo, la media y el
+  RMS de cada señal en ese tramo, y el tramo queda sombreado en el gráfico: lo que se mide
+  se ve. Los números son los de `comtrader stats REC.CH,... --window A,B --metric
+  min,max,mean,rms`, corrido en el motor de la página; el botón `Copy the command` da esa
+  orden. No se duplica el cálculo: es `measure::stats`. Cada señal se mide sobre sus
+  propias muestras del tramo (un registro con dos relojes no se remuestrea). Solo las
+  señales del registro: ni lo que la página calcula (RMS, secuencias) ni una corrida
+  mientras va. Va en otra tabla y no en más columnas porque cuatro columnas más harían la
+  columna izquierda más ancha que el 46 % de la ventana, a costa del gráfico; apilada
+  gasta alto de la columna izquierda (la lista de canales se desplaza), no del gráfico.
+- **Los valores junto al cursor, con la tabla cerrada** (2026-12-30, probado a pedido de
+  Renzo). Junto al punto de cada onda, su valor: del color de la onda, sobre un fondo casi
+  opaco, en las cifras del eje (un eje en kV dice `187.8` donde la tabla dice `187784` V),
+  cuatro cifras. Los de A a su izquierda y los de B a su derecha, como sus tiempos; si no
+  caben, al otro lado; los que se pisarían se separan en vertical. Solo se escriben con la
+  tabla de valores cerrada: abierta, dirían lo mismo dos veces y taparían las ondas sin
+  dar nada; cerrada, dan la lectura sin gastar la columna izquierda. No hay control nuevo:
+  la página lo pide en cada cuadro (`read`) y el motor devuelve cuántos escribió. Queda una
+  reserva: con muchas ondas en un eje se apilan y dejan de estar a la altura de su punto.
 - **Sin registro** (2026-12-30). La barra es el nombre, `Open…` y el tema: lo que se muestra
   no tiene qué mostrar, y no se ve. El sitio donde se suelta un registro es un recuadro de
   línea cortada, al centro, con `Open…` como botón principal. El botón del tema es un

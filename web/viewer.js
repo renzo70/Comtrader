@@ -93,6 +93,7 @@
     geom: null,        // the last layout
     freq: new Map(),   // record -> the frequency given here, for one that does not say its own
     phasors: null,     // {t, ref, values} of the cycle to cursor A
+    span: null,        // {a, b, values} of the stretch between the cursors: what `stats --window` says of it
     dirty: true,
     nextIn: 1,
     dropTo: null,      // a page that holds the viewer and takes the files dropped on it (the demonstrator's terminal)
@@ -1141,6 +1142,7 @@
     const sweep = S.live && S.live.running && S.live.info && S.live.size ? S.live : null;
     const f = S.ct.frame(JSON.stringify({
       W, H: Hc, dpr, view: S.view, A: S.A, B: S.B, hover: S.hover, autoY: S.autoY,
+      read: $('readout').hidden,     // the values beside the cursors, when the table that says them is shut
       band: bandOf(S.drag),
       held: S.panels.map((p, i) => (S.held.has(p.key) ? [i].concat(S.held.get(p.key)) : null)).filter(Boolean),
       sweep: sweep ? { tref: sweep.tref, trig: sweep.sweep === 'trig', by: sweep.trigBy } : null,
@@ -1153,7 +1155,7 @@
     cv.style.height = g.H + 'px';
     cv.getContext('2d').putImageData(new ImageData(f.pixels, f.width, f.height), 0, 0);
     pace.took(dpr === full, performance.now() - began);
-    S.geom = { W: g.W, H: g.H, dpr, x0: g.x0, x1: g.x1, yAxis: g.yAxis };
+    S.geom = { W: g.W, H: g.H, dpr, x0: g.x0, x1: g.x1, yAxis: g.yAxis, read: g.read };
     S.panels.forEach((p, i) => { Object.assign(p, { y: g.panels[i].y, h: g.panels[i].h, lo: g.panels[i].lo, hi: g.panels[i].hi }); });
     if (S.axesEdit || S.axnum) { S.axnum = S.axesEdit; axisNumbers(); }
   }
@@ -1412,7 +1414,7 @@
     if (S.panels.length === 0) return;
     const caption = h('caption', {}, h('span', { id: 'times' }),
       h('button', { type: 'button', id: 'b-copy', title: 'The command that measures what cursor A points at', onclick: copyCommand, text: 'Copy the command' }),
-      h('button', { type: 'button', title: 'Take the cursors away (Esc)', onclick: () => { S.A = S.B = null; S.phasors = null; updateReadout(); redraw(); }, text: 'Clear cursors' }));
+      h('button', { type: 'button', title: 'Take the cursors away (Esc)', onclick: () => { S.A = S.B = null; S.phasors = null; S.span = null; updateReadout(); redraw(); }, text: 'Clear cursors' }));
     const table = h('table', {}, caption,
       h('thead', {}, h('tr', {}, ...['Channel', 'Unit', 'Pointer', 'A', 'B', 'B − A', S.live && S.live.running ? 'Last cycle' : 'RMS, cycle to A', 'Angle'].map((t) => h('th', { scope: 'col', text: t, class: t === 'A' ? 'ca' : t === 'B' ? 'cb' : '' })))));
     const body = h('tbody');
@@ -1453,7 +1455,28 @@
     }
     table.appendChild(body);
     box.appendChild(table);
+    // Under it, what each signal does from A to B: `comtrader stats --window A,B`,
+    // a row a signal of a record (not what the page makes of them, nor a run as it goes).
+    spanCells = [];
+    const between = h('table', { id: 'between', hidden: '' },
+      h('caption', {}, h('span', { id: 'span-said' }),
+        h('button', { type: 'button', id: 'b-copy-span', title: 'The command that measures the stretch from A to B', onclick: () => copyText(spanCommand()), text: 'Copy the command' })),
+      h('thead', {}, h('tr', {}, ...['Channel', 'Unit', 'Min', 'Max', 'Mean', 'RMS'].map((t) => h('th', { scope: 'col', text: t })))));
+    const rows = h('tbody');
+    for (const c of cells) {
+      if (!c.tr || c.tr.made || c.tr.rec.live) continue;
+      const td = {};
+      const key = h('span', { class: 'key' });
+      key.style.borderTopColor = strokeOf(c.tr);
+      const row = h('tr', {}, h('td', {}, key, ' ' + (S.records.size > 1 ? c.tr.rec.name + '.' : '') + c.tr.ch), h('td', { class: 'u', text: c.tr.col.unit }));
+      for (const k of ['min', 'max', 'mean', 'rms']) row.appendChild(td[k] = h('td'));
+      rows.appendChild(row);
+      spanCells.push({ name: c.tr.rec.name + '.' + c.tr.ch, td });
+    }
+    between.appendChild(rows);
+    box.appendChild(between);
     updateReadout();
+    askSpan();
   }
 
   // A leg shown at an instant, as the engine has it: {duty, frequency, state}.
@@ -1483,6 +1506,21 @@
     if (S.A !== null) said.append(h('span', { class: 'ca', text: 'A' }), ' ' + fmtTime(S.A));
     if (S.A !== null && S.B !== null) said.append('   ', h('span', { class: 'cb', text: 'B' }), ' ' + fmtTime(S.B) + '   Δ ' + sig((S.B - S.A) * 1e3, 4) + ' ms');
     if (cells.some((c) => c.leg)) sendScene();
+    // the stretch from A to B: its table, when there are both
+    const between = $('between');
+    if (between) {
+      const two = S.A !== null && S.B !== null && S.A !== S.B && spanCells.length > 0;
+      between.hidden = !two;
+      if (two) {
+        const a = Math.min(S.A, S.B), b = Math.max(S.A, S.B);
+        const got = S.span && S.span.a === a && S.span.b === b ? S.span.values : null;
+        $('span-said').textContent = 'From ' + (S.A <= S.B ? 'A to B' : 'B to A') + ': ' + sig((b - a) * 1e3, 4) + ' ms';
+        for (const c of spanCells) {
+          const v = got && got.get(c.name);
+          for (const k of ['min', 'max', 'mean', 'rms']) c.td[k].textContent = v ? sig(v[k]) : '';
+        }
+      }
+    }
     for (const c of cells) {
       if (c.leg) {
         const p = legAt(c, S.hover), a = legAt(c, S.A), b = legAt(c, S.B);
@@ -1516,6 +1554,7 @@
   // gives them; the angles from the first voltage shown (or the first channel).
   let phasorTimer = 0;
   function askPhasors() {
+    askSpan();
     clearTimeout(phasorTimer);
     if (S.A === null) { S.phasors = null; return; }
     const at = S.A;
@@ -1544,6 +1583,37 @@
     }, 60);
   }
 
+  // What each signal does from one cursor to the other (least, most, mean and
+  // RMS), as `comtrader stats --window` gives it: over its own samples there.
+  let spanTimer = 0, spanCells = [];
+  function spanRefs(rec) {
+    const refs = [];
+    for (const c of spanCells) if ((!rec || c.name.indexOf(rec.name + '.') === 0) && refs.indexOf(c.name) < 0) refs.push(c.name);
+    return refs;
+  }
+  function askSpan() {
+    clearTimeout(spanTimer);
+    if (S.A === null || S.B === null || S.A === S.B) { S.span = null; return; }
+    const a = Math.min(S.A, S.B), b = Math.max(S.A, S.B);
+    if (S.span && S.span.a === a && S.span.b === b && spanCells.every((c) => S.span.values.has(c.name))) return;
+    spanTimer = setTimeout(() => {
+      const values = new Map();
+      for (const rec of S.records.values()) {
+        const refs = rec.live ? [] : spanRefs(rec);
+        if (refs.length === 0) continue;
+        const r = S.ct.run(['stats', refs.join(','), '--window', a + ',' + b, '--metric', 'min,max,mean,rms', '--json']);
+        if (!r.json || !r.json.ok) continue;
+        for (const name of refs) if (r.json[name]) values.set(name, r.json[name]);
+      }
+      S.span = { a, b, values };
+      updateReadout();
+    }, 60);
+  }
+  function spanCommand() {
+    const a = Math.min(S.A, S.B), b = Math.max(S.A, S.B);
+    return 'comtrader stats ' + spanRefs(null).join(',') + ' --window ' + Number(a.toFixed(6)) + ',' + Number(b.toFixed(6)) + ' --metric min,max,mean,rms';
+  }
+
   function commandText() {
     if (S.live) return 'comtrader view --live ' + S.live.name;
     const refs = [];
@@ -1554,8 +1624,8 @@
     const first = S.records.values().next().value;
     return ['comtrader analyze', first ? first.name : ''].concat(first && first.analyses.length > 0 ? first.analyses[0].args : []).join(' ');
   }
-  function copyCommand() {
-    const text = commandText();
+  function copyCommand() { copyText(commandText()); }
+  function copyText(text) {
     const done = () => status('copied: ' + text);
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => status(text));
     else status(text);
@@ -2850,6 +2920,6 @@
   // demonstrator's terminal) has it read again with follow(show): the
   // records named in show, or as `comtrader view` chooses.
   const follow = (show) => loadServed({ mode: 'project', show: show || [] });
-  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setRms, setMeasured, setCalc, setLayout, tabTo, goTo, showSignal, hasSignal, follow, axisSet, axesEdit: (on) => { S.axesEdit = !!on; renderSide(); redraw(); }, axesOf: (rec, ch) => axesOf(S.records.get(rec), ch), layoutSpec, layoutSave };
+  window.comtraderViewer = { S, openFiles, setView, commandText, spanCommand, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setRms, setMeasured, setCalc, setLayout, tabTo, goTo, showSignal, hasSignal, follow, axisSet, axesEdit: (on) => { S.axesEdit = !!on; renderSide(); redraw(); }, axesOf: (rec, ch) => axesOf(S.records.get(rec), ch), layoutSpec, layoutSave };
   window.comtraderViewer.ready = boot().catch((e) => { status(e && e.message ? e.message : String(e), true); document.body.dataset.ready = 'failed'; });
 })();
