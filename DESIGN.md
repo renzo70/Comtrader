@@ -1117,6 +1117,14 @@ JavaScript, ni bibliotecas de terceros en la página.
 - **Registros largos.** Cada canal lleva una pirámide de mínimos y máximos
   (`measure::Envelope`, bloques de 16, 256, ...): dibujar un millón de muestras cuesta lo que
   dibujar el ancho del panel, y la envolvente es exacta (ningún pico se pierde al alejar).
+- **La barra** (2026-12-30). Primer cambio del aspecto de la página, que se quiere elegante
+  y moderna sin dejar de ser ligera: solo CSS, sin fuentes ni bibliotecas. La barra dice tres
+  cosas con tres formas: lo que se hace son botones (`Whole record`, `Fault`, y en vivo
+  `Freeze` y `Save…`); lo que se muestra son fichas redondeadas que están puestas o no
+  (`Scale to the window`, `RMS`, `Phasors`, `Sequences`, los cálculos propios, `Table`),
+  teñidas con el acento cuando están puestas; y a la derecha lo que dicen los cursores y la
+  página. Los grupos van separados por una línea corta. Una ficha es la misma casilla de
+  antes (`input type=checkbox`, con su foco y su teclado), que no se ve: se ve su nombre.
 - **Los ejes, armados en la página** (2026-12-30). Quien mira decide qué señales van juntas.
   `Axes`, sobre los canales del panel lateral, hace de la lista una tabla: una fila por
   señal, una columna por eje de su registro (numerados desde arriba; mientras la tabla está

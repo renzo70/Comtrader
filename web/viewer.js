@@ -2763,7 +2763,7 @@
     for (const c of S.ct.calcs()) {
       const input = h('input', { type: 'checkbox', value: c.name });
       input.addEventListener('change', (e) => setCalc(c.name, e.target.checked));
-      box.appendChild(h('label', { class: 'check', title: c.about + ' (a calculation this page was built with)' }, input, ' ' + c.name));
+      box.appendChild(h('label', { class: 'check', title: c.about + ' (a calculation this page was built with)' }, input, h('span', { text: c.name })));
     }
   }
 

@@ -9,6 +9,8 @@
   --grid:           #ececec;
   --hover:          #f0f0ee;
   --accent:         #257de0;
+  --accent-soft:    #e6f0fc;
+  --accent-ink:     #1a5fb4;
   --digital:        #5d6d7e;
   --digital-2:      #9eacba;
   /* 1, 2, 3: the phases a, b, c, as in the figures the command writes (red, blue, green) */
@@ -26,6 +28,8 @@
     --grid:           #2a2a2a;
     --hover:          #242424;
     --accent:         #338ced;
+    --accent-soft:    #17304e;
+    --accent-ink:     #8fc2ff;
     --digital:        #8a9bab;
     --digital-2:      #5f6e7d;
     --series-1: #e5534b; --series-2: #4ea1e6; --series-3: #2fb36a; --series-4: #d28e05;
@@ -42,6 +46,8 @@
   --grid:           #2a2a2a;
   --hover:          #242424;
   --accent:         #338ced;
+  --accent-soft:    #17304e;
+  --accent-ink:     #8fc2ff;
   --digital:        #8a9bab;
   --digital-2:      #5f6e7d;
   --series-1: #e5534b; --series-2: #4ea1e6; --series-3: #2fb36a; --series-4: #d28e05;
@@ -65,21 +71,38 @@ button:focus-visible, input:focus-visible, canvas:focus-visible, summary:focus-v
   outline: 2px solid var(--accent); outline-offset: 1px;
 }
 
+/* The bar: the name, then what is done (buttons), what is shown (chips, on
+   or off), and at the right what the cursors and the page say. */
 #bar {
-  display: flex; align-items: center; gap: 8px; flex: none;
-  padding: 6px 12px; background: var(--surface-1); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 6px; flex: none;
+  min-height: 44px; padding: 6px 14px; background: var(--surface-1); border-bottom: 1px solid var(--line);
   white-space: nowrap; overflow: hidden;
 }
-#brand { font-weight: 600; margin-right: 6px; }
+#brand { font-size: 14px; font-weight: 650; letter-spacing: -0.01em; margin-right: 8px; }
+#bar button, #bar select { height: 28px; padding: 0 11px; border-radius: 7px; }
+#bar button { background: transparent; }
+#bar button:hover { background: var(--hover); }
+#b-theme { border-color: transparent; padding: 0 8px; color: var(--text-secondary); }
 /* inside another page (?embed=1): that page has its name, its files and its
    colours; the channels open when asked for */
 #b-side, body.embed #brand, body.embed #b-open, body.embed #b-theme, body.embed #bar .sep, body.embed:not(.side) #side { display: none; }
 body.embed #b-side { display: inline-block; }
 #b-side[aria-pressed="true"] { border-color: var(--accent); }
 body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
-#bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+#bar .sep { flex: none; width: 1px; height: 18px; background: var(--line); margin: 0 6px; }
 #bar .grow { flex: 1; }
-#bar .check { display: inline-flex; align-items: center; gap: 4px; color: var(--text-secondary); }
+/* a chip: a box that is not seen, over its name; on, it is tinted */
+#bar .check { position: relative; display: inline-flex; flex: none; }
+#bar .check input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#bar .check span {
+  display: inline-flex; align-items: center; height: 26px; padding: 0 11px;
+  border: 1px solid var(--line); border-radius: 13px; color: var(--text-secondary);
+}
+#bar .check:hover span { background: var(--hover); color: var(--text-primary); }
+#bar .check input:checked + span { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-ink); }
+#bar .check input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+#calc-boxes { display: inline-flex; gap: 6px; }
+#calc-boxes:empty { display: none; }
 #cursors { color: var(--text-secondary); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 #cursors b { color: var(--text-primary); font-weight: 600; }
 #status { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
@@ -110,7 +133,7 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #live.on::before, #live.frozen::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--accent); }
 #live.frozen::before { border-radius: 1px; background: var(--text-secondary); }
 #s-trig { max-width: 15em; }
-#s-win, #s-trig { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+#s-win, #s-trig { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--line); padding: 0 6px; }
 #bar [hidden] { display: none; }
 #side details { margin-top: 4px; }
 #side summary { cursor: pointer; color: var(--text-secondary); }
