@@ -1008,6 +1008,7 @@
     S.colors = {
       surface: v('--surface-1'), text: v('--text-primary'), text2: v('--text-secondary'),
       grid: v('--grid'), line: v('--line'), digital: v('--digital'), digital2: v('--digital-2'), accent: v('--accent'),
+      cursorA: v('--cursor-a'), cursorB: v('--cursor-b'),
       series: [1, 2, 3, 4, 5, 6, 7, 8].map((k) => v('--series-' + k)),
     };
   }
@@ -1066,7 +1067,7 @@
       return head + '"up":' + changes(up) + (dn ? ',"dn":' + changes(dn) : '') + '}';
     }).join() + ']}' : '}'));
     return JSON.stringify({
-      colors: { surface: C.surface, text: C.text, text2: C.text2, grid: C.grid, line: C.line, digital: C.digital, digital2: C.digital2, accent: C.accent },
+      colors: { surface: C.surface, text: C.text, text2: C.text2, grid: C.grid, line: C.line, digital: C.digital, digital2: C.digital2, accent: C.accent, cursorA: C.cursorA, cursorB: C.cursorB },
       names: S.records.size > 1, records: recs,
     }).slice(0, -1) + ',"panels":[' + panels.join() + ']}';
   }
@@ -1410,7 +1411,7 @@
       h('button', { type: 'button', id: 'b-copy', title: 'The command that measures what cursor A points at', onclick: copyCommand, text: 'Copy the command' }),
       h('button', { type: 'button', title: 'Take the cursors away (Esc)', onclick: () => { S.A = S.B = null; S.phasors = null; updateReadout(); redraw(); }, text: 'Clear cursors' }));
     const table = h('table', {}, caption,
-      h('thead', {}, h('tr', {}, ...['Channel', 'Unit', 'Pointer', 'A', 'B', 'B − A', S.live && S.live.running ? 'Last cycle' : 'RMS, cycle to A', 'Angle'].map((t) => h('th', { scope: 'col', text: t })))));
+      h('thead', {}, h('tr', {}, ...['Channel', 'Unit', 'Pointer', 'A', 'B', 'B − A', S.live && S.live.running ? 'Last cycle' : 'RMS, cycle to A', 'Angle'].map((t) => h('th', { scope: 'col', text: t, class: t === 'A' ? 'ca' : t === 'B' ? 'cb' : '' })))));
     const body = h('tbody');
     const listed = new Set();          // a signal on two axes is a row, not two
     for (const p of S.panels) {
@@ -1473,7 +1474,11 @@
     const going = S.live && S.live.running;
     if (going && S.phasors && S.phasors.live && S.phasors.ref) parts.push('the last cycle: angles from ' + S.phasors.ref.slice(S.live.rec.name.length + 1));
     times.textContent = parts.length ? parts.join('   ·   ') : going ? 'The run as it goes. Freeze it to place cursors.' : 'Click on the plot for cursor A, shift-click for B.';
-    $('cursors').textContent = S.A === null ? '' : 'A ' + fmtTime(S.A) + (S.B !== null ? '   B ' + fmtTime(S.B) + '   Δ ' + sig((S.B - S.A) * 1e3, 4) + ' ms' : '');
+    // in the bar, each cursor's letter in its colour, as its line on the plot
+    const said = $('cursors');
+    said.textContent = '';
+    if (S.A !== null) said.append(h('span', { class: 'ca', text: 'A' }), ' ' + fmtTime(S.A));
+    if (S.A !== null && S.B !== null) said.append('   ', h('span', { class: 'cb', text: 'B' }), ' ' + fmtTime(S.B) + '   Δ ' + sig((S.B - S.A) * 1e3, 4) + ' ms');
     if (cells.some((c) => c.leg)) sendScene();
     for (const c of cells) {
       if (c.leg) {

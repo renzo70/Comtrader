@@ -133,6 +133,7 @@ enum class Al { Left, Center, Right };
 
 struct Scope::Impl {
     RGB surface, text, text2, grid, line, digital, digital2, accent;   // digital2: every other row's
+    RGB cursorA, cursorB;   // each cursor's own colour (the text's, if the page names none)
     std::vector<Record> records;
     std::vector<Panel> panels;
     bool names = false;     // several records: each named above its panels
@@ -158,7 +159,7 @@ struct Scope::Impl {
 
     void layout();
     void draw(draw::Context& c, const Columns& cols);
-    void drawOver(draw::Context& c);
+    void drawOver(draw::Context& c, const Columns& cols);
     void drawAnalog(draw::Context& c, Panel& p, const Columns& cols);
     void drawDigital(draw::Context& c, Panel& p);
     void drawPwm(draw::Context& c, Panel& p, const Columns& cols);
@@ -209,6 +210,8 @@ void Scope::scene(const std::string& text) {
         s.digital = color(c->getString("digital"));
         s.digital2 = c->getValue("digital2") ? color(c->getString("digital2")) : s.digital;
         s.accent = color(c->getString("accent"));
+        s.cursorA = c->getValue("cursorA") ? color(c->getString("cursorA")) : s.text;
+        s.cursorB = c->getValue("cursorB") ? color(c->getString("cursorB")) : s.text;
     }
     s.names = j.getBool("names");
     s.records.clear();
@@ -403,25 +406,83 @@ void Scope::Impl::draw(draw::Context& c, const Columns& cols) {
 }
 
 // what changes as the pointer moves: drawn over the rest, kept
-void Scope::Impl::drawOver(draw::Context& c) {
+void Scope::Impl::drawOver(draw::Context& c, const Columns& cols) {
     c.set_font(draw::FontId::Sans);
-    // the cursors, and the pointer's hairline
-    auto cursor = [&](double t, const char* name) {
-        if (std::isnan(t)) return;
-        const double x = xOf(t);
-        if (x < x0 || x > x1) return;
-        rgb(c, text);
+    // The cursors, each in its colour: its line, its letter on a flag and,
+    // beside the flag, its time; where it meets a trace, a dot on the sample
+    // it reads (the nearest, as the table of values does). Between two, how
+    // far apart they are.
+    auto shown = [&](double t) { return !std::isnan(t) && xOf(t) >= x0 && xOf(t) <= x1; };
+    auto timeOf = [&](double t) { return std::abs(t) >= LONG ? fmtClock(t, 4) : fixed(t, 4) + " s"; };
+    const double flagY = TOP - 10.5;
+    auto cursor = [&](double t, const char* name, const RGB& k, int side) {
+        if (!shown(t)) return;
+        const double x = std::round(xOf(t));
+        rgb(c, k);
         c.set_line_width(1);
-        c.move_to(std::round(x) + 0.5, TOP - 4);
-        c.line_to(std::round(x) + 0.5, yAxis);
+        c.move_to(x + 0.5, TOP - 4);
+        c.line_to(x + 0.5, yAxis);
         c.stroke();
-        c.rectangle(std::round(x) - 7, TOP - 18, 15, 14);
+        for (const Panel& p : panels) {
+            if (p.digital || p.pwm || !(p.hi > p.lo)) continue;
+            for (const Trace& tr : p.traces) {
+                if (!cols.has(tr.col)) continue;
+                const double rate = cols.rate(tr.col), start = cols.start(tr.col);
+                const long i = std::lround((t - start) * rate);
+                if (i < 0 || i >= cols.size(tr.col)) continue;
+                const double v = cols.data(tr.col)[i] * tr.k;
+                if (!(v == v)) continue;
+                const double px = xOf(start + static_cast<double>(i) / rate);
+                const double py = p.y + p.h - (v - p.lo) / (p.hi - p.lo) * p.h;
+                if (py < p.y - 0.5 || py > p.y + p.h + 0.5 || px < x0 - 0.5 || px > x1 + 0.5) continue;
+                rgb(c, surface);
+                c.begin_new_sub_path();
+                c.arc(px, py, 4.5, 0, 2 * M_PI);
+                c.fill();
+                rgb(c, tr.color);
+                c.begin_new_sub_path();
+                c.arc(px, py, 3, 0, 2 * M_PI);
+                c.fill();
+            }
+        }
+        rgb(c, k);
+        c.rectangle(x - 7, TOP - 18, 15, 14);
         c.fill();
         rgb(c, surface);
-        say(c, name, std::round(x) + 0.5, TOP - 10.5, Al::Center, 10, true);
+        say(c, name, x + 0.5, flagY, Al::Center, 10, true);
+        // its time: on the side away from the other cursor, where it fits
+        const std::string at = timeOf(t);
+        const double w = width(c, at, 10);
+        rgb(c, k);
+        auto put = [&](bool right) {
+            if (right ? x + 13 + w > W - 2 : x - 12 - w < 2) return false;
+            say(c, at, right ? x + 13 : x - 12, flagY, right ? Al::Left : Al::Right, 10);
+            return true;
+        };
+        if (side < 0) put(false);
+        else if (side > 0) put(true);
+        else if (!put(true)) put(false);
     };
-    cursor(A, "A");
-    cursor(B, "B");
+    const bool both = shown(A) && shown(B);
+    if (both) {     // how far apart, on a line from one flag to the other, when there is room for it
+        const double xa = std::round(xOf(std::min(A, B))), xb = std::round(xOf(std::max(A, B)));
+        const double ms = std::abs(B - A) * 1e3;
+        const int dec = ms > 0 ? std::clamp(3 - static_cast<int>(std::floor(std::log10(ms))), 0, 4) : 0;
+        const std::string far = fixed(ms, dec) + " ms";
+        const double w = width(c, far, 10);
+        if (xb - xa >= w + 44) {
+            rgb(c, text2);
+            c.set_line_width(1);
+            const double y = std::round(flagY) + 0.5, m = (xa + xb) / 2;
+            c.move_to(xa + 12, y); c.line_to(m - w / 2 - 6, y);
+            c.move_to(m + w / 2 + 6, y); c.line_to(xb - 11, y);
+            c.stroke();
+            say(c, far, m, flagY, Al::Center, 10);
+        }
+    }
+    // the earlier of two says its time at its left, the later at its right: the room between is the distance's
+    cursor(A, "A", cursorA, both ? (A <= B ? -1 : 1) : 0);
+    cursor(B, "B", cursorB, both ? (B < A ? -1 : 1) : 0);
     if (!std::isnan(hover)) {
         const double x = xOf(hover);
         if (x >= x0 && x <= x1) {
@@ -970,7 +1031,7 @@ bool Scope::frame(const std::string& text, const Columns& cols, const draw::Font
         px_ = base_;
         draw::Context over(draw::Format::Png, w_, h_, fonts);
         over.scale(s.dpr, s.dpr);
-        s.drawOver(over);
+        s.drawOver(over, cols);
         over.rgba(px_, true);
         // where things are, for the page to point at them
         char b[160];

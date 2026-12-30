@@ -1176,6 +1176,17 @@ JavaScript, ni bibliotecas de terceros en la página.
   es azul lleno con texto blanco. Dentro de otra página (`embed`) la barra sigue clara: esa
   página tiene sus colores. Los ejes del gráfico siguen sin recuadro (decisión del
   2026-12-29): no se tocaron.
+- **Los cursores, cada uno de su color** (2026-12-30). Eran dos líneas negras con una letra.
+  Ahora A es ámbar y B violeta (`--cursor-a`, `--cursor-b`; más claros en oscuro), y el
+  color es el mismo en cuatro sitios: la línea y la bandera en el gráfico, la letra en la
+  barra y la cabecera de su columna en la tabla de valores. Junto a la bandera va su
+  tiempo (el del primero a su izquierda, el del segundo a su derecha) y, entre las dos, una
+  línea de cota con la distancia en ms, si cabe. Donde el cursor cruza una onda hay un
+  punto del color de la onda, sobre la muestra que se lee (la más cercana, la misma de la
+  tabla). Los valores de cada onda no se escriben sobre el gráfico: taparían las ondas
+  justo donde se mira, y están en la tabla, de la que el punto es la marca. Todo va en la
+  franja que ya ocupaban las banderas: no gasta alto. Los colores llegan al motor en
+  `colors.cursorA` y `colors.cursorB`; si no llegan, son los del texto, como antes.
 - **Sin registro** (2026-12-30). La barra es el nombre, `Open…` y el tema: lo que se muestra
   no tiene qué mostrar, y no se ve. El sitio donde se suelta un registro es un recuadro de
   línea cortada, al centro, con `Open…` como botón principal. El botón del tema es un

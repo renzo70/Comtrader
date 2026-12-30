@@ -112,6 +112,19 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       { type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [{ type: 'pointerMove', x: Math.round(X(0.1865, view)), y: Math.round(Y) }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }, { type: 'pause' }] },
     ] });
     check(Math.abs((await S('S.B')) - 0.1865) < 1e-9, 'a click with shift sets cursor B: ' + await S('S.B'));
+    // each cursor in its colour: its flag on the plot, its letter in the bar
+    const flags = await b.json(`(() => {
+      comtraderViewer.drawNow();
+      const S = comtraderViewer.S, c = document.getElementById('plot'), g = c.getContext('2d'), k = c.width / c.getBoundingClientRect().width;
+      const at = (t) => Array.from(g.getImageData(Math.round((S.geom.x0 + (t - S.view[0]) / (S.view[1] - S.view[0]) * (S.geom.x1 - S.geom.x0) - 5) * k), Math.round(6 * k), 1, 1).data.slice(0, 3));
+      const cs = getComputedStyle(document.body), rgb = (n) => { const v = cs.getPropertyValue(n).trim(); return [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16)); };
+      const bar = (cl) => { const e = document.querySelector('#cursors .' + cl); return e ? e.textContent + ' ' + getComputedStyle(e).color : ''; };
+      return { a: at(S.A), b: at(S.B), ca: rgb('--cursor-a'), cb: rgb('--cursor-b'), barA: bar('ca'), barB: bar('cb') };
+    })()`);
+    const near = (p, q) => p.every((v, i) => Math.abs(v - q[i]) <= 2);
+    check(near(flags.a, flags.ca) && near(flags.b, flags.cb) && !near(flags.ca, flags.cb), "each cursor's flag is of its colour: " + JSON.stringify([flags.a, flags.b]));
+    check(/^A rgb/.test(flags.barA) && /^B rgb/.test(flags.barB) && flags.barA.slice(2) !== flags.barB.slice(2), 'and its letter in the bar: ' + flags.barA + ', ' + flags.barB);
+    check((await text('cursors')).replace(/\s+/g, ' ') === 'A 0.1525 s B 0.1865 s Δ 34.00 ms', 'the bar says both and how far apart: ' + await text('cursors'));
     check(/B − A 34 ms \(1\.7 cycles\)/.test((await text('times')).replace(/34\.00/, '34').replace(/1\.70/, '1.7')), 'the time between them: ' + await text('times'));
 
     // the table: the values at A, and the phasors of the cycle to A, as the native command gives them

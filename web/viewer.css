@@ -15,6 +15,9 @@
   --accent-soft:    #e6f0fc;
   --accent-ink:     #1a5fb4;
   --digital:        #5d6d7e;
+  /* the two cursors, each its colour: on the plot, in the bar and over its column of the table */
+  --cursor-a:       #d97706;
+  --cursor-b:       #9333ea;
   --digital-2:      #9eacba;
   /* 1, 2, 3: the phases a, b, c, as in the figures the command writes (red, blue, green) */
   --series-1: #c0392b; --series-2: #2e86c1; --series-3: #239b56; --series-4: #f2a600;
@@ -41,6 +44,8 @@
     --accent-soft:    #17304e;
     --accent-ink:     #8fc2ff;
     --digital:        #8a9bab;
+    --cursor-a:       #fbbf24;
+    --cursor-b:       #c084fc;
     --digital-2:      #5f6e7d;
     --series-1: #e5534b; --series-2: #4ea1e6; --series-3: #2fb36a; --series-4: #d28e05;
     --series-5: #e24d8b; --series-6: #e76624; --series-7: #9887ef; --series-8: #20b8a0;
@@ -61,6 +66,8 @@
   --accent-soft:    #17304e;
   --accent-ink:     #8fc2ff;
   --digital:        #8a9bab;
+  --cursor-a:       #fbbf24;
+  --cursor-b:       #c084fc;
   --digital-2:      #5f6e7d;
   --series-1: #e5534b; --series-2: #4ea1e6; --series-3: #2fb36a; --series-4: #d28e05;
   --series-5: #e24d8b; --series-6: #e76624; --series-7: #9887ef; --series-8: #20b8a0;
@@ -97,6 +104,7 @@ button:focus-visible, input:focus-visible, canvas:focus-visible, summary:focus-v
 body:not(.embed) #bar {
   --surface-1: var(--bar-bg); --text-primary: var(--bar-text); --text-secondary: var(--bar-text-2);
   --line: var(--bar-line); --hover: var(--bar-hover); --accent-soft: var(--bar-on); --accent-ink: var(--bar-on-ink);
+  --cursor-a: #fbbf24; --cursor-b: #c084fc;
   background: var(--bar-bg); border-bottom-color: var(--bar-bg); color: var(--bar-text);
 }
 body:not(.embed) #bar select { color-scheme: dark; }
@@ -147,6 +155,8 @@ body.embed #bar { flex-wrap: wrap; row-gap: 4px; }
 #calc-boxes:empty { display: none; }
 #cursors { flex: 1 1 0; min-width: 0; color: var(--text-secondary); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 #cursors b { color: var(--text-primary); font-weight: 600; }
+#cursors .ca, #readout th.ca { color: var(--cursor-a); font-weight: 650; }
+#cursors .cb, #readout th.cb { color: var(--cursor-b); font-weight: 650; }
 #status { flex: 1 1 0; min-width: 0; text-align: right; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; }
 #status:empty { display: none; }
 #status.bad { color: var(--text-primary); font-weight: 600; }
