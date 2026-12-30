@@ -1187,6 +1187,15 @@ JavaScript, ni bibliotecas de terceros en la página.
   justo donde se mira, y están en la tabla, de la que el punto es la marca. Todo va en la
   franja que ya ocupaban las banderas: no gasta alto. Los colores llegan al motor en
   `colors.cursorA` y `colors.cursorB`; si no llegan, son los del texto, como antes.
+- **Los canales en dos columnas** (2026-12-30, a pedido de Renzo). Con la tabla de valores
+  puesta, la columna de la izquierda es tan ancha como la tabla y la lista de canales
+  dejaba a su derecha un hueco. Ahora cada lista (analógicos, PWM, digitales) va en dos
+  columnas cuando el panel tiene 400 px útiles o más: se lee bajando la primera y luego la
+  segunda, y lo que antes pedía desplazarse se ve entero. Lo que el registro dice de sí
+  (nombre, tarjeta de la falla, la caja para buscar) conserva su ancho. Con la tabla de
+  los ejes (`Axes`) no: sus filas son tan anchas como sus casillas. Es CSS (`columns` y una
+  consulta al ancho del propio panel); en el script solo cambia que cada lista va en un
+  bloque suyo (`.chans`).
 - **Sin registro** (2026-12-30). La barra es el nombre, `Open…` y el tema: lo que se muestra
   no tiene qué mostrar, y no se ve. El sitio donde se suelta un registro es un recuadro de
   línea cortada, al centro, con `Open…` como botón principal. El botón del tema es un

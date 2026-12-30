@@ -1316,7 +1316,9 @@
       box.appendChild(h('h3', { class: 'withbtn' }, 'Analog', axesBtn));
       const heads = h('div', { class: 'chan heads' }, h('span', { class: 'name' }), h('span', { class: 'cells' }), h('span', { class: 'unit' }));
       heads.dataset.rec = rec.name;
-      if (S.axesEdit) box.appendChild(heads);
+      // (a list of channels is a block of its own: where the column is wide, it goes in two)
+      const analog = box.appendChild(h('div', { class: 'chans' }));
+      if (S.axesEdit) analog.appendChild(heads);
       for (const ch of rec.analog) {
         const input = h('input', { type: 'checkbox' });
         input.checked = rec.shownA.has(ch);
@@ -1336,11 +1338,12 @@
         const row = S.axesEdit
           ? h('div', { class: 'chan' }, key, h('span', { class: 'name', text: ch, title: ch }), cells, h('span', { class: 'unit', text: rec.units[ch] }))
           : h('label', { class: 'chan' }, input, key, h('span', { class: 'name', text: ch, title: ch }), h('span', { class: 'unit', text: rec.units[ch] }));
-        box.appendChild(row);
+        analog.appendChild(row);
       }
 
       if (rec.pwm.length > 0) {
         box.appendChild(h('h3', { text: 'PWM' }));
+        const legs = box.appendChild(h('div', { class: 'chans' }));
         for (const leg of rec.pwm) {
           const input = h('input', { type: 'checkbox' });
           input.checked = rec.shownP.has(leg.name);
@@ -1353,12 +1356,12 @@
           const key = h('span', { class: 'key' });
           key.dataset.rec = rec.name;
           key.dataset.leg = leg.name;
-          box.appendChild(h('label', { class: 'chan' }, input, key, h('span', { class: 'name', text: leg.name, title: [leg.up, leg.dn].filter(Boolean).join(', ') }), h('span', { class: 'unit', text: fmtHz(1 / leg.period) })));
+          legs.appendChild(h('label', { class: 'chan' }, input, key, h('span', { class: 'name', text: leg.name, title: [leg.up, leg.dn].filter(Boolean).join(', ') }), h('span', { class: 'unit', text: fmtHz(1 / leg.period) })));
         }
       }
       if (rec.digital.length > 0) {
         box.appendChild(h('h3', { text: 'Digitals' }));
-        const list = h('div');
+        const list = h('div', { class: 'chans' });
         const find = h('input', { class: 'find', type: 'search', placeholder: rec.changing.length + ' change, of ' + rec.digital.length + ': find one', 'aria-label': 'Find a digital channel of ' + rec.name });
         const fill = () => {
           list.textContent = '';

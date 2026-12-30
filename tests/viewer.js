@@ -129,6 +129,17 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
 
     // the table: the values at A, and the phasors of the cycle to A, as the native command gives them
     check(await until('document.querySelector("#readout tbody tr td:nth-child(7)").textContent !== ""'), 'the phasors of the cycle to A come');
+    // with the table of values the column is as wide as the table: the channels use the room, in two columns
+    const lists = () => b.json(`(() => {
+      const at = Array.from(document.querySelector('#side .chans').querySelectorAll('.chan')).map((e) => Math.round(e.getBoundingClientRect().left));
+      return { columns: new Set(at).size, wide: document.getElementById('side').clientWidth, rows: at.length };
+    })()`);
+    const narrow = await lists();
+    await b.eval('document.getElementById("c-table").click()');
+    const wide = await lists();
+    await b.eval('document.getElementById("c-table").click()');
+    check(narrow.columns === 1 && wide.wide > narrow.wide + 150 && wide.columns === 2 && (await lists()).columns === 1,
+      'the channels, in one column; in two beside the table of values; in one again: ' + JSON.stringify([narrow, wide]));
     const rows = await b.json('Array.from(document.querySelectorAll("#readout tbody tr")).map(r => Array.from(r.cells).map(c => c.textContent.trim()))');
     const cmd = await b.json('comtraderViewer.commandText()');
     // (in the terminal the channels are selected first: the page read them in its own memory)

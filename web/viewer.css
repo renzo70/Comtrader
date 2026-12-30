@@ -181,8 +181,16 @@ body:not(.has) #left { display: none; }
   background: var(--panel); border-right: 1px solid var(--line); padding: 14px 14px 18px;
 }
 #side:empty { display: none; }
-/* (the column may be wider, for the table under it: the list keeps its width, but for the table of the axes) */
-#side:not(.axes) .rec { max-width: 300px; }
+/* The column may be wider than the channels ask, for the table of values under it: then
+   each list of channels goes in two columns, down the first and then the second, and less
+   of it is out of sight. What a record says of itself keeps its width. (Not with the table
+   of the axes, whose rows are as wide as their boxes.) */
+#side { container-type: inline-size; }
+#side:not(.axes) .rec > :not(.chans):not(h3):not(details) { max-width: 300px; }
+#side .chans .chan { break-inside: avoid; }
+@container (min-width: 400px) {
+  #side:not(.axes) .chans { columns: 2; column-gap: 32px; }
+}
 #side h2 { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 2px; overflow-wrap: anywhere; }
 #side h3 {
   font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
