@@ -1249,6 +1249,7 @@
   function renderSide() {
     const side = $('side');
     side.textContent = '';
+    side.classList.toggle('axes', S.axesEdit);
     for (const rec of S.records.values()) {
       const box = h('div', { class: 'rec' }, h('h2', { text: rec.name }));
       const facts = h('div', { class: 'facts' });

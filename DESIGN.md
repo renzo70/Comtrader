@@ -1125,6 +1125,21 @@ JavaScript, ni bibliotecas de terceros en la página.
   teñidas con el acento cuando están puestas; y a la derecha lo que dicen los cursores y la
   página. Los grupos van separados por una línea corta. Una ficha es la misma casilla de
   antes (`input type=checkbox`, con su foco y su teclado), que no se ve: se ve su nombre.
+- **Alto para las ondas** (2026-12-30). En la página falta alto y sobra ancho (Renzo): por
+  eso la leyenda va al costado, y por eso lo que se pula no gasta alto. La tabla de valores
+  (`Table`) va en la columna de la izquierda, bajo los canales, donde sobraba sitio: antes
+  era una tercera columna a la derecha y le quitaba al gráfico unos 290 px de ancho (de 540
+  a 829 px en una ventana de 1400). La columna es tan ancha como la tabla mientras está
+  puesta, y la tabla no pasa del 55 % del alto: lo demás se desplaza. La barra quedó en 38 px (con las fichas se había ido a 44). Se probó la
+  leyenda en una fila sobre cada eje, para dar a las ondas todo el ancho: se deshizo, porque
+  gasta 20 px de alto por eje, que es lo que falta. Los gráficos quedan como estaban: la
+  rejilla ya es tenue y los rótulos van en gris; su letra es la del motor, y cambiarla sería
+  incrustar otra.
+- **Sin registro** (2026-12-30). La barra es el nombre, `Open…` y el tema: lo que se muestra
+  no tiene qué mostrar, y no se ve. El sitio donde se suelta un registro es un recuadro de
+  línea cortada, al centro, con `Open…` como botón principal. El botón del tema es un
+  círculo a medio llenar, dibujado en CSS. En la tabla de valores, la fila bajo el puntero
+  se marca.
 - **El panel lateral** (2026-12-30). Segundo cambio del aspecto: más aire (márgenes, filas
   de canal más altas, con fondo al pasar) y lo que concluyó `analyze` como una tarjeta: un
   bloque de fondo suave con una fila por hecho (su nombre a la izquierda, lo que es a la
