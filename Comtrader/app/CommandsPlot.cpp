@@ -559,18 +559,8 @@ int plot(const Args& args) {
                         if (N < 2 || t.col.values.size() < N)
                             throw std::runtime_error(ref + ": too short for the RMS of a cycle");
                         const std::vector<double>& x = t.col.values;
-                        std::vector<double> r(x.size(), std::numeric_limits<double>::quiet_NaN());
-                        double acc = 0.0;
-                        for (std::size_t i = 0; i < x.size(); ++i) {
-                            if (i % N == 0 && i >= N) {          // summed afresh once a cycle: no drift
-                                acc = 0.0;
-                                for (std::size_t k = i + 1 - N; k < i; ++k) acc += x[k] * x[k];
-                            } else if (i >= N) {
-                                acc -= x[i - N] * x[i - N];
-                            }
-                            acc += x[i] * x[i];
-                            if (i + 1 >= N) r[i] = std::sqrt(std::max(acc, 0.0) / static_cast<double>(N));
-                        }
+                        std::vector<double> r(x.size());
+                        measure::cycleRms(x.data(), x.size(), N, 0, x.size(), r.data());
                         t.col.values = std::move(r);
                     }
                     t.i0 = 0; t.i1 = t.col.values.size();

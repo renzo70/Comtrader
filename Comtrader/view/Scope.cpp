@@ -605,13 +605,17 @@ void Scope::Impl::drawAnalog(draw::Context& c, Panel& p, const Columns& cols) {
                 c.set_line_width(1.75);
                 c.set_line_join(draw::Join::Round);
                 c.set_line_cap(draw::Cap::Round);
+                bool pen = false;      // (up where a sample is not there: NaN)
                 for (long i = i0; i < i1; ++i) {
+                    if (!(d[i] == d[i])) { pen = false; continue; }
                     const double px = xOf(start + static_cast<double>(i) / rate), py = yOf(d[i] * kf);
-                    if (i == i0) c.move_to(px, py); else c.line_to(px, py);
+                    if (!pen) c.move_to(px, py); else c.line_to(px, py);
+                    pen = true;
                 }
                 c.stroke();
                 if (wpx / inView >= 9) {   // the samples themselves, when there is room for them
                     for (long i = i0; i < i1; ++i) {
+                        if (!(d[i] == d[i])) continue;
                         c.begin_new_sub_path();
                         c.arc(xOf(start + static_cast<double>(i) / rate), yOf(d[i] * kf), 2.5, 0, 2 * M_PI);
                     }

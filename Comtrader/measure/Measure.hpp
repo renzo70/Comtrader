@@ -19,6 +19,13 @@ using ctjson::Json;
 Json stats(const std::vector<double>& values, double sample_rate, double start,
            const std::vector<std::string>& metrics, std::size_t i0, std::size_t i1);
 
+// The RMS of the cycle that ends at each sample: out[i], for from <= i < to,
+// is that of x[i - N + 1 .. i] (N samples to a cycle, n in x); NaN before the
+// first whole cycle. The sum of squares is kept running and made afresh once
+// a cycle, so it does not drift; a signal done in parts (a run as it comes)
+// gives what the whole gives, to rounding.
+void cycleRms(const double* x, std::size_t n, std::size_t N, std::size_t from, std::size_t to, double* out);
+
 // The sinusoid at f0 that fits the samples [i0, i1) best (least squares):
 // its phasor, peak, the angle as of sample `ref`. A pure sinusoid at f0 gives
 // itself whether or not the stretch holds a whole number of cycles (a record

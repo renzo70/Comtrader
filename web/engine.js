@@ -152,6 +152,50 @@
       return { count, data: new Float32Array(m.HEAPF32.buffer, this._scratch, 2 * n) };
     }
 
+    // The RMS of the cycle that ends at each sample of a record's column
+    // (`cycle` samples to a cycle), as a column of its own, made once: what
+    // a figure's "transform": "rms" draws.
+    rms(col, cycle) {
+      const m = this.m, id = m._ct_rms(col.id, cycle);
+      if (id < 0) throw new Error(m.UTF8ToString(m._ct_error()));
+      return { id, record: col.record, channel: col.channel, size: m._ct_size(id), rate: m._ct_rate(id), start: m._ct_start(id), unit: col.unit };
+    }
+    // The same of a live column, as it comes: the samples from..to-1 of dst
+    // (a live column of the same room) from those of src.
+    liveRms(dst, src, cycle, from, to) { this.m._ct_live_rms(dst.id, src.id, cycle, from, to); }
+
+    // A column measured from others, sample by sample, as `phasor --series`
+    // measures (its cosine filter). what: {kind, a, b, c, ref} with kind
+    //   0 the RMS of the phasor of column a, 1 its angle from ref's,
+    //   2, 3, 4 the RMS of the positive, negative and zero sequence of a, b, c,
+    //   5, 6, 7 their angles from ref's (degrees; none where there is nothing).
+    // Of a record's columns: a column of its own, made once.
+    measured(what, f0) {
+      const m = this.m, id = (c) => (c ? c.id : -1);
+      const made = m._ct_measured(what.kind, id(what.a), id(what.b), id(what.c), id(what.ref), f0);
+      if (made < 0) throw new Error(m.UTF8ToString(m._ct_error()));
+      return { id: made, record: what.a.record, size: m._ct_size(made), rate: m._ct_rate(made), start: m._ct_start(made) };
+    }
+    // Of a run's, as they come: the samples from..to-1 of dst. liveFresh()
+    // first, each time samples have come or the columns have moved.
+    liveFresh() { this.m._ct_live_fresh(); }
+    liveMeasured(dst, what, f0, from, to) {
+      const id = (c) => (c ? c.id : -1);
+      this.m._ct_live_measured(dst.id, what.kind, id(what.a), id(what.b), id(what.c), id(what.ref), f0, from, to);
+    }
+
+    // The phasor of the cycle of a column that ends before sample `end`, as
+    // `comtrader phasor --at` measures it: {rms, angle} (degrees, as of the
+    // cycle's first sample), or null when there is no whole cycle there. Of
+    // a record's column or of a live one.
+    phasor(col, f0, end) {
+      const m = this.m;
+      if (!this._two) this._two = m._malloc(16);
+      if (!m._ct_phasor(col.id, f0, end, this._two)) return null;
+      const v = m.HEAPF64.subarray(this._two >> 3, (this._two >> 3) + 2);
+      return { rms: v[0], angle: v[1] };
+    }
+
     // Forget the columns read: after the project's records changed. The
     // objects column() gave are no longer good.
     forget() { this.m._ct_forget(); }

@@ -516,4 +516,23 @@ std::vector<std::pair<double, double>> flows(const std::vector<double>& x, doubl
     return spans;
 }
 
+void cycleRms(const double* x, std::size_t n, std::size_t N, std::size_t from, std::size_t to, double* out) {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    to = std::min(to, n);
+    double acc = 0.0;
+    bool have = false;
+    for (std::size_t i = from; i < to; ++i) {
+        if (N < 1 || i + 1 < N) { out[i] = nan; continue; }
+        if (!have || i % N == 0) {          // summed afresh once a cycle: no drift
+            acc = 0.0;
+            for (std::size_t k = i + 1 - N; k < i; ++k) acc += x[k] * x[k];
+            have = true;
+        } else {
+            acc -= x[i - N] * x[i - N];
+        }
+        acc += x[i] * x[i];
+        out[i] = std::sqrt(std::max(acc, 0.0) / static_cast<double>(N));
+    }
+}
+
 }  // namespace measure

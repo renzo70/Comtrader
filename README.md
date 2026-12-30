@@ -374,8 +374,22 @@ Click: cursor A; shift-click: cursor B; the arrows move A sample by
 sample. `f`: the whole record. A converter's gate signals are drawn by leg, as its duty, and
 as its switching when the window is short enough to see it.
 
+*RMS* adds, under each panel of voltages or of currents, the RMS of the last
+cycle at each instant (what `"transform": "rms"` draws in a figure): how a
+magnitude rises and falls, without the wave. *Phasors* adds the magnitude and
+the angle of each channel's phasor, cycle by cycle, and *Sequences* the
+positive, negative and zero sequence of each three-phase set (named as its
+channels, with 1, 2 or 0 where they differ: `VA`, `VB`, `VC` give `V1`, `V2`,
+`V0`): what `phasor --series` measures, sample by sample. The angles are from
+the first voltage shown, and there is none where there is nothing to measure.
+All three need the record's frequency.
+
 With `--live` the page is a scope on a run that is going on: the last
-stretch of it, moving. Space freezes it, and the frozen stretch is a record
+stretch of it, moving, and with *RMS*, *Phasors* and *Sequences* what they
+measure as the samples come: the run sends its waveforms, and what is measured
+of them is worked out here, on the computer that looks at them. With
+*Table* open, each channel shown has the phasor of its last cycle, RMS and
+angle from the first voltage, as `phasor --at` measures it, five times a second. Space freezes it, and the frozen stretch is a record
 like any other (the fault found, cursors, phasors); *Save…* takes it out as
 one COMTRADE file; space again follows the run from where it is.
 

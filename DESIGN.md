@@ -1377,6 +1377,55 @@ nada de páginas ni de Comtrader.
   cualquier otro** — `analyze` encuentra la falla, los cursores dan valores y fasores, con el
   mismo código. *Run* lo descarta y vuelve a seguir la corrida desde donde va. *Save…* lo
   saca de la página como un COMTRADE de un archivo (`.cff`, float32), con el `export` del motor.
+- **El RMS de un ciclo, en vivo y en un registro** **[hecho 2026-12-30]**: la casilla *RMS*
+  (`?rms=1`) agrega, debajo de cada panel de tensiones o de corrientes (unidad V o A, con o sin
+  prefijo), un panel con el RMS del último ciclo en cada muestra, de los mismos canales y con sus
+  colores, desde cero. Lo calcula el motor con `measure::cycleRms`, que es lo que dibuja
+  `"transform": "rms"` en una figura (`plot` ahora llama a la misma función): de un registro,
+  una columna hecha una vez (`ct_rms`); de una corrida, una columna en vivo que se completa con
+  cada tanda de tramas (`ct_live_rms`), y que se desplaza y escala como las demás. Congelado el
+  tramo, el panel pasa a ser el del registro, con los mismos números. Necesita la frecuencia del
+  lugar (la del anillo o la que se da en *Channels*); sin ella lo dice y no dibuja. No hay nada
+  antes del primer ciclo entero (NaN: la traza empieza ahí). **Falta**: que un layout con
+  `"transform": "rms"` se respete en la página.
+- **Los fasores del último ciclo, en vivo** **[hecho 2026-12-30]**: con la tabla abierta y la
+  corrida andando, las columnas de RMS y ángulo (que con un registro son las del ciclo que
+  termina en el cursor A) dan el fasor del último ciclo de cada canal mostrado, cinco veces por
+  segundo. Lo mide el motor (`ct_phasor`: `measure::phasor`, lo mismo que `phasor --at`) sobre
+  la columna en vivo; los ángulos, desde la primera tensión mostrada (o el primer canal), como
+  en el cursor, y la tabla dice cuál. Un canal sin señal (una corriente que se cortó) da su RMS
+  y ningún ángulo. Al congelar vuelven a ser los del cursor.
+- **Fasores y secuencias como trazas, en vivo y en un registro** **[hecho 2026-12-30]**: las
+  casillas *Phasors* y *Sequences* (`?phasors=1`, `?seq=1`) agregan, debajo de cada panel de
+  tensiones o de corrientes, el módulo (RMS) y el ángulo del fasor de cada canal, y los de las
+  secuencias positiva, negativa y cero de cada terna (nombradas como sus canales, con 1, 2 o 0
+  donde difieren). Reparto del trabajo: **la simulación manda las ondas y nada más; quien mira
+  decide en la página qué quiere medir, y lo calcula Comtrader en su computador**. Lo que deba
+  entrar al lazo de la simulación es un modelo del simulador, no de Comtrader. El cálculo es el
+  de `phasor --series` (`measure::phasorSeries`, filtro coseno), muestra a muestra: el motor
+  hace una vez los fasores de cada canal para las muestras recién llegadas (`ct_live_fresh`) y
+  de ellos saca cada columna (`ct_live_measured`; de un registro, `ct_measured`, una columna
+  hecha una vez, a unos 64 fasores por ciclo si el registro muestrea muy rápido). Los ángulos
+  van desde la primera tensión mostrada del registro (o su primer canal) y el panel lo dice;
+  no hay ángulo (NaN) donde la magnitud o la referencia están bajo una milésima de la escala
+  de su canal. Un ángulo sigue al de la muestra anterior, para que uno parado en 180° sea una
+  línea y no un peine entre 180 y -180: se sale hasta 20° de un extremo antes de entrar por el
+  otro (el panel va de -200 a 200). En la tabla, la fila del módulo de cada secuencia da
+  módulo y ángulo del último ciclo (en vivo) o del ciclo que termina en el cursor A.
+  **Falta**: frecuencia, potencias e impedancias como trazas; un diagrama fasorial; y
+  cálculos a medida (abajo).
+- **Dónde vive cada cosa** (acordado 2026-12-30, por hacer lo que no está): el visor sigue
+  siendo una página; no hay programa de escritorio (pediría instalador y código de ventanas
+  por sistema, y sería de un solo usuario). La máquina donde corre la simulación es, en el caso
+  normal, autosuficiente: un PC con disco y potencia que tiene el simulador, `comtrader` y
+  Emscripten, compila la página y la sirve. Quien mira abre un navegador y no instala nada;
+  lo que mide lo calcula su computador. **Cálculos a medida**: se escriben en C++ y se
+  recompila la página en esa máquina (no durante una corrida: compilar ocupa núcleos); no hay
+  lenguaje de expresiones. Falta la interfaz para registrarlos (nombre, entradas, salidas con
+  su unidad y una función que avanza muestra a muestra) sin tocar el visor ni el motor, y que
+  puedan estar en una carpeta fuera del repositorio. **Una máquina limitada** (sin disco para
+  Emscripten, o que ni siquiera pueda servir una página) es un caso aparte, por conversar:
+  la página se puede compilar en otra parte, porque es un solo archivo.
 - **Las páginas del caso** (2026-12-19): el anillo trae, en el lugar libre de su cabecera (176/180),
   un texto con los `record NAME { }`; `/api/live/info` los da en `pages` y son los mismos tabs que
   los de un registro.

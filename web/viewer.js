@@ -72,6 +72,9 @@
     hover: null,       // time under the pointer
     A: null, B: null,  // the cursors
     autoY: false,
+    rms: false,        // under each panel of voltages or currents, the RMS of a cycle
+    meas: { phasors: false, sequences: false },   // and the phasors' magnitudes and angles; the sequences'
+
     tab: '',           // the page shown: '' all, '=' the figure given (--spec), '+N' a tab made here, else a page's name
     tabShown: new Map(), // tab + record -> what was chosen on it
     mine: [],          // the tabs made here: [{id: '+N', name}], in their order; the page's only, never the project's
@@ -219,6 +222,79 @@
       rec.cols.set(ch, c);
     }
     return c;
+  }
+
+  // The RMS of the cycle that ends at each sample of a channel, as a column
+  // of its own: the engine's (what a figure's "transform": "rms" draws), made
+  // once for a record, kept up as the frames come for a run. Null when the
+  // record's frequency is not known; throws when it is shorter than a cycle.
+  function rmsColumn(rec, ch) {
+    const src = column(rec, ch);
+    const cycle = rec.f0 > 0 ? Math.round(src.rate / rec.f0) : 0;
+    if (cycle < 2) return null;
+    if (rec.live) {
+      const L = S.live;
+      let d = L.rms.get(ch);
+      if (d && (d.cycle !== cycle || d.src !== src)) { S.ct.freeColumn(d); d = null; }
+      if (!d) {
+        d = S.ct.liveColumn(L.cap, src.rate, ch, src.unit);
+        d.src = src;
+        d.cycle = cycle;
+        L.rms.set(ch, d);
+        liveRmsFill(d, 0, src.size);
+      }
+      return d;
+    }
+    const key = 'rms\n' + cycle + '\n' + ch;
+    let c = rec.cols.get(key);
+    if (!c) {
+      c = S.ct.rms(src, cycle);
+      rec.cols.set(key, c);
+    }
+    return c;
+  }
+
+  // A column measured from a record's channels, sample by sample: the
+  // phasor of the cycle that ends there, as `phasor --series` measures it.
+  // kind: mag, ang (of one channel), m1, m2, m0, a1, a2, a0 (of the positive,
+  // negative and zero sequence of three); the angles, from channel `ref`.
+  // The engine's: made once for a record, kept up as the frames come for a
+  // run. Null when the record's frequency is not known.
+  const KIND = { mag: 0, ang: 1, m1: 2, m2: 3, m0: 4, a1: 5, a2: 6, a0: 7 };
+  function madeColumn(rec, kind, chs, ref) {
+    const a = column(rec, chs[0]);
+    if (!(rec.f0 > 0) || Math.round(a.rate / rec.f0) < 2) return null;
+    const angle = kind === 'ang' || kind[0] === 'a';
+    const what = { kind: KIND[kind], a, b: chs.length === 3 ? column(rec, chs[1]) : null, c: chs.length === 3 ? column(rec, chs[2]) : null, ref: angle ? column(rec, ref) : null };
+    const key = 'made\n' + kind + '\n' + rec.f0 + '\n' + chs.join('\n') + '\n\n' + (angle ? ref : '');
+    const unit = angle ? '°' : a.unit;
+    if (rec.live) {
+      const L = S.live;
+      let d = L.made.get(key);
+      if (d && d.src !== a) { S.ct.freeColumn(d); d = null; }
+      if (!d) {
+        d = S.ct.liveColumn(L.cap, a.rate, key, unit);
+        Object.assign(d, { what, f0: rec.f0, src: a, angle });
+        L.made.set(key, d);
+        liveMadeFill(d, 0, a.size);
+      }
+      return d;
+    }
+    let c = rec.cols.get(key);
+    if (!c) {
+      c = Object.assign(S.ct.measured(what, rec.f0), { channel: key, unit });
+      rec.cols.set(key, c);
+    }
+    return c;
+  }
+  // The name of a sequence of three channels: theirs, with 1, 2 or 0 where
+  // they differ (BUS1.a.v, BUS1.b.v, BUS1.c.v: BUS1.1.v; VA, VB, VC: V1).
+  function seqName(ch, digit) {
+    const [x, y, z] = ch, n = Math.min(x.length, y.length, z.length);
+    let a = 0, e = 0;
+    while (a < n && x[a] === y[a] && x[a] === z[a]) a++;
+    while (e < n - a && x[x.length - 1 - e] === y[y.length - 1 - e] && x[x.length - 1 - e] === z[z.length - 1 - e]) e++;
+    return x.slice(0, a) + digit + x.slice(x.length - e);
   }
 
   // A column's samples come from the engine, or, for a live run, from the
@@ -604,6 +680,88 @@
       });
       p.full = rangeOf(p, t0, t1);
     }
+    // What is measured of the voltages and of the currents, in panels of its
+    // own under theirs: the RMS of a cycle; the phasors' magnitudes and their
+    // angles; the sequences' of each three-phase set. The same channels, in
+    // their colours; the magnitudes from zero, the angles from the first
+    // voltage shown of the record (or its first channel).
+    if (S.rms || S.meas.phasors || S.meas.sequences) {
+      const said = S.rmsSaid;
+      S.rmsSaid = '';
+      const refOf = new Map();
+      for (const p of panels) {
+        if (p.kind !== 'analog') continue;
+        for (const tr of p.traces) {
+          const v = tr.rec.sets.some((x) => x.kind === 'v' && x.ch[0] === tr.ch), had = refOf.get(tr.rec);
+          if (!had || (v && !had.v)) refOf.set(tr.rec, { ch: tr.ch, v });
+        }
+      }
+      if (S.live && (S.meas.phasors || S.meas.sequences)) S.ct.liveFresh();
+      const noFreq = (rec) => { S.rmsSaid = rec.name + ' does not say its frequency: give it under Channels'; };
+      for (let at = panels.length - 1; at >= 0; at--) {
+        const p = panels[at];
+        if (p.kind !== 'analog' || !/^[kM]?[VA]$/.test(p.unit || '')) continue;
+        const under = [];
+        const panel = (made, name, traces, more) => {
+          if (traces.length === 0) return;
+          const r = Object.assign({ kind: 'analog', made, rec: p.rec, unit: p.unit, title: p.title, name, weight: 0.6 * (p.weight || 1), traces, key: p.key + '/' + made }, more);
+          r.full = rangeOf(r, t0, t1);
+          under.push(r);
+        };
+        if (S.rms) {
+          const traces = [];
+          for (const tr of p.traces) {
+            let col = null;
+            try { col = rmsColumn(tr.rec, tr.ch); } catch (e) { continue; }
+            if (!col) { noFreq(tr.rec); continue; }
+            traces.push({ rec: tr.rec, ch: tr.ch, slot: tr.slot, color: tr.color, name: tr.name, k: tr.k, col, rms: true, made: 'rms', tag: ' RMS' });
+          }
+          panel('rms', 'RMS of a cycle', traces, { rms: true, zero: true });
+        }
+        if (S.meas.phasors) {
+          const mag = [], ang = [];
+          for (const tr of p.traces) {
+            const ref = refOf.get(tr.rec).ch;
+            let m = null, a = null;
+            try { m = madeColumn(tr.rec, 'mag', [tr.ch]); a = madeColumn(tr.rec, 'ang', [tr.ch], ref); } catch (e) { continue; }
+            if (!m || !a) { noFreq(tr.rec); continue; }
+            mag.push({ rec: tr.rec, ch: tr.ch, slot: tr.slot, color: tr.color, name: tr.name, k: tr.k, col: m, made: 'mag', tag: ' mag' });
+            ang.push({ rec: tr.rec, ch: tr.ch, slot: tr.slot, color: tr.color, name: tr.name, col: a, made: 'ang', tag: ' ang' });
+          }
+          panel('mag', 'Phasors: magnitude (RMS)', mag, { zero: true });
+          panel('ang', 'Phasors: angle from ' + refOf.get(p.rec).ch, ang, { unit: '°', title: '°', ylim: [-200, 200] });
+        }
+        if (S.meas.sequences) {
+          const mag = [], ang = [];
+          for (const rec of new Set(p.traces.map((tr) => tr.rec))) {
+            for (const set of rec.sets) {
+              const of = set.ch.map((ch) => p.traces.find((tr) => tr.rec === rec && tr.ch === ch));
+              if (set.ch.length !== 3 || of.some((tr) => !tr)) continue;
+              const ref = refOf.get(rec).ch;
+              ['1', '2', '0'].forEach((d, i) => {
+                let m = null, a = null;
+                try { m = madeColumn(rec, 'm' + d, set.ch); a = madeColumn(rec, 'a' + d, set.ch, ref); } catch (e) { return; }
+                if (!m || !a) { noFreq(rec); return; }
+                const ch = seqName(set.ch, d);
+                mag.push({ rec, ch, slot: 4 + i, name: ch, k: of[0].k, col: m, made: 'm' + d, tag: ' mag', angCol: a });
+                ang.push({ rec, ch, slot: 4 + i, name: ch, col: a, made: 'a' + d, tag: ' ang' });
+              });
+            }
+          }
+          panel('seqmag', 'Sequences: magnitude (RMS)', mag, { zero: true });
+          panel('seqang', 'Sequences: angle from ' + refOf.get(p.rec).ch, ang, { unit: '°', title: '°', ylim: [-200, 200] });
+        }
+        panels.splice(at + 1, 0, ...under);
+      }
+      if (S.rmsSaid) status(S.rmsSaid, true); else if (said) status('');
+    }
+    // (a run's measured columns that nothing shows any more are let go)
+    if (S.live && S.live.rms) {
+      const used = new Set();
+      for (const p of panels) if (p.made && p.rec.live) for (const tr of p.traces) { used.add(tr.col); if (tr.angCol) used.add(tr.angCol); }
+      for (const [ch, d] of Array.from(S.live.rms)) if (!used.has(d)) { S.ct.freeColumn(d); S.live.rms.delete(ch); }
+      for (const [key, d] of Array.from(S.live.made)) if (!used.has(d)) { S.ct.freeColumn(d); S.live.made.delete(key); }
+    }
     S.panels = panels.filter((p) => p.kind !== 'analog' || p.traces.length > 0);
     const had = S.extent;
     S.extent = t1 > t0 ? [t0, t1] : [0, 1];
@@ -623,7 +781,7 @@
       if (a < lo) lo = a;
       if (b > hi) hi = b;
     }
-    return aired(lo, hi);
+    return aired(p.zero ? Math.min(lo, 0) : lo, hi);
   }
   function aired(lo, hi) {
     if (!(hi >= lo)) return [-1, 1];
@@ -860,7 +1018,7 @@
         for (const f of [50, 60]) {
           pick.appendChild(h('button', { type: 'button', 'aria-pressed': (S.freq.get(rec.name) || (on ? rec.f0 : 0)) === f ? 'true' : 'false', text: f + ' Hz', onclick: () => {
             S.freq.set(rec.name, f);
-            if (rec.live) { rec.f0 = f; renderSide(); return; }   // (it goes with the stretch when it is frozen)
+            if (rec.live) { rec.f0 = f; if (S.rms || S.meas.phasors || S.meas.sequences) refreshAll(); else renderSide(); return; }   // (it goes with the stretch when it is frozen)
             S.ct.forget();
             const view = S.view;
             for (const r of S.records.values()) r.cols.clear();
@@ -946,6 +1104,17 @@
 
   // ------------------------------------------------------------- the table: values at the pointer and at the cursors
   let cells = [];   // {tr | {rec, name}, td: {p, a, b, d, rms, ang}}
+  // An angle as it is said: within -180..180, to a tenth of a degree.
+  const turnOf = (deg) => { const v = deg - 360 * Math.round(deg / 360); return (Math.abs(v) < 0.05 ? 0 : v).toFixed(1) + '°'; };
+  // A sequence's magnitude and angle for the table: of the last cycle while
+  // its run goes, of the cycle that ends at cursor A otherwise.
+  function seqAt(tr) {
+    const m = tr.col, a = tr.angCol;
+    if (tr.rec.live && S.live && S.live.running) return m.size > 0 ? { rms: m.data[m.size - 1], angle: a.data[a.size - 1] } : null;
+    if (S.A === null) return null;
+    const rms = valueAt(m, S.A);
+    return rms === rms ? { rms, angle: valueAt(a, S.A) } : null;
+  }
 
   function renderReadout() {
     const box = $('readout');
@@ -956,7 +1125,7 @@
       h('button', { type: 'button', id: 'b-copy', title: 'The command that measures what cursor A points at', onclick: copyCommand, text: 'Copy the command' }),
       h('button', { type: 'button', title: 'Take the cursors away (Esc)', onclick: () => { S.A = S.B = null; S.phasors = null; updateReadout(); redraw(); }, text: 'Clear cursors' }));
     const table = h('table', {}, caption,
-      h('thead', {}, h('tr', {}, ...['Channel', 'Unit', 'Pointer', 'A', 'B', 'B − A', 'RMS, cycle to A', 'Angle'].map((t) => h('th', { scope: 'col', text: t })))));
+      h('thead', {}, h('tr', {}, ...['Channel', 'Unit', 'Pointer', 'A', 'B', 'B − A', S.live && S.live.running ? 'RMS, last cycle' : 'RMS, cycle to A', 'Angle'].map((t) => h('th', { scope: 'col', text: t })))));
     const body = h('tbody');
     for (const p of S.panels) {
       if (p.kind === 'analog') {
@@ -964,7 +1133,7 @@
           const td = {};
           const key = h('span', { class: 'key' });
           key.style.borderTopColor = strokeOf(tr);
-          const row = h('tr', {}, h('td', {}, key, ' ' + (S.records.size > 1 ? tr.rec.name + '.' : '') + tr.ch), h('td', { class: 'u', text: tr.col.unit }));
+          const row = h('tr', {}, h('td', {}, key, ' ' + (S.records.size > 1 ? tr.rec.name + '.' : '') + tr.ch + (tr.tag || '')), h('td', { class: 'u', text: tr.col.unit }));
           for (const k of ['p', 'a', 'b', 'd', 'rms', 'ang']) row.appendChild(td[k] = h('td'));
           body.appendChild(row);
           cells.push({ tr, td });
@@ -1012,7 +1181,9 @@
       const d = S.B - S.A;
       parts.push('B − A ' + sig(d * 1e3, 4) + ' ms' + (f0 ? ' (' + sig(d * f0, 3) + ' cycles)' : ''));
     }
-    times.textContent = parts.length ? parts.join('   ·   ') : 'Click on the plot for cursor A, shift-click for B.';
+    const going = S.live && S.live.running;
+    if (going && S.phasors && S.phasors.live && S.phasors.ref) parts.push('the last cycle: angles from ' + S.phasors.ref.slice(S.live.rec.name.length + 1));
+    times.textContent = parts.length ? parts.join('   ·   ') : going ? 'The run as it goes. Freeze it to place cursors.' : 'Click on the plot for cursor A, shift-click for B.';
     $('cursors').textContent = S.A === null ? '' : 'A ' + fmtTime(S.A) + (S.B !== null ? '   B ' + fmtTime(S.B) + '   Δ ' + sig((S.B - S.A) * 1e3, 4) + ' ms' : '');
     if (cells.some((c) => c.leg)) sendScene();
     for (const c of cells) {
@@ -1024,13 +1195,14 @@
         c.td.d.textContent = a && b ? sig(b.duty - a.duty, 3) : '';
       } else if (c.tr) {
         const p = valueAt(c.tr.col, S.hover), a = valueAt(c.tr.col, S.A), b = valueAt(c.tr.col, S.B);
-        c.td.p.textContent = sig(p);
-        c.td.a.textContent = sig(a);
-        c.td.b.textContent = sig(b);
-        c.td.d.textContent = sig(b - a);
-        const ph = S.phasors && S.phasors.t === S.A ? S.phasors.values.get(c.tr.rec.name + '.' + c.tr.ch) : null;
+        const said = c.tr.col.unit === '°' ? (v) => (v === v ? turnOf(v).slice(0, -1) : '') : sig;
+        c.td.p.textContent = said(p);
+        c.td.a.textContent = said(a);
+        c.td.b.textContent = said(b);
+        c.td.d.textContent = said(b - a);
+        const ph = S.phasors && (S.phasors.live ? !!c.tr.rec.live : S.phasors.t === S.A) && !c.tr.made ? S.phasors.values.get(c.tr.rec.name + '.' + c.tr.ch) : c.tr.angCol ? seqAt(c.tr) : null;
         c.td.rms.textContent = ph ? sig(ph.rms) : '';
-        c.td.ang.textContent = ph ? ph.angle.toFixed(1) + '°' : '';
+        c.td.ang.textContent = ph && ph.angle === ph.angle ? turnOf(ph.angle) : '';
       } else {
         const ev = c.dig.rec.events[c.dig.name];
         const show = (v) => (v !== v ? '' : String(v));
@@ -1054,7 +1226,7 @@
       for (const rec of S.records.values()) {
         const refs = [];
         if (rec.live) continue;   // measured once frozen: then it is a record
-        for (const p of S.panels) if (p.kind === 'analog' && p.rec === rec) for (const tr of p.traces) refs.push(rec.name + '.' + tr.ch);
+        for (const p of S.panels) if (p.kind === 'analog' && !p.made && p.rec === rec) for (const tr of p.traces) refs.push(rec.name + '.' + tr.ch);
         if (refs.length === 0) continue;
         const r = S.ct.run(['phasor', refs.join(','), '--at', String(at), '--json'].concat(rec.freqArgs));
         if (!r.json || !r.json.ok) continue;
@@ -1076,7 +1248,7 @@
   function commandText() {
     if (S.live) return 'comtrader view --live ' + S.live.name;
     const refs = [];
-    for (const p of S.panels) if (p.kind === 'analog') for (const tr of p.traces) refs.push(tr.rec.name + '.' + tr.ch);
+    for (const p of S.panels) if (p.kind === 'analog' && !p.made) for (const tr of p.traces) refs.push(tr.rec.name + '.' + tr.ch);
     let freq = '';
     for (const rec of S.records.values()) if (!freq && rec.freqArgs.length) freq = ' ' + rec.freqArgs.join(' ');
     if (S.A !== null && refs.length > 0) return 'comtrader phasor ' + refs.join(',') + ' --at ' + Number(S.A.toFixed(6)) + freq;
@@ -1118,7 +1290,7 @@
       rows++;
       const key = h('span', { class: 'key' });
       key.style.borderTopColor = strokeOf(c.tr);
-      tip.appendChild(h('div', { class: 'row' }, key, h('span', { class: 'v', text: sig(v) + ' ' + c.tr.col.unit }), h('span', { class: 'n', text: c.tr.ch })));
+      tip.appendChild(h('div', { class: 'row' }, key, h('span', { class: 'v', text: sig(v) + ' ' + c.tr.col.unit }), h('span', { class: 'n', text: c.tr.ch + (c.tr.tag || '') })));
     }
     if (more) tip.appendChild(h('div', { class: 't', text: more + ' more in the table below' }));
     // the digitals that are 1 at that instant, in one line
@@ -1549,13 +1721,73 @@
   function liveRescale() {
     const L = S.live;
     if (!L || !S.view) return;
-    for (const col of L.cols) {
+    for (const col of liveCols(L)) {
       const e = S.ct.envelope(col, S.view[0], S.view[1], 1).data;
       col.lo = e[0] === e[0] ? e[0] : Infinity;
       col.hi = e[1] === e[1] ? e[1] : -Infinity;
+      if (col.src) col.lo = Math.min(col.lo, 0);
+      if (col.angle) { col.lo = -180; col.hi = 180; }
       S.ct.sync(col);
     }
     redraw();
+  }
+  // The phasors of the last cycle of a run, as it goes: of the channels
+  // shown, five times a second, while the table is open. Measured by the
+  // engine as at a cursor (`comtrader phasor --at`), the angles from the
+  // first voltage shown (or the first channel).
+  function livePhasors(L) {
+    const now = performance.now();
+    if ($('readout').hidden || now - (L.phAt || 0) < 200) return;
+    L.phAt = now;
+    const rec = L.rec, values = new Map();
+    let ref = null;
+    for (const p of S.panels) {
+      if (p.kind !== 'analog' || p.made || p.rec !== rec || !(rec.f0 > 0)) continue;
+      for (const tr of p.traces) {
+        const v = S.ct.phasor(tr.col, rec.f0, L.size);
+        if (!v) continue;
+        const name = rec.name + '.' + tr.ch;
+        values.set(name, v);
+        // (what is not there has no angle: a current that stopped)
+        if (!(v.rms > 1e-6 * Math.max(Math.abs(tr.col.lo), Math.abs(tr.col.hi)))) { v.angle = NaN; continue; }
+        const isV = rec.sets.some((s) => s.kind === 'v' && s.ch[0] === tr.ch);
+        if (ref === null || (isV && !ref.v)) ref = { angle: v.angle, v: isV, name };
+      }
+    }
+    if (ref) for (const v of values.values()) v.angle = ((v.angle - ref.angle + 540) % 360) - 180;
+    S.phasors = { live: true, t: rec.t1, values, ref: ref ? ref.name : '' };
+    updateReadout();
+  }
+  // A run's columns: its channels', and the RMS columns made of them.
+  const liveCols = (L) => L.cols.concat(Array.from(L.rms.values()), Array.from(L.made.values()));
+  // The samples from..to-1 of an RMS column, from its channel's (the engine
+  // computes them); its scale grows with them, from zero.
+  function liveRmsFill(d, from, to) {
+    if (to > from) S.ct.liveRms(d, d.src, d.cycle, from, to);
+    const v = d.data;
+    let hi = d.hi;
+    for (let i = from; i < to; i++) if (v[i] > hi) hi = v[i];
+    d.hi = hi;
+    d.lo = Math.min(d.lo, 0);
+    d.size = to;
+    d.start = d.src.start;
+    S.ct.sync(d);
+  }
+
+  // The same of a measured column (madeColumn): a magnitude's scale grows
+  // from zero, an angle's is the whole turn.
+  function liveMadeFill(d, from, to) {
+    if (to > from) S.ct.liveMeasured(d, d.what, d.f0, from, to);
+    if (d.angle) { d.lo = -180; d.hi = 180; } else {
+      const v = d.data;
+      let hi = d.hi;
+      for (let i = from; i < to; i++) if (v[i] > hi) hi = v[i];
+      d.hi = hi;
+      d.lo = Math.min(d.lo, 0);
+    }
+    d.size = to;
+    d.start = d.src.start;
+    S.ct.sync(d);
   }
 
   // ---- the sweep: what a scope does so that the picture stands still.
@@ -1736,6 +1968,10 @@
     };
     // (the samples are kept in the engine's memory, where it draws them from)
     for (const col of L.cols || []) S.ct.freeColumn(col);
+    for (const d of (L.rms || new Map()).values()) S.ct.freeColumn(d);
+    L.rms = new Map();     // channel -> the column of its RMS (rmsColumn)
+    for (const d of (L.made || new Map()).values()) S.ct.freeColumn(d);
+    L.made = new Map();    // what is measured -> its column (madeColumn)
     L.cols = names.map((ch, c) => {
       const col = S.ct.liveColumn(L.cap, 1 / L.dt, ch, info.channels[c].unit || '');
       rec.units[ch] = col.unit;
@@ -1793,7 +2029,7 @@
       L.first = b.first + skip;
     } else if (L.size + n > L.cap) {             // full: the oldest go
       const drop = Math.min(L.size, Math.max(L.size + n - L.cap, L.cap >> 3));
-      for (const col of L.cols) col.data.copyWithin(0, drop, L.size);
+      for (const col of liveCols(L)) col.data.copyWithin(0, drop, L.size);
       L.size -= drop;
       L.first += drop;
     }
@@ -1812,12 +2048,15 @@
       col.start = L.first * L.dt;
       S.ct.sync(col);
     }
+    for (const d of L.rms.values()) liveRmsFill(d, L.size, L.size + n);
+    if (L.made.size > 0) S.ct.liveFresh();
+    for (const d of L.made.values()) liveMadeFill(d, L.size, L.size + n);
     L.size += n;
     L.next = b.first + b.n;
     L.rec.t0 = L.first * L.dt;
     L.rec.t1 = (L.first + L.size - 1) * L.dt;
     if (L.running && L.rec.pwm.length === 0) livePwm(L);
-    if (L.running) { liveFollow(); liveShrink(L); }
+    if (L.running) { liveFollow(); liveShrink(L); livePhasors(L); }
     S.dirty = true;
   }
   // A scale grows at once with what comes, and comes back by itself: a
@@ -1829,14 +2068,14 @@
     const now = performance.now();
     if (!S.view || now - (L.shrunkAt || 0) < 100) return;
     L.shrunkAt = now;
-    for (const col of L.cols) {
-      if (!(col.hi >= col.lo)) continue;
+    for (const col of liveCols(L)) {
+      if (!(col.hi >= col.lo) || col.angle) continue;
       const e = S.ct.envelope(col, S.view[0], S.view[1], 1).data;
       const held = Math.max(Math.abs(col.lo), Math.abs(col.hi));
       if (!(e[1] >= e[0]) || Math.max(Math.abs(e[0]), Math.abs(e[1])) >= 0.5 * held) { col.small = 0; continue; }
       if (!col.small) { col.small = now; continue; }
       if (now - col.small < SHRINK_AFTER) continue;
-      col.lo = e[0];
+      col.lo = col.src ? Math.min(e[0], 0) : e[0];
       col.hi = e[1];
       col.small = 0;
       S.ct.sync(col);
@@ -2002,6 +2241,7 @@
     if (L.running) {
       if (L.size < 2) return;
       L.running = false;
+      S.phasors = null;      // (the last cycle's: of the run as it went)
       if (L.stop) L.stop.abort();
       try {
         liveToRecord(L);
@@ -2020,7 +2260,7 @@
         S.records.delete(L.frozen);
         L.frozen = '';
       }
-      for (const col of L.cols) { col.size = 0; col.lo = Infinity; col.hi = -Infinity; S.ct.sync(col); }
+      for (const col of liveCols(L)) { col.size = 0; col.lo = Infinity; col.hi = -Infinity; S.ct.sync(col); }
       L.size = 0;
       L.next = -1;
       L.ended = false;
@@ -2129,8 +2369,9 @@
 
   // ------------------------------------------------------------- start
   // A link can say what to show: ?t0=&t1= the window (or fault=1), a= b= the
-  // cursors, autoy=1, show=REC.CH,... more channels, hide=REC.CH,..., freq=60
-  // for a record that does not say its frequency.
+  // cursors, autoy=1, rms=1 phasors=1 seq=1 (what is measured under the voltages and the
+  // currents), show=REC.CH,... more channels, hide=REC.CH,..., freq=60 for a
+  // record that does not say its frequency.
   function applyLink(q) {
     const num = (name) => (q.get(name) !== null && q.get(name) !== '' && isFinite(Number(q.get(name))) ? Number(q.get(name)) : null);
     if (num('freq') !== null) {
@@ -2162,6 +2403,9 @@
     }
     if (q.get('show') || q.get('hide')) refreshAll();
     if (q.get('autoy') === '1') { S.autoY = true; $('c-autoy').checked = true; }
+    if (q.get('rms') === '1' && !S.rms) { $('c-rms').checked = true; setRms(true); }
+    if (q.get('phasors') === '1' && !S.meas.phasors) setMeasured('phasors', true);
+    if (q.get('seq') === '1' && !S.meas.sequences) setMeasured('sequences', true);
     if (num('t0') !== null && num('t1') !== null && S.extent) setView(num('t0'), num('t1'));
     if (q.get('fault') === '1') showFault();
     S.A = num('a') === null ? null : snap(num('a'));
@@ -2169,6 +2413,28 @@
     askPhasors();
     updateReadout();
     redraw();
+  }
+
+  // The RMS of a cycle under the voltages and the currents, or not.
+  function setRms(on) {
+    S.rms = !!on;
+    $('c-rms').checked = S.rms;
+    if (!S.rms && S.rmsSaid) { S.rmsSaid = ''; status(''); }
+    const view = S.view && S.view.slice();
+    refreshAll();
+    if (view && !(S.live && S.live.running)) { S.view = view; redraw(); }
+  }
+
+  // The phasors' magnitudes and angles ('phasors'), or the sequences' of each
+  // three-phase set ('sequences'), under the voltages and the currents, or not.
+  function setMeasured(which, on) {
+    S.meas[which] = !!on;
+    $('c-phasors').checked = S.meas.phasors;
+    $('c-seq').checked = S.meas.sequences;
+    if (!on && S.rmsSaid) { S.rmsSaid = ''; status(''); }
+    const view = S.view && S.view.slice();
+    refreshAll();
+    if (view && !(S.live && S.live.running)) { S.view = view; redraw(); }
   }
 
   function theme(name) {
@@ -2192,6 +2458,9 @@
     $('b-fit').addEventListener('click', showAll);
     $('b-fault').addEventListener('click', showFault);
     $('c-autoy').addEventListener('change', (e) => { S.autoY = e.target.checked; redraw(); });
+    $('c-rms').addEventListener('change', (e) => setRms(e.target.checked));
+    $('c-phasors').addEventListener('change', (e) => setMeasured('phasors', e.target.checked));
+    $('c-seq').addEventListener('change', (e) => setMeasured('sequences', e.target.checked));
     $('c-table').addEventListener('change', (e) => { $('readout').hidden = !e.target.checked; redraw(); });
     $('b-live').addEventListener('click', () => liveToggle());
     $('b-save').addEventListener('click', () => liveSave());
@@ -2234,6 +2503,6 @@
   // demonstrator's terminal) has it read again with follow(show): the
   // records named in show, or as `comtrader view` chooses.
   const follow = (show) => loadServed({ mode: 'project', show: show || [] });
-  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setLayout, tabTo, goTo, showSignal, hasSignal, follow };
+  window.comtraderViewer = { S, openFiles, setView, commandText, theme, drawNow: draw, liveToggle, liveWindow, liveSave, liveTrigBy, setRms, setMeasured, setLayout, tabTo, goTo, showSignal, hasSignal, follow };
   window.comtraderViewer.ready = boot().catch((e) => { status(e && e.message ? e.message : String(e), true); document.body.dataset.ready = 'failed'; });
 })();

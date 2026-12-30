@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <deque>
 #include <iostream>
@@ -22,6 +23,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -34,6 +36,7 @@
 #include "app/Project.hpp"
 #include "draw/Embedded.hpp"
 #include "measure/Envelope.hpp"
+#include "measure/Measure.hpp"
 #include "measure/Pwm.hpp"
 #include "store/Store.hpp"
 #include "view/Scope.hpp"
@@ -86,6 +89,28 @@ std::map<std::pair<std::string, std::string>, int>& index() {
     static std::map<std::pair<std::string, std::string>, int> m;
     return m;
 }
+// the RMS columns made of the records' (ct_rms): (column, samples to a cycle) -> column
+std::map<std::pair<int, int>, int>& rmsIndex() {
+    static std::map<std::pair<int, int>, int> m;
+    return m;
+}
+// the columns measured from the records' (ct_measured): what is asked -> column
+std::map<std::tuple<int, int, int, int, int, double>, int>& measuredIndex() {
+    static std::map<std::tuple<int, int, int, int, int, double>, int> m;
+    return m;
+}
+// The phasors of a column, cycle by cycle (measure::phasorSeries): z[k] is
+// the one of the cycle that ends at sample first + k * stride. A record's
+// are kept (until ct_forget); a run's, for the samples that have just come
+// (until ct_live_fresh).
+struct Turning {
+    std::size_t first = 0, stride = 1, from = 0, to = 0;
+    std::vector<std::complex<double>> z;
+};
+std::map<std::pair<int, double>, Turning>& turnings() {
+    static std::map<std::pair<int, double>, Turning> m;
+    return m;
+}
 std::string& lastError() {
     static std::string e;
     return e;
@@ -118,8 +143,14 @@ void envelopeOf(const Kept& k, double t0, double t1, int n, float* out) {
     for (int c = 0; c < n && i < end; ++c) {
         const long stop = c == n - 1 ? end : std::min(end, static_cast<long>(std::ceil((t0 + (c + 1) * w - start) * rate - 1e-6)));
         if (stop <= i) continue;
+        // (a sample that is not there, NaN, is passed over)
         double lo = i > 0 ? d[i - 1] : d[i], hi = lo;
-        for (; i < stop; ++i) { lo = std::min(lo, d[i]); hi = std::max(hi, d[i]); }
+        for (; i < stop; ++i) {
+            if (!(lo == lo)) lo = hi = d[i];
+            else if (d[i] < lo) lo = d[i];
+            else if (d[i] > hi) hi = d[i];
+        }
+        if (!(lo == lo)) continue;
         out[2 * c] = static_cast<float>(lo);
         out[2 * c + 1] = static_cast<float>(hi);
     }
@@ -270,6 +301,9 @@ EMSCRIPTEN_KEEPALIVE int ct_envelope(int col, double t0, double t1, int n, float
 // columns stay: they are the page's.)
 EMSCRIPTEN_KEEPALIVE void ct_forget(void) {
     index().clear();
+    rmsIndex().clear();
+    measuredIndex().clear();
+    for (auto it = turnings().begin(); it != turnings().end();) it = it->first.first < LIVE ? turnings().erase(it) : std::next(it);
     kept().clear();
     ++revision();
 }
@@ -300,6 +334,206 @@ EMSCRIPTEN_KEEPALIVE void ct_live_free(int col) {
     k->live = false;
     std::vector<double>().swap(k->col.values);
     ++revision();
+}
+
+// ---- the RMS of a cycle, sample by sample (measure::cycleRms: what a
+// figure's "transform": "rms" draws), `cycle` samples to a cycle.
+// Of a record's column: a column of its own, made once and kept; its handle,
+// or -1.
+EMSCRIPTEN_KEEPALIVE int ct_rms(int col, int cycle) {
+    const Kept* src = at(col);
+    if (src == nullptr || src->live || cycle < 2 || src->size() < static_cast<std::size_t>(cycle)) {
+        lastError() = "too short for the RMS of a cycle";
+        return -1;
+    }
+    const std::pair<int, int> key{col, cycle};
+    if (const auto it = rmsIndex().find(key); it != rmsIndex().end()) return it->second;
+    kept().emplace_back();
+    Kept& k = kept().back();
+    src = at(col);
+    k.col = src->col;
+    measure::cycleRms(src->col.values.data(), src->col.values.size(), static_cast<std::size_t>(cycle), 0, src->col.values.size(), k.col.values.data());
+    k.env = measure::Envelope(k.col.values);
+    const int id = static_cast<int>(kept().size()) - 1;
+    rmsIndex()[key] = id;
+    return id;
+}
+// Of a live column, as it comes: the samples from..to-1 of `dst` (a live
+// column of the same room) from those of `src`. The page says what `dst`
+// holds, as of any live column (ct_live_set).
+EMSCRIPTEN_KEEPALIVE void ct_live_rms(int dst, int src, int cycle, int from, int to) {
+    Kept* d = at(dst);
+    const Kept* s = at(src);
+    if (d == nullptr || s == nullptr || !d->live || !s->live || cycle < 1 || from < 0) return;
+    const std::size_t n = std::min({s->col.values.size(), d->col.values.size(), static_cast<std::size_t>(std::max(0, to))});
+    measure::cycleRms(s->col.values.data(), n, static_cast<std::size_t>(cycle), static_cast<std::size_t>(from), n, d->col.values.data());
+}
+
+// ---- measured columns: the phasor of the cycle that ends at each sample
+// (measure::phasorSeries with its cosine filter: what `phasor --series`
+// writes), and what is made of the phasors of a three-phase set.
+//   kind 0: the RMS of the phasor of column a      1: its angle from ref's
+//        2, 3, 4: the RMS of the positive, negative and zero sequence of a, b, c
+//        5, 6, 7: their angles from ref's
+// Angles in degrees; there is none (NaN) where the quantity or the reference
+// is under a thousandth of its column's scale. An angle follows the one of
+// the sample before, so that one that stands at half a turn is a line and
+// not a comb between 180 and -180: it is within -180..180 until it has gone
+// 20 degrees past an end, and then it comes in at the other.
+namespace {
+
+const Turning* turningOf(int col, double f0, std::size_t from, std::size_t to) {
+    const Kept* k = at(col);
+    if (k == nullptr || !(f0 > 0) || !(k->col.sample_rate > 0)) return nullptr;
+    const std::pair<int, double> key{col, f0};
+    auto it = turnings().find(key);
+    if (it != turnings().end() && (!k->live || (it->second.from == from && it->second.to == to))) return &it->second;
+    const double rate = k->col.sample_rate;
+    const std::size_t history = measure::phasorHistory(rate, f0, measure::PhasorFilter::Cosine);
+    const std::size_t N = static_cast<std::size_t>(std::lround(rate / f0));
+    Turning t;
+    t.from = from;
+    t.to = to;
+    // (a record sampled very fast: some sixty phasors to a cycle are enough)
+    t.stride = k->live ? 1 : std::max<std::size_t>(1, N / 64);
+    const std::size_t i0 = k->live && from > history ? from - history : 0;
+    const std::size_t i1 = k->live ? std::min(to, k->col.values.size()) : k->col.values.size();
+    t.first = i0 + history;
+    const measure::PhasorSeries ps = measure::phasorSeries(k->col.values, rate, f0, k->col.start, i0, i1, measure::PhasorFilter::Cosine, t.stride);
+    t.z.resize(ps.re.size());
+    for (std::size_t i = 0; i < t.z.size(); ++i) t.z[i] = {ps.re[i], ps.im[i]};
+    return &(turnings()[key] = std::move(t));
+}
+// the greatest a column has been, either way
+double scaleOf(int col) {
+    const Kept* k = at(col);
+    if (k == nullptr) return 0.0;
+    double lo = 0, hi = 0;
+    if (k->live) { lo = k->lo; hi = k->hi; }
+    else if (!k->env.range(0, k->col.values.size(), lo, hi)) return 0.0;
+    const double s = std::max(std::fabs(lo), std::fabs(hi));
+    return std::isfinite(s) ? s : 0.0;
+}
+struct Measured {
+    int kind = 0;
+    const Turning* a = nullptr;
+    const Turning* b = nullptr;
+    const Turning* c = nullptr;
+    const Turning* ref = nullptr;
+    double floor = 0, ref_floor = 0;
+    std::size_t n = 0;       // phasors there are of all of them
+
+    bool set(int k, int ca, int cb, int cc, int cref, double f0, std::size_t from, std::size_t to) {
+        kind = k;
+        if (kind < 0 || kind > 7) return false;
+        const bool three = kind >= 2, angle = kind == 1 || kind >= 5;
+        a = turningOf(ca, f0, from, to);
+        if (a == nullptr) return false;
+        n = a->z.size();
+        floor = 1e-3 * scaleOf(ca);
+        auto also = [&](const Turning*& t, int col) {
+            t = turningOf(col, f0, from, to);
+            if (t == nullptr || t->first != a->first || t->stride != a->stride) return false;
+            n = std::min(n, t->z.size());
+            return true;
+        };
+        if (three && (!also(b, cb) || !also(c, cc))) return false;
+        if (angle) {
+            if (!also(ref, cref)) return false;
+            ref_floor = 1e-3 * scaleOf(cref);
+        }
+        return true;
+    }
+    double at(std::size_t i, double before) const {
+        static const std::complex<double> turn = std::polar(1.0, 2.0 * 3.14159265358979323846 / 3.0);
+        std::complex<double> z = a->z[i];
+        if (kind >= 2) {
+            const std::complex<double> vb = b->z[i], vc = c->z[i];
+            const int which = (kind - 2) % 3;     // positive, negative, zero
+            z = which == 0 ? (z + turn * vb + turn * turn * vc) / 3.0
+              : which == 1 ? (z + turn * turn * vb + turn * vc) / 3.0
+                           : (z + vb + vc) / 3.0;
+        }
+        const double m = std::abs(z);
+        if (kind == 0 || (kind >= 2 && kind <= 4)) return m / std::sqrt(2.0);
+        const std::complex<double> r = ref->z[i];
+        if (!(m > floor) || !(std::abs(r) > ref_floor) || std::abs(r) == 0) return std::nan("");
+        double deg = std::arg(z * std::conj(r)) * 180.0 / 3.14159265358979323846;
+        if (std::isnan(before)) return deg;
+        deg = before + std::remainder(deg - before, 360.0);
+        return deg > 200.0 ? deg - 360.0 : deg < -200.0 ? deg + 360.0 : deg;
+    }
+};
+
+}  // namespace
+
+// Of a record's columns: a column of its own, made once and kept (it may
+// hold fewer samples than they do: ct_size, ct_rate, ct_start say); its
+// handle, or -1. b, c and ref count only for the kinds that use them.
+EMSCRIPTEN_KEEPALIVE int ct_measured(int kind, int a, int b, int c, int ref, double f0) {
+    const bool three = kind >= 2, angle = kind == 1 || kind >= 5;
+    if (!three) b = c = -1;
+    if (!angle) ref = -1;
+    const std::tuple<int, int, int, int, int, double> key{kind, a, b, c, ref, f0};
+    if (const auto it = measuredIndex().find(key); it != measuredIndex().end()) return it->second;
+    const Kept* src = at(a);
+    Measured m;
+    if (src == nullptr || src->live || !m.set(kind, a, b, c, ref, f0, 0, 0) || m.n == 0) {
+        lastError() = "too short for the phasor of a cycle";
+        return -1;
+    }
+    kept().emplace_back();
+    Kept& k = kept().back();
+    src = at(a);
+    k.col.sample_rate = src->col.sample_rate / static_cast<double>(m.a->stride);
+    k.col.start = src->col.start + static_cast<double>(m.a->first) / src->col.sample_rate;
+    k.col.unit = angle ? "deg" : src->col.unit;
+    k.col.values.resize(m.n);
+    for (std::size_t i = 0; i < m.n; ++i) k.col.values[i] = m.at(i, i > 0 ? k.col.values[i - 1] : std::nan(""));
+    k.env = measure::Envelope(k.col.values);
+    const int id = static_cast<int>(kept().size()) - 1;
+    measuredIndex()[key] = id;
+    return id;
+}
+// Of a run's columns, as they come: the samples from..to-1 of `dst` (a live
+// column of the same room). The phasors of the samples that have just come
+// are made once for all the columns that are made of them: ct_live_fresh
+// says that new samples have come (or that the columns have moved).
+EMSCRIPTEN_KEEPALIVE void ct_live_fresh(void) {
+    for (auto it = turnings().begin(); it != turnings().end();) it = it->first.first >= LIVE ? turnings().erase(it) : std::next(it);
+}
+EMSCRIPTEN_KEEPALIVE void ct_live_measured(int dst, int kind, int a, int b, int c, int ref, double f0, int from, int to) {
+    Kept* d = at(dst);
+    const Kept* s = at(a);
+    if (d == nullptr || s == nullptr || !d->live || !s->live || from < 0 || to <= from) return;
+    const std::size_t end = std::min({s->col.values.size(), d->col.values.size(), static_cast<std::size_t>(to)});
+    const std::size_t begin = static_cast<std::size_t>(from);
+    double* out = d->col.values.data();
+    for (std::size_t i = begin; i < end; ++i) out[i] = std::nan("");
+    Measured m;
+    if (!m.set(kind, a, b, c, ref, f0, begin, end)) return;
+    for (std::size_t i = 0; i < m.n; ++i) {
+        const std::size_t at_sample = m.a->first + i;
+        if (at_sample >= begin && at_sample < end) out[at_sample] = m.at(i, at_sample > 0 ? out[at_sample - 1] : std::nan(""));
+    }
+}
+
+// ---- the phasor of the cycle of a column that ends before sample `end`
+// (measure::phasor, as `comtrader phasor --at` measures it): out[0] its RMS,
+// out[1] its angle in degrees as of the cycle's first sample. Of a record's
+// column or of a live one, as it comes. 0 when there is no whole cycle
+// there, or a sample of it is missing.
+EMSCRIPTEN_KEEPALIVE int ct_phasor(int col, double f0, int end, double* out) {
+    const Kept* k = at(col);
+    if (k == nullptr || out == nullptr || !(f0 > 0) || !(k->col.sample_rate > 0)) return 0;
+    const long cycle = std::lround(k->col.sample_rate / f0);
+    const long i1 = std::min(static_cast<long>(k->size()), static_cast<long>(end));
+    if (cycle < 2 || i1 < cycle) return 0;
+    for (long i = i1 - cycle; i < i1; ++i) if (std::isnan(k->col.values[static_cast<std::size_t>(i)])) return 0;
+    const measure::PhasorResult ph = measure::phasor(k->col.values, k->col.sample_rate, f0, static_cast<std::size_t>(i1 - cycle), static_cast<std::size_t>(i1));
+    out[0] = ph.rms;
+    out[1] = ph.angle_deg;
+    return 1;
 }
 
 // ---- the plot (view/Scope.hpp): the scene when it changes, then a frame;

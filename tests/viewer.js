@@ -330,6 +330,51 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       check(held[2] === 0 && Math.abs(held[0] - held[1]) < 1e-3 * 187794 && (await L('L.size === L.next')), 'the frames it holds are the run\'s, none lost ' + JSON.stringify(await L('({first: L.first, size: L.size, next: L.next, reads: L.reads, how: L.how, held: ' + JSON.stringify(held) + '})')));
       await shot('live');
 
+      // the RMS of a cycle, as the run goes: a panel under the voltages and one
+      // under the currents, the engine's numbers, kept up with the frames
+      await b.eval('comtraderViewer.setRms(true)');
+      const names = () => L('S.panels.map((p) => (p.rms ? "rms " : "") + p.title).join(" | ")');
+      check((await names()) === 'V | rms V | A | rms A' && (await b.json('document.getElementById("c-rms").checked')), 'RMS: a panel under the voltages and one under the currents: ' + await names());
+      await wait(300);
+      const rmsNow = await L('(() => { const d = L.rms.get("BUS1.b.v"); return { v: d.data[d.size - 1], size: d.size, held: L.size, cycle: d.cycle, lo: d.lo }; })()');
+      check(Math.abs(rmsNow.v - 187794 / Math.SQRT2) < 1e-6 * 187794 && rmsNow.size === rmsNow.held && rmsNow.cycle === 80 && rmsNow.lo === 0,
+            'the RMS of the last cycle, up to the last frame: ' + (rmsNow.v / 1e3).toFixed(2) + ' kV of ' + (187.794 / Math.SQRT2).toFixed(2) + ', from zero');
+      await shot('live-rms');
+      await b.eval('comtraderViewer.setRms(false)');
+      check((await names()) === 'V | A' && (await L('L.rms.size')) === 0, 'and without it, the page as it was');
+      await until('comtraderViewer.S.panels[1].hi > 0', 2000);      // (drawn again)
+
+      // the phasors and the sequences, drawn as the run goes: under the voltages
+      // and under the currents, magnitudes and angles, what `phasor --series`
+      // measures (phases b and c: the writer's fault is on a)
+      await b.eval('comtraderViewer.setMeasured("phasors", true); comtraderViewer.setMeasured("sequences", true)');
+      const made = () => L('S.panels.map((p) => p.made || "wave").join(" ")');
+      check((await made()) === 'wave mag ang seqmag seqang wave mag ang seqmag seqang' && (await b.json('document.getElementById("c-phasors").checked && document.getElementById("c-seq").checked')), 'Phasors and Sequences: their panels under the voltages and the currents: ' + await made());
+      await b.eval('document.getElementById("c-table").click()');
+      await wait(400);
+      const drawn = await L('(() => { const o = { held: L.size, row: "" }; for (const p of S.panels) if (p.made) for (const t of p.traces) { o[t.ch + t.tag] = t.col.data[t.col.size - 1]; o.short = o.short || t.col.size !== L.size; } for (const r of document.querySelectorAll("#readout tbody tr")) if (/^BUS1\\.1\\.v mag/.test(r.children[0].textContent.trim())) o.row = r.children[6].textContent + " " + r.children[7].textContent; return o; })()');
+      check(!drawn.short && Math.abs(drawn['BUS1.b.v mag'] - 187794 / Math.SQRT2) < 1e-6 * 187794 && Math.abs(drawn['BUS1.b.v ang'] + 120) < 1e-6 && Math.abs(drawn['BUS1.c.v ang'] - 120) < 1e-6 && drawn['BUS1.a.v ang'] === 0,
+            'the phasors, up to the last frame: b ' + (drawn['BUS1.b.v mag'] / 1e3).toFixed(2) + ' kV at ' + drawn['BUS1.b.v ang'].toFixed(1) + '\u00b0 from BUS1.a.v, c at ' + drawn['BUS1.c.v ang'].toFixed(1) + '\u00b0');
+      const v1 = drawn['BUS1.1.v mag'] / (187794 / Math.SQRT2);
+      check((Math.abs(v1 - 1) < 1e-6 || (v1 > 0.84 && v1 < 1)) && Math.abs(drawn['BUS1.1.v ang']) < 1e-3 && /^1\d{5} 0\.0\u00b0$/.test(drawn.row),
+            'the sequences: positive ' + (drawn['BUS1.1.v mag'] / 1e3).toFixed(2) + ' kV at ' + drawn['BUS1.1.v ang'].toFixed(1) + '\u00b0, negative ' + drawn['BUS1.2.v mag'].toPrecision(3) + ' V; in the table: ' + drawn.row);
+      await shot('live-phasors');
+      await b.eval('document.getElementById("c-table").click()');
+      await b.eval('comtraderViewer.setMeasured("phasors", false); comtraderViewer.setMeasured("sequences", false)');
+      check((await made()) === 'wave wave' && (await L('L.made.size')) === 0, 'and without them, the page as it was');
+      await until('comtraderViewer.S.panels[1].hi > 0', 2000);      // (drawn again)
+
+      // the phasors of the last cycle, in the table, as the run goes: the engine's,
+      // the angles from the first voltage (phases b and c: the fault is on a)
+      await b.eval('document.getElementById("c-table").click()');
+      check(await until('comtraderViewer.S.phasors && comtraderViewer.S.phasors.live && comtraderViewer.S.phasors.values.size === 6', 3000), 'with the table open, the phasors of the last cycle come');
+      const ph = await L('(() => { const g = (n) => S.phasors.values.get("bench." + n); return { ref: S.phasors.ref, t: S.phasors.t, vb: g("BUS1.b.v"), vc: g("BUS1.c.v"), ib: g("L1.b.i"), head: Array.from(document.querySelectorAll("#readout th")).map((c) => c.textContent)[6], said: document.getElementById("times").textContent, row: Array.from(document.querySelectorAll("#readout tbody tr")[1].children).map((c) => c.textContent.trim()) }; })()');
+      check(ph.ref === 'bench.BUS1.a.v' && Math.abs(ph.vb.rms - 187794 / Math.SQRT2) < 1e-4 * 187794 && Math.abs(ph.vb.angle + 120) < 0.05 && Math.abs(ph.vc.angle - 120) < 0.05,
+            'the voltages: ' + (ph.vb.rms / 1e3).toFixed(2) + ' kV, b at ' + ph.vb.angle.toFixed(1) + '\u00b0 and c at ' + ph.vc.angle.toFixed(1) + '\u00b0 from ' + ph.ref);
+      check(ph.t > 1.95 || (Math.abs(ph.ib.rms - 600 / Math.SQRT2) < 1e-3 * 600 && Math.abs(ph.ib.angle + 120 + 0.35 * 180 / Math.PI) < 0.05), 'a current: ' + ph.ib.rms.toFixed(1) + ' A at ' + (ph.ib.angle === null ? 'no angle' : ph.ib.angle.toFixed(1) + '\u00b0'));
+      check(ph.head === 'RMS, last cycle' && /angles from BUS1\.a\.v/.test(ph.said) && ph.row[0] === 'BUS1.b.v' && ph.row[6] === '132790' && ph.row[7] === '-120.0\u00b0', 'said in the table: ' + ph.row[0] + ' ' + ph.row[6] + ' ' + ph.row[7] + ' (' + ph.head + '; ' + ph.said + ')');
+      await b.eval('document.getElementById("c-table").click()');
+
       // the fault's currents widen their scale at once; it comes back by itself
       // once they have been out of the window two seconds
       await until('comtraderViewer.S.live.rec.t1 > 2.15', 10000);
@@ -340,6 +385,12 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
 
       // past the fault: frozen, the stretch is a record and the engine finds the fault in it
       await until('comtraderViewer.S.live.rec.t1 > 2.6', 10000);
+      // (the currents have stopped: what is not there has no angle)
+      await b.eval('document.getElementById("c-table").click()');
+      await until('comtraderViewer.S.phasors && comtraderViewer.S.phasors.live && comtraderViewer.S.phasors.t > 2.3', 3000);
+      const stopped = await L('(() => { const v = S.phasors.values.get("bench.L1.b.i"); return { rms: v.rms, none: v.angle !== v.angle, cell: document.querySelectorAll("#readout tbody tr")[4].children[7].textContent }; })()');
+      check(stopped.rms < 1e-6 && stopped.none && stopped.cell === '', 'a current that stopped has no angle: ' + stopped.rms + ' A, "' + stopped.cell + '"');
+      await b.eval('document.getElementById("c-table").click()');
       await b.keys([' ']);
       check(await until('comtraderViewer.S.live.frozen && comtraderViewer.S.records.get("bench") && !comtraderViewer.S.records.get("bench").live', 10000), 'space freezes it: the stretch is a record');
       const fz = await L('(() => { const r = S.records.get("bench"); return { fault: r.analysis && r.analysis.fault && r.analysis.fault.type, onset: r.analysis && r.analysis.onset && r.analysis.onset.t, cleared: r.analysis && r.analysis.clearing && r.analysis.clearing.t, t0: r.t0, t1: r.t1, view: S.view, order: r.analog.join() }; })()');
@@ -349,6 +400,23 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       const frozenAt = fz.t1;
       await wait(500);
       check((await L('S.records.get("bench").t1')) === frozenAt && /^frozen/.test(await text('live')), 'frozen, it does not move: ' + await text('live'));
+      // the RMS of the frozen stretch is the record's: the engine's column, the
+      // fault's current in it
+      await b.eval('comtraderViewer.setRms(true)');
+      const rmsFz = await L('(() => { const p = S.panels.find((x) => x.rms && x.unit === "A"), tr = p && p.traces.find((t) => t.ch === "L1.a.i"); if (!tr) return null; const i = Math.round((2.08 - tr.col.start) * tr.col.rate); return { live: !!tr.col.live, v: S.ct.samples(tr.col, i, i + 1)[0], none: S.ct.samples(tr.col, 0, 1)[0] !== S.ct.samples(tr.col, 0, 1)[0], n: S.panels.filter((x) => x.rms).length }; })()');
+      check(rmsFz && !rmsFz.live && rmsFz.n === 2 && Math.abs(rmsFz.v - 4200 / Math.SQRT2) < 1e-3 * 4200 && rmsFz.none,
+            'frozen, the RMS is the record\'s: ' + (rmsFz ? Math.round(rmsFz.v) + ' A in the fault, none before the first whole cycle' : 'no RMS panel'));
+      await b.eval('comtraderViewer.setRms(false)');
+      // and so are its phasors and its sequences: in the fault, phase a's voltage
+      // at 0.55 of the others' (positive 0.85, negative and zero 0.15 against it)
+      await b.eval('comtraderViewer.setMeasured("phasors", true); comtraderViewer.setMeasured("sequences", true)');
+      const mz = await L('(() => { const o = { live: false, n: 0 }; for (const p of S.panels) if (p.made) for (const t of p.traces) { const c = t.col, i = Math.round((2.08 - c.start) * c.rate); o[t.ch + t.tag] = S.ct.samples(c, i, i + 1)[0]; o.live = o.live || !!c.live; o.n++; } return o; })()');
+      const kv = 187794 / Math.SQRT2, near = (v, want, tol) => Math.abs(v - want) < tol;
+      check(mz.n === 24 && !mz.live && near(mz['BUS1.a.v mag'], 0.55 * kv, 1) && near(mz['L1.a.i mag'], 4200 / Math.SQRT2, 0.1) && near(mz['L1.a.i ang'], -1.25 * 180 / Math.PI, 0.01) && near(mz['L1.b.i ang'], -120 - 0.35 * 180 / Math.PI, 0.01),
+            'frozen, the phasors are the record\'s: a at ' + (mz['BUS1.a.v mag'] / 1e3).toFixed(2) + ' kV, its current ' + Math.round(mz['L1.a.i mag']) + ' A at ' + mz['L1.a.i ang'].toFixed(1) + '\u00b0');
+      check(near(mz['BUS1.1.v mag'], 0.85 * kv, 1) && near(mz['BUS1.2.v mag'], 0.15 * kv, 1) && near(mz['BUS1.0.v mag'], 0.15 * kv, 1) && near(Math.abs(mz['BUS1.2.v ang']), 180, 0.01) && near(Math.abs(mz['BUS1.0.v ang']), 180, 0.01) && near(mz['BUS1.1.v ang'], 0, 0.01),
+            'and the sequences: ' + [mz['BUS1.1.v mag'], mz['BUS1.2.v mag'], mz['BUS1.0.v mag']].map((v) => (v / 1e3).toFixed(2)).join(', ') + ' kV, the negative at ' + mz['BUS1.2.v ang'].toFixed(1) + '\u00b0');
+      await b.eval('comtraderViewer.setMeasured("phasors", false); comtraderViewer.setMeasured("sequences", false)');
       // a cursor in the fault: the phasors of the cycle that ends there
       await b.eval('comtraderViewer.setView(1.9, 2.25)');
       await wait(200);
