@@ -240,6 +240,7 @@ endif()
 add_executable(comtrader
         ${COMTRADER_COMMAND_SOURCES}
         Comtrader/app/CommandsView.cpp
+        Comtrader/app/LiveBus.cpp
         Comtrader/app/CommandsCapture.cpp)
 target_link_libraries(comtrader PRIVATE comtrader_lib)
 add_dependencies(comtrader comtrader_version)
@@ -457,6 +458,9 @@ endif()
 if(NOT WIN32)
     add_executable(test_ring_writer tests/ring_writer.cpp)
     target_link_libraries(test_ring_writer PRIVATE Threads::Threads)
+    # a capture of a process bus that grows: what `view --bus` follows in the tests
+    add_executable(test_bus_writer tests/bus_writer.cpp)
+    target_link_libraries(test_bus_writer PRIVATE Threads::Threads)
     add_test(NAME view_serve COMMAND sh ${CMAKE_SOURCE_DIR}/tests/view_serve.sh $<TARGET_FILE:comtrader>
              ${CMAKE_SOURCE_DIR}/examples $<TARGET_FILE:test_ring_writer>)
     set_tests_properties(view_serve PROPERTIES TIMEOUT 120)

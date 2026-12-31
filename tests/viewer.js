@@ -6,7 +6,8 @@
 // Needs Firefox (tests/web/bidi.js drives it, with no window). Four ways in:
 // the page from the disk with files chosen in it, a record's file given to
 // `comtrader view`, a project served while it changes in the terminal, and
-// (with the ring's test writer) a live run followed, frozen and measured.
+// (with the ring's test writer) a live run followed, frozen and measured;
+// and (with the bus's test writer beside it) a process bus followed the same way.
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -673,6 +674,56 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       live.srv.kill();
       check(await until('/has stopped/.test(document.getElementById("status").textContent)', 10000), 'the command ended: the page keeps what it shows');
       fs.rmSync(ring, { force: true });
+    }
+    // ---- a process bus: the Sampled Values in a capture that grows, followed as a run is
+    const busWriter = writer ? path.join(path.dirname(writer), 'test_bus_writer') : '';
+    if (busWriter && fs.existsSync(busWriter)) {
+      const cap = path.join(tmp, 'bus.pcap');
+      const bus = await serve(['--bus', cap], tmp);
+      procs.push(bus.srv);
+      await b.go(bus.url);
+      check((await b.ready(30000)) === '1' && await until('/^waiting: no capture at /.test(document.getElementById("live").textContent)', 5000), 'comtrader view --bus before the capture is there: ' + await text('live'));
+      // MU01 at 4800 Hz for 4 s with no smpRate, a frame lost each second, VN invalid, a to ground at 2 s; MU02 beside it
+      const run = spawn(busWriter, [cap, '4800', '4', '2.0', 'l2q'], { stdio: 'inherit' });
+      procs.push(run);
+      const ended = new Promise((done) => run.once('exit', done));
+      check(await until('comtraderViewer.S.live.info && comtraderViewer.S.live.size > 2000', 10000), 'the capture grows: the page follows the stream');
+      const L = (expr) => b.json('(() => { const S = comtraderViewer.S, L = S.live; return ' + expr + '; })()');
+      const now = await L('({name: L.rec.name, rate: 1 / L.dt, sv: L.info.sv, sets: L.rec.sets.map(s => s.kind + ":" + s.ch.join(",")).join(" | "), panels: S.panels.map(p => p.traces.map(t => t.ch).join(",")).join(" | "), said: document.getElementById("sv-said").textContent, others: (document.getElementById("sv-others") || {}).textContent || "", cmd: comtraderViewer.commandText() })');
+      check(now.name === 'MU01' && Math.abs(now.rate - 4800) < 1e-6 && now.sv.rate_from === 'smpCnt\'s wrap' && now.sv.variant === 'F4800S1I4U4',
+        'it is the stream the frames describe: ' + now.name + ', ' + now.rate + ' samples a second (from ' + now.sv.rate_from + '), ' + now.sv.variant);
+      check(now.sets === 'i:IA,IB,IC | v:VA,VB,VC' && /IA,IB,IC/.test(now.panels) && /VA,VB,VC/.test(now.panels), 'its currents and its voltages, three-phase sets: ' + now.sets);
+      check(/^Sampled Values MU01 \(APPID 0x4000\)/.test(now.said) && /MU02 \(APPID 0x4001\)/.test(now.others), 'said beside it, and the stream not followed: ' + now.said + ' | ' + now.others);
+      check(now.cmd === 'comtrader view --bus ' + cap, 'the command that shows this: ' + now.cmd);
+      check(await until('/^live\\s/.test(document.getElementById("live").textContent)', 3000), 'and it is said to be live: ' + await text('live'));
+      await shot('bus');
+      await ended;
+      await until('comtraderViewer.S.live.next >= 4 * 4800 - 1', 5000);
+      const held = await L('(() => { const c = L.cols[0]; let nan = 0; for (let i = 0; i < L.size; i++) if (c.data[i] !== c.data[i]) nan++; let vn = 0; for (let i = 0; i < L.size; i++) if (L.cols[7].data[i] === L.cols[7].data[i]) vn++; return { first: L.first, size: L.size, next: L.next, nan, vn }; })()');
+      check(held.first + held.size === 4 * 4800 && held.nan >= 3 && held.nan <= 4 && held.vn === 0,
+        'every sample to the last, the lost ones NaN and VN, invalid, NaN: ' + held.size + ' samples from ' + held.first + ', ' + held.nan + ' lost');
+      await b.keys([' ']);
+      check(await until('comtraderViewer.S.live.frozen && comtraderViewer.S.records.get("MU01") && !comtraderViewer.S.records.get("MU01").live', 10000), 'frozen: a record of that stretch');
+      const fz = await L('(() => { const r = S.records.get("MU01"), m = JSON.parse(new TextDecoder().decode(S.ct.readFile(L.dir + "/meta.json"))); return { fault: r.analysis && r.analysis.fault && r.analysis.fault.type, onset: r.analysis && r.analysis.onset && r.analysis.onset.t, sv: m.sv, stamp: m.timestamps && m.timestamps.first_sample }; })()');
+      check(fz.fault === 'AG' && Math.abs(fz.onset - 2.0) < 0.003, 'the engine finds the fault in it: ' + fz.fault + ' at ' + (fz.onset || 0).toFixed(4) + ' s');
+      check(fz.sv && fz.sv.svID === 'MU01' && fz.sv.APPID === '0x4000' && fz.sv.smpRate === 4800 && fz.sv.lost === held.nan && fz.sv.samples === held.size && /^\d\d\/\d\d\/\d{4},\d\d:\d\d:\d\d\.\d{6}$/.test(fz.stamp || ''),
+        'the record says what 61850 says of the stream (meta.sv), and its hour: ' + JSON.stringify(fz.sv) + ', ' + fz.stamp);
+      // the same stretch, measured there and in the capture opened in the terminal
+      const pd = path.join(tmp, 'busproj');
+      fs.mkdirSync(pd);
+      execFileSync(ct, ['init'], { cwd: pd });
+      execFileSync(ct, ['open', cap, '--as', 'p'], { cwd: pd, stdio: 'ignore' });
+      const told = JSON.parse(execFileSync(ct, ['stats', 'p.IA,p.VB', '--window', '2.01,2.09', '--metric', 'min,max,rms', '--json'], { cwd: pd, encoding: 'utf8' }));
+      const here = await L('S.ct.run(["stats", "MU01.IA,MU01.VB", "--window", "2.01,2.09", "--metric", "min,max,rms", "--json"]).json');
+      let same = true, worst = '';
+      for (const ch of ['IA', 'VB']) for (const k of ['min', 'max', 'rms']) {
+        const x = here && here['MU01.' + ch] && here['MU01.' + ch][k], y = told['p.' + ch] && told['p.' + ch][k];
+        // (to what a float of 32 bits keeps: `open` writes the stream's values so)
+        if (!(typeof x === 'number' && typeof y === 'number' && Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(y)))) { same = false; worst = ch + ' ' + k + ': ' + x + ', the terminal ' + y; }
+      }
+      check(same, 'frozen, it is the capture opened: IA and VB from 2.01 to 2.09 s measure the same as `comtrader open` of it' + (same ? ' (IA max ' + told['p.IA'].max.toFixed(1) + ' A)' : ': ' + worst));
+      await shot('bus-frozen');
+      bus.srv.kill();
     }
     check(b.log.filter((l) => /^error/.test(l)).length === 0, 'nothing in the browser\'s console' + (b.log.length ? ': ' + b.log.slice(0, 3).join('; ') : ''));
   } finally {

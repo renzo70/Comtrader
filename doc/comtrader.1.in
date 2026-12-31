@@ -312,6 +312,20 @@ A stretch of a run that is going on, taken when a channel changes or rises
 above a level, kept as a record of the project and analyzed.
 .B view \-\-live
 follows such a run.
+.SS "A process bus as it goes"
+.TP
+.B view \-\-bus FILE|\-
+The Sampled Values (IEC 61850-9-2) of a stream, seen while a program that
+captures writes them: a
+.I .pcap
+or
+.I .pcapng
+that grows, or its output on the standard input
+.RB ( "tcpdump \-i IFACE \-U \-w \- 'ether proto 0x88ba' | comtrader view \-\-bus \-" ).
+.B \-\-sv ID
+says which stream; the first that comes, without it.
+.B comtrader
+only listens: it opens nothing on the network.
 .SS "The program"
 .TP
 .B help

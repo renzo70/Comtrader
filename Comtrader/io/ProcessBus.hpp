@@ -108,6 +108,27 @@ private:
 
 std::string hex4(unsigned v);  // 0x4000
 
+// The eight values of IEC 61869-9's PhsMeas1: their names, their units, and
+// what a count is worth (mA and cV on the wire: tables 904 and 906).
+extern const char* const PHS_NAMES[8];
+extern const char* const PHS_UNITS[8];
+extern const double PHS_SCALE[8];
+
+// The rate a stream's smpCnt shows where it wraps: `top` is the highest
+// count seen (a counter of 16 bits wraps before a second of 96 kHz does).
+double rateOfWrap(int top);
+// The standard rates (61869-9, table 902; the 9-2LE guideline's), for a rate
+// measured by the capture's clock.
+double snapRate(double r);
+// How many samples from the one counted a to the one counted c, `seconds`
+// of the capture's clock after it: smpCnt's step, and the whole seconds a
+// step may hide. Negative: c came late, it is from before a.
+long long samplesBetween(int a, int c, double rate, double seconds);
+// The hour (s since 1970) of a synchronized stream's sample counted cnt and
+// captured at cap: smpCnt 0 is the top of the second, the capture's clock
+// says which second.
+double hourOf(int cnt, double cap, double rate);
+
 }  // namespace io::bus
 
 #endif  // COMTRADER_IO_PROCESSBUS_HPP

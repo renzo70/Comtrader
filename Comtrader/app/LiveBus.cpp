@@ -1,0 +1,520 @@
+#include "app/LiveBus.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <mutex>
+#include <random>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+#include "app/Cli.hpp"
+#include "io/ProcessBus.hpp"
+
+namespace live {
+
+using ctjson::Json;
+namespace bus = io::bus;
+
+namespace {
+
+void nap(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+// ---- the capture's bytes, as they come
+#ifdef _WIN32
+int openRead(const std::string& path) { return ::_open(path.c_str(), _O_RDONLY | _O_BINARY); }
+int readSome(int fd, unsigned char* p, std::size_t n) { return ::_read(fd, p, static_cast<unsigned>(n)); }
+void closeRead(int fd) { ::_close(fd); }
+void binaryInput() { ::_setmode(0, _O_BINARY); }
+#else
+int openRead(const std::string& path) { return ::open(path.c_str(), O_RDONLY | O_CLOEXEC); }
+int readSome(int fd, unsigned char* p, std::size_t n) { return static_cast<int>(::read(fd, p, n)); }
+void closeRead(int fd) { ::close(fd); }
+void binaryInput() {}
+#endif
+
+// The file read so far is still the one of that name: it has not been begun
+// again (made anew, or cut shorter than what was read).
+bool sameFile(int fd, const std::string& path, std::uint64_t read) {
+    std::error_code ec;
+    const std::uintmax_t size = std::filesystem::file_size(path, ec);
+    if (ec || size < read) return false;
+#ifndef _WIN32
+    struct stat a {}, b {};
+    if (::fstat(fd, &a) != 0 || ::stat(path.c_str(), &b) != 0 || a.st_ino != b.st_ino || a.st_dev != b.st_dev) return false;
+#else
+    (void)fd;
+#endif
+    return true;
+}
+
+// One run: a stream, from the first sample of it seen. Its samples in a ring
+// of the last `capacity` (slot k % capacity holds frame k).
+struct Data {
+    std::uint64_t id = 0;
+    double rate = 0;
+    std::size_t K = 0;   // a sample's values
+    std::uint64_t capacity = 0, head = 0;
+    std::uint32_t state = kRunning;
+    double first = 0;   // the hour of frame 0, s since 1970
+    bool first_synced = false;
+    std::vector<double> rows;
+    std::vector<std::uint64_t> number;
+    std::vector<unsigned char> got;   // the sample came (0: a NaN where one was lost)
+    // what 61850 says of it (as meta.sv of the capture opened, DESIGN 20.3)
+    std::string svid, mac, datset, rate_from;
+    unsigned appid = 0;
+    std::uint32_t confrev = 0;
+    bool confrev_changed = false, synced = false;
+    int synch = 0, per_frame = 1;
+    long frames = 0, mismatched = 0, duplicate = 0, late = 0;
+    std::uint64_t received = 0;
+    std::uint32_t qlow = 0, qhigh = 0;   // the quality's bits seen, at one end and at the other
+    std::vector<long> invalid;
+    double lat_lo = 1e9, lat_hi = -1e9, lat_sum = 0;
+    long lat_n = 0;
+
+    bool msb() const { return qhigh != 0 && qlow == 0; }   // bit 0 first (61850-9-2 Amd 1), not last (9-2LE)
+    std::string channel(std::size_t k) const { return K == 8 ? bus::PHS_NAMES[k] : "S" + std::to_string(k + 1); }
+};
+
+}  // namespace
+
+struct Bus::Shared {
+    std::mutex m;
+    std::string what, want;
+    std::shared_ptr<Data> run;
+    std::string waiting;               // why there is no run yet
+    std::vector<std::string> others;   // the streams not followed
+    long goose_frames = 0;
+};
+
+namespace {
+
+// ---- the run, as the server asks for it
+class BusRun : public Run {
+public:
+    BusRun(std::shared_ptr<Bus::Shared> s, std::shared_ptr<Data> d) : s_(std::move(s)), d_(std::move(d)) {}
+
+    Json info() const override {
+        std::lock_guard<std::mutex> lock(s_->m);
+        const Data& d = *d_;
+        Json j = cli::ok();
+        j.put("name", d.svid);
+        j.put("path", s_->what);
+        j.put("dt", 1.0 / d.rate);
+        j.put("frequency", 0.0);   // (a stream does not say its system's)
+        j.put("epoch_ms", d.first * 1e3);
+        j.put("run", hex64(d.id));
+        j.put("state", d.state == kEnded ? "ended" : "running");
+        j.put("head", static_cast<double>(d.head));
+        j.put("capacity", static_cast<double>(d.capacity));
+        j.put("status_words", 0.0);
+        const bool phs = d.K == 8;
+        Json channels = Json::array();
+        for (std::size_t k = 0; k < d.K; ++k) {
+            Json e = Json::object();
+            e.put("label", d.channel(k));
+            e.put("unit", phs ? std::string(bus::PHS_UNITS[k]) : std::string());
+            if (phs && k % 4 != 3) {   // the three phases, a set; the neutral beside them
+                static const char* const member[3] = {"a", "b", "c"};
+                e.put("group", k < 4 ? "I" : "V");
+                e.put("member", member[k % 4]);
+                e.put("set", "ac3");
+            }
+            channels.push(e);
+        }
+        j.put("channels", channels);
+
+        Json sv = Json::object();
+        sv.put("svID", d.svid);
+        sv.put("APPID", bus::hex4(d.appid));
+        sv.put("source_mac", d.mac);
+        if (!d.datset.empty()) sv.put("datSet", d.datset);
+        sv.put("confRev", static_cast<double>(d.confrev));
+        sv.put("smpRate", d.rate);
+        sv.put("rate_from", d.rate_from);
+        if (phs) {
+            char variant[64];
+            std::snprintf(variant, sizeof variant, "F%.0fS%dI4U4", d.rate, d.per_frame);
+            sv.put("variant", std::string(variant));
+        }
+        sv.put("asdus_per_frame", static_cast<double>(d.per_frame));
+        sv.put("frames", static_cast<double>(d.frames));
+        sv.put("samples", static_cast<double>(d.head));
+        sv.put("lost", static_cast<double>(d.head - d.received));
+        sv.put("duplicate", static_cast<double>(d.duplicate));
+        sv.put("out_of_order", static_cast<double>(d.late));
+        sv.put("quality_bits", d.qhigh == 0 && d.qlow == 0 ? "none set yet"
+                               : d.msb() ? "bit 0 first (IEC 61850-9-2 Amd 1)" : "bit 0 last (9-2LE)");
+        Json inv = Json::object();
+        for (std::size_t k = 0; k < d.K; ++k)
+            if (d.invalid[k] > 0) inv.put(d.channel(k), static_cast<double>(d.invalid[k]));
+        sv.put("invalid", inv);
+        sv.put("smpSynch", static_cast<double>(d.synch));
+        sv.put("synchronized", d.synced);
+        if (d.lat_n > 0) {
+            Json latency = Json::object();
+            latency.put("min_ms", d.lat_lo * 1e3);
+            latency.put("mean_ms", d.lat_sum / static_cast<double>(d.lat_n) * 1e3);
+            latency.put("max_ms", d.lat_hi * 1e3);
+            sv.put("latency", latency);
+        }
+        if (d.confrev_changed) sv.put("confRev_changed", true);
+        if (d.mismatched > 0) sv.put("asdus_of_another_size", static_cast<double>(d.mismatched));
+        j.put("sv", sv);
+        Json others = Json::array();
+        for (const std::string& o : s_->others) others.push(Json(o));
+        j.put("others", others);
+        j.put("goose_frames", static_cast<double>(s_->goose_frames));
+        return j;
+    }
+    double dt() const override { return 1.0 / d_->rate; }
+    std::uint64_t id() const override { return d_->id; }
+    std::uint32_t state() const override {
+        std::lock_guard<std::mutex> lock(s_->m);
+        return d_->state;
+    }
+    std::uint64_t head() const override {
+        std::lock_guard<std::mutex> lock(s_->m);
+        return d_->head;
+    }
+    std::uint64_t capacity() const override { return d_->capacity; }
+    std::uint32_t channels() const override { return static_cast<std::uint32_t>(d_->K); }
+    std::uint32_t statusWords() const override { return 0; }
+    std::uint64_t copy(std::uint64_t first, std::uint64_t count, unsigned char* out) const override {
+        std::lock_guard<std::mutex> lock(s_->m);
+        const Data& d = *d_;
+        const std::size_t row = 8 * d.K;
+        std::uint64_t good = 0;
+        for (std::uint64_t k = first; k < first + count; ++k, ++good) {
+            const std::uint64_t slot = k % d.capacity;
+            if (d.number[slot] != k) break;
+            std::memcpy(out + good * row, &d.rows[slot * d.K], row);
+        }
+        return good;
+    }
+    bool current() const override {
+        std::lock_guard<std::mutex> lock(s_->m);
+        return s_->run == d_;
+    }
+
+private:
+    std::shared_ptr<Bus::Shared> s_;
+    std::shared_ptr<Data> d_;
+};
+
+// ---- one capture, from its start: its frames as they come, and the stream
+// followed in them
+class Pass {
+public:
+    explicit Pass(std::shared_ptr<Bus::Shared> s) : s_(std::move(s)), frames_(s_->what == "-" ? "the standard input" : s_->what) {}
+
+    // The bytes read so far and not yet taken; returns how many it took.
+    std::size_t take(const unsigned char* p, std::size_t n, bool last) {
+        const std::size_t took = frames_.take(p, n, last, [&](const bus::Frame& fr) { said_.frame(fr); });
+        drain(last);
+        return took;
+    }
+    // The capture is over (why: it was no capture; empty: it came to its end)
+    void end(const std::string& why) {
+        std::lock_guard<std::mutex> lock(s_->m);
+        if (d_) d_->state = kEnded;
+        if (s_->run == nullptr || s_->run->state == kEnded)
+            s_->waiting = !why.empty() ? why : "the capture ended with no stream of Sampled Values to follow";
+    }
+
+private:
+    static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+
+    // What the frames taken said: the stream's samples into the run, and the
+    // rest let go (the decoder keeps every sample; a bus has no end).
+    void drain(bool ended) {
+        std::lock_guard<std::mutex> lock(s_->m);
+        std::vector<bus::Stream>& streams = said_.streams;
+        if (chosen_ == kNone)
+            for (std::size_t i = 0; i < streams.size() && chosen_ == kNone; ++i)
+                if (s_->want.empty() || streams[i].svid == s_->want) chosen_ = i;
+        s_->others.clear();
+        for (std::size_t i = 0; i < streams.size(); ++i) {
+            if (i == chosen_) continue;
+            s_->others.push_back(streams[i].svid + " (APPID " + bus::hex4(streams[i].appid) + ")");
+            letGo(streams[i]);
+        }
+        s_->goose_frames = said_.goose_frames;
+        for (bus::Block& b : said_.blocks) b.msgs.clear();
+        if (chosen_ == kNone) {
+            std::string have;
+            for (const std::string& o : s_->others) have += (have.empty() ? "" : ", ") + o;
+            if (s_->run == nullptr)
+                s_->waiting = s_->want.empty() ? "no Sampled Values in " + frames_name() + " yet"
+                                               : "no stream '" + s_->want + "' in " + frames_name() + " yet" +
+                                                     (have.empty() ? "" : " (there are: " + have + ")");
+            return;
+        }
+        bus::Stream& st = streams[chosen_];
+        const std::size_t m = st.cnt.size();
+        if (m == 0) return;
+        if (!d_) {
+            // the rate: smpRate, else where smpCnt wraps, else (none in two
+            // seconds, or the capture ended) the capture's times
+            double rate = 0;
+            std::string from;
+            if (!st.smprates.empty()) {
+                rate = std::max_element(st.smprates.begin(), st.smprates.end(), [](auto& a, auto& b) { return a.second < b.second; })->first;
+                from = "smpRate";
+            } else {
+                for (; scanned_ < m; ++scanned_) {
+                    top_ = std::max(top_, st.cnt[scanned_]);
+                    if (scanned_ > 0 && st.cnt[scanned_] < st.cnt[scanned_ - 1] - 1000) wraps_ = true;
+                }
+                const double span = st.cap.back() - st.cap.front();
+                if (wraps_) {
+                    rate = bus::rateOfWrap(top_);
+                    from = "smpCnt's wrap";
+                } else if (m >= 2 && span > 0 && (span > 2.0 || ended)) {
+                    rate = bus::snapRate((st.cnt.back() - st.cnt.front()) / span);
+                    from = "the capture's times";
+                }
+            }
+            if (!(rate > 0)) {
+                if (s_->run == nullptr) s_->waiting = "stream " + st.svid + ": no rate yet (it sends no smpRate: when its smpCnt wraps)";
+                return;
+            }
+            begin(st, rate, from);
+        }
+        for (std::size_t i = 0; i < m; ++i) place(st, i);
+        Data& d = *d_;
+        d.frames = st.frames;
+        d.mismatched = st.mismatched;
+        d.confrev_changed = st.confrev_changed;
+        long most = 0;
+        for (auto& [k, c] : st.asdus_per_frame)
+            if (c > most) { most = c; d.per_frame = k; }
+        letGo(st);
+    }
+    std::string frames_name() const { return s_->what == "-" ? "the standard input" : s_->what; }
+
+    static void letGo(bus::Stream& st) {
+        st.cnt.clear();
+        st.cap.clear();
+        st.synch.clear();
+        st.first_in_frame.clear();
+        st.val.clear();
+        st.q.clear();
+    }
+
+    // A run of the stream, its frame 0 the sample `at`
+    void begin(const bus::Stream& st, double rate, const std::string& from, std::size_t at = 0) {
+        if (d_) d_->state = kEnded;
+        auto d = std::make_shared<Data>();
+        std::random_device rd;
+        d->id = static_cast<std::uint64_t>(rd()) << 32 | rd();
+        d->rate = rate;
+        d->rate_from = from;
+        d->K = st.values;
+        // what a page asks back: a minute and some; and no more than 64 MB
+        const double limit = 64e6 / (8.0 * static_cast<double>(std::max<std::size_t>(d->K, 1)));
+        d->capacity = static_cast<std::uint64_t>(std::max(4096.0, std::min(std::ceil(rate * 70.0), limit)));
+        d->rows.assign(d->capacity * d->K, std::numeric_limits<double>::quiet_NaN());
+        d->number.assign(d->capacity, ~static_cast<std::uint64_t>(0));
+        d->got.assign(d->capacity, 0);
+        d->invalid.assign(d->K, 0);
+        d->svid = st.svid;
+        d->mac = st.mac;
+        d->datset = st.datset;
+        d->appid = st.appid;
+        d->confrev = st.confrev;
+        d->first_synced = st.synch[at] != 0;
+        d->first = d->first_synced ? bus::hourOf(st.cnt[at], st.cap[at], rate) : st.cap[at];
+        ref_cnt_ = st.cnt[at];
+        ref_cap_ = st.cap[at];
+        ref_idx_ = 0;
+        fresh_ = true;
+        d_ = d;
+        s_->run = d;
+        s_->waiting.clear();
+    }
+
+    // The ASDU i of the stream, in its frame: counted from the last one that
+    // moved the run on, by smpCnt's step and the capture's clock
+    void place(const bus::Stream& st, std::size_t i) {
+        long long idx = 0;
+        if (fresh_) {
+            fresh_ = false;
+        } else {
+            const long long step = bus::samplesBetween(ref_cnt_, st.cnt[i], d_->rate, st.cap[i] - ref_cap_);
+            if (step < -2 * static_cast<long long>(d_->rate)) {
+                // more than two seconds back: not a frame that came late. The
+                // stream (or the clock that stamps it) began again: another run
+                begin(st, d_->rate, d_->rate_from, i);
+                fresh_ = false;
+            } else {
+                idx = ref_idx_ + step;
+                if (step > 0) {
+                    ref_cnt_ = st.cnt[i];
+                    ref_cap_ = st.cap[i];
+                    ref_idx_ = idx;
+                } else if (step == 0) {
+                    ++d_->duplicate;
+                    return;
+                } else {
+                    ++d_->late;
+                    if (idx < 0) return;
+                }
+            }
+        }
+        Data& d = *d_;
+        const std::uint64_t k = static_cast<std::uint64_t>(idx);
+        if (k >= d.head) {
+            // the samples between, lost: frames of NaN (the last `capacity` of them)
+            for (std::uint64_t g = k >= d.capacity && k - d.capacity + 1 > d.head ? k - d.capacity + 1 : d.head; g < k; ++g) blank(d, g);
+            d.head = k + 1;
+        } else if (k + d.capacity <= d.head) {
+            return;   // too old: its slot is another frame's
+        }
+        const std::uint64_t slot = k % d.capacity;
+        if (d.number[slot] == k && d.got[slot]) return;   // (the first to come stays)
+        d.number[slot] = k;
+        d.got[slot] = 1;
+        ++d.received;
+        const std::size_t K = d.K;
+        for (std::size_t c = 0; c < K; ++c) {
+            const std::uint32_t q = st.q[i * K + c];
+            d.qlow |= q & 0x00001FFFu;
+            d.qhigh |= q & 0xFFF80000u;
+        }
+        const bool msb = d.msb();
+        auto bit = [&](std::uint32_t q, int b) { return msb ? (q >> (31 - b)) & 1u : (q >> b) & 1u; };
+        for (std::size_t c = 0; c < K; ++c) {
+            const std::uint32_t q = st.q[i * K + c];
+            if (!bit(q, 0) && bit(q, 1)) {   // invalid
+                ++d.invalid[c];
+                d.rows[slot * K + c] = std::numeric_limits<double>::quiet_NaN();
+            } else {
+                d.rows[slot * K + c] = st.val[i * K + c] * (K == 8 ? bus::PHS_SCALE[c] : 1.0);
+            }
+        }
+        d.synch = st.synch[i];
+        d.synced = d.synced || st.synch[i] != 0;
+        // the latency: a frame's arrival less its oldest sample's time
+        if (d.first_synced && st.first_in_frame[i]) {
+            const double l = st.cap[i] - (d.first + static_cast<double>(idx) / d.rate);
+            d.lat_lo = std::min(d.lat_lo, l);
+            d.lat_hi = std::max(d.lat_hi, l);
+            d.lat_sum += l;
+            ++d.lat_n;
+        }
+    }
+    static void blank(Data& d, std::uint64_t k) {
+        const std::uint64_t slot = k % d.capacity;
+        d.number[slot] = k;
+        d.got[slot] = 0;
+        std::fill_n(&d.rows[slot * d.K], d.K, std::numeric_limits<double>::quiet_NaN());
+    }
+
+    std::shared_ptr<Bus::Shared> s_;
+    bus::Frames frames_;
+    bus::Decoder said_;
+    std::size_t chosen_ = kNone;
+    std::shared_ptr<Data> d_;
+    // before the rate is known
+    std::size_t scanned_ = 0;
+    int top_ = 0;
+    bool wraps_ = false;
+    // the last sample that moved the run on
+    int ref_cnt_ = 0;
+    double ref_cap_ = 0;
+    long long ref_idx_ = 0;
+    bool fresh_ = false;
+};
+
+void say(const std::shared_ptr<Bus::Shared>& s, const std::string& why) {
+    std::lock_guard<std::mutex> lock(s->m);
+    if (s->run == nullptr) s->waiting = why;
+}
+
+// The capture followed, for as long as the program runs
+void follow(std::shared_ptr<Bus::Shared> s) {
+    const bool input = s->what == "-";
+    if (input) binaryInput();
+    std::vector<unsigned char> buf(1 << 16);
+    for (;;) {
+        const int fd = input ? 0 : openRead(s->what);
+        if (fd < 0) {
+            say(s, "no capture at " + s->what + " yet");
+            nap(200);
+            continue;
+        }
+        Pass pass(s);
+        std::size_t have = 0;
+        std::uint64_t read = 0;
+        std::string why;
+        try {
+            for (int idle = 0;;) {
+                if (have == buf.size()) buf.resize(2 * buf.size());   // (a frame longer than what is held)
+                const int n = readSome(fd, buf.data() + have, buf.size() - have);
+                if (n > 0) {
+                    idle = 0;
+                    have += static_cast<std::size_t>(n);
+                    read += static_cast<std::uint64_t>(n);
+                    const std::size_t took = pass.take(buf.data(), have, false);
+                    std::memmove(buf.data(), buf.data() + took, have - took);
+                    have -= took;
+                    continue;
+                }
+                if (input || n < 0) {   // the standard input's end is the run's
+                    pass.take(buf.data(), have, true);
+                    break;
+                }
+                // a file: what follows has not been written yet; or the file was begun again
+                if (++idle % 10 == 0 && !sameFile(fd, s->what, read)) break;
+                nap(20);
+            }
+        } catch (const std::exception& ex) {
+            // not a capture: said, and (a file) looked at again, in case it is made anew
+            why = ex.what();
+            if (input) std::cerr << "comtrader view: " << why << std::endl;
+        }
+        pass.end(why);
+        if (input) return;
+        closeRead(fd);
+        nap(300);
+    }
+}
+
+}  // namespace
+
+Bus::Bus(const std::string& what, const std::string& sv) : shared_(std::make_shared<Shared>()) {
+    shared_->what = what;
+    shared_->want = sv;
+    shared_->waiting = "no Sampled Values in " + (what == "-" ? std::string("the standard input") : what) + " yet";
+    std::thread(follow, shared_).detach();
+}
+
+std::unique_ptr<Run> Bus::open() const {
+    std::shared_ptr<Data> d;
+    {
+        std::lock_guard<std::mutex> lock(shared_->m);
+        if (shared_->run == nullptr) throw std::runtime_error(shared_->waiting);
+        d = shared_->run;
+    }
+    return std::make_unique<BusRun>(shared_, d);
+}
+
+}  // namespace live

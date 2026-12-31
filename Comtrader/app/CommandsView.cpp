@@ -12,6 +12,8 @@
 //     GET /api/manifest?k=K      the files to hold, each with a stamp (size and time)
 //     GET /api/file?k=K&path=P   one of those files
 //     GET /api/wait?k=K&v=STAMP  answers when the manifest's stamp is no longer STAMP
+//     GET /api/live/info?k=K     a run that is going on (--live, --bus): what it is
+//     GET /api/live/stream?k=K   its frames, as they come
 //
 // --spec FILE.json: the page laid out as that figure (comtrader plot --spec,
 // DESIGN 14): the manifest carries it, read again when the file changes, so
@@ -44,7 +46,9 @@
 #include "app/Cli.hpp"
 #include "app/Commands.hpp"
 #include "app/Helpers.hpp"
+#include "app/LiveBus.hpp"
 #include "app/LiveRing.hpp"
+#include "app/LiveSource.hpp"
 #include "app/Project.hpp"
 #include "core/Json.hpp"
 #include "io/ComtradeReader.hpp"
@@ -136,8 +140,9 @@ struct Subject {
     std::vector<std::string> show;     // the records asked for
     std::vector<Opened> open;          // the files, each with its name as a record
     std::vector<std::string> sources;  // every file those records are made of
-    std::string live;                  // a live run: the path of its ring (LiveRing.hpp)
+    std::string live;                  // a live run: the path of its ring (LiveRing.hpp), or the capture of a bus (LiveBus.hpp)
     std::string live_name;             // as it was asked for
+    bool bus = false;                  // it is a process bus
     fs::path layout;                   // --spec: the figure the page is laid out as
 };
 
@@ -259,6 +264,7 @@ Json manifest(const Subject& subject) {
         Json l = Json::object();
         l.put("name", subject.live_name);
         l.put("path", subject.live);
+        if (subject.bus) l.put("bus", true);
         j.put("live", l);
         j.put("show", Json::array());
         j.put("open", Json::array());
@@ -357,15 +363,10 @@ void answer(Socket fd, int code, const char* what, const char* type, const std::
     if (sendHead(fd, code, what, type, body.size())) sendAll(fd, body.data(), body.size());
 }
 
-// ---- a live run (LiveRing.hpp): what it is, and its frames as they come
-// (its ring is POSIX shared memory: not on Windows)
+// ---- a live run (LiveSource.hpp): what it is, and its frames as they come
+// (a ring is POSIX shared memory: not on Windows)
 #ifndef _WIN32
-
-std::string hex64(std::uint64_t v) {
-    char b[24];
-    std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(v));
-    return b;
-}
+using live::hex64;
 
 Json liveInfo(const live::Ring& ring) {
     const live::RingHeader& h = ring.header();
@@ -418,6 +419,26 @@ Json liveInfo(const live::Ring& ring) {
     return j;
 }
 
+// The ring of a real-time program, as a run to serve
+class RingRun : public live::Run {
+public:
+    explicit RingRun(const std::string& path) : ring_(path) {}
+    Json info() const override { return liveInfo(ring_); }
+    double dt() const override { return ring_.header().dt; }
+    std::uint64_t id() const override { return ring_.header().run; }
+    std::uint32_t state() const override { return ring_.state(); }
+    std::uint64_t head() const override { return ring_.head(); }
+    std::uint64_t capacity() const override { return ring_.capacity(); }
+    std::uint32_t channels() const override { return ring_.channels(); }
+    std::uint32_t statusWords() const override { return ring_.statusWords(); }
+    std::uint64_t copy(std::uint64_t first, std::uint64_t count, unsigned char* out) const override { return ring_.copy(first, count, out); }
+    bool current() const override { return ring_.current(); }
+
+private:
+    live::Ring ring_;
+};
+#endif  // _WIN32
+
 // The frames, for as long as the page listens: blocks of
 //     u32 "OHB1"  u32 count  u64 first  u64 run  u32 state  u32 channels
 //     u32 status_words  u32 0          (40 bytes, little-endian)
@@ -426,10 +447,10 @@ Json liveInfo(const live::Ring& ring) {
 // while none does. `first` not following the block before, or another
 // `run`: frames were skipped (the page asked too late, or the program
 // started again).
-void liveStream(const std::string& path, Socket fd, double back) {
-    std::unique_ptr<live::Ring> ring;
+void liveStream(const live::Open& open, Socket fd, double back) {
+    std::unique_ptr<live::Run> ring;
     try {
-        ring = std::make_unique<live::Ring>(path);
+        ring = open();
     } catch (const std::exception& ex) {
         return answer(fd, 404, "Not Found", "text/plain", std::string(ex.what()) + "\n");
     }
@@ -442,11 +463,11 @@ void liveStream(const std::string& path, Socket fd, double back) {
 
     const std::uint64_t most = 1u << 15;   // frames in a block
     std::vector<unsigned char> block;
-    auto start = [&](const live::Ring& r) {
+    auto start = [&](const live::Run& r) {
         // from that long before now, as far back as the ring safely holds
         const std::uint64_t h = r.head();
         const std::uint64_t keep = r.capacity() - r.capacity() / 8;
-        std::uint64_t want = back > 0 ? static_cast<std::uint64_t>(back / r.header().dt) : 0;
+        std::uint64_t want = back > 0 ? static_cast<std::uint64_t>(back / r.dt()) : 0;
         if (want > keep) want = keep;
         return h > want ? h - want : 0;
     };
@@ -458,7 +479,7 @@ void liveStream(const std::string& path, Socket fd, double back) {
         // too far behind: the writer is about to come round
         if (h - next > ring->capacity() - ring->capacity() / 16) next = h - (ring->capacity() - ring->capacity() / 8);
         std::uint64_t count = std::min<std::uint64_t>(h - next, most);
-        const std::size_t row = ring->rowBytes();
+        const std::size_t row = 8u * (static_cast<std::size_t>(ring->channels()) + ring->statusWords());
         block.resize(40 + count * row);
         if (count > 0) {
             count = ring->copy(next, count, block.data() + 40);
@@ -470,7 +491,7 @@ void liveStream(const std::string& path, Socket fd, double back) {
         if (count > 0 || quiet % 50 == 0) {
             const std::uint32_t magic = 0x3142484f, n = static_cast<std::uint32_t>(count), state = ring->state(),
                                 nch = ring->channels(), nst = ring->statusWords(), zero = 0;
-            const std::uint64_t run = ring->header().run;
+            const std::uint64_t run = ring->id();
             unsigned char* p = block.data();
             std::memcpy(p, &magic, 4);
             std::memcpy(p + 4, &n, 4);
@@ -489,9 +510,9 @@ void liveStream(const std::string& path, Socket fd, double back) {
         } else {
             ++quiet;
             // nothing for a while, or the run ended: has the program started again?
-            if ((ring->state() == live::kRingEnded || quiet % 25 == 0) && !ring->current()) {
+            if ((ring->state() == live::kEnded || quiet % 25 == 0) && !ring->current()) {
                 try {
-                    auto again = std::make_unique<live::Ring>(path);
+                    auto again = open();
                     ring = std::move(again);
                     next = 0;
                     quiet = 0;
@@ -504,10 +525,10 @@ void liveStream(const std::string& path, Socket fd, double back) {
         nap(20);
     }
 }
-#endif  // _WIN32
 
 struct Server {
     Subject subject;
+    live::Open live;   // the run to serve, when one was asked for
     std::string key;
     std::string page;
     int port = 0;
@@ -562,10 +583,7 @@ void handle(const Server& server, Socket fd) {
     if (path == "/api/manifest") return answer(fd, 200, "OK", "application/json", manifest(server.subject).dump());
 
     if (path == "/api/live/info" || path == "/api/live/stream") {
-        if (server.subject.live.empty()) return answer(fd, 404, "Not Found", "text/plain", "no live run was asked for\n");
-#ifdef _WIN32
-        return answer(fd, 404, "Not Found", "text/plain", "no live run on Windows\n");
-#else
+        if (!server.live) return answer(fd, 404, "Not Found", "text/plain", "no live run was asked for\n");
         if (path == "/api/live/stream") {
             double back = 0.0;
             try {
@@ -573,16 +591,14 @@ void handle(const Server& server, Socket fd) {
             } catch (const std::exception&) {
                 back = 0.0;
             }
-            return liveStream(server.subject.live, fd, back > 0.0 && back < 3600.0 ? back : 0.0);
+            return liveStream(server.live, fd, back > 0.0 && back < 3600.0 ? back : 0.0);
         }
         try {
-            const live::Ring ring(server.subject.live);
-            return answer(fd, 200, "OK", "application/json", liveInfo(ring).dump());
+            return answer(fd, 200, "OK", "application/json", server.live()->info().dump());
         } catch (const std::exception& ex) {
             // not started yet: the page asks again
             return answer(fd, 200, "OK", "application/json", cli::fail(ex.what(), "view").dump());
         }
-#endif
     }
 
     if (path == "/api/wait") {
@@ -636,7 +652,7 @@ bool isRecordFile(const std::string& token) {
 int view(const Args& args) {
     const bool json = args.json();
     try {
-        const std::vector<std::string> names = args.positionals({"--port", "--page", "--live", "--spec"});
+        const std::vector<std::string> names = args.positionals({"--port", "--page", "--live", "--bus", "--sv", "--spec"});
         Server server;
         Subject& subject = server.subject;
 
@@ -660,7 +676,23 @@ int view(const Args& args) {
                 throw std::runtime_error("--live takes the run's name (openhil.NAME in /dev/shm) or its ring's path");
             if (!names.empty()) throw std::runtime_error("view shows records or a live run, not the two together");
             subject.live = live::ringPath(subject.live_name);
+            server.live = [path = subject.live]() -> std::unique_ptr<live::Run> { return std::make_unique<RingRun>(path); };
 #endif
+        }
+
+        // ---- a process bus: the Sampled Values in a capture that grows, or in the standard input (LiveBus.hpp)
+        if (args.has("--bus")) {
+            subject.live_name = args.value("--bus", "");
+            if (subject.live_name.empty() || (subject.live_name != "-" && subject.live_name.rfind("-", 0) == 0))
+                throw std::runtime_error("--bus takes a capture that grows (FILE.pcap, FILE.pcapng), or - for the standard input: "
+                                         "tcpdump -i IFACE -U -w - 'ether proto 0x88ba' | comtrader view --bus -");
+            if (args.has("--live")) throw std::runtime_error("view follows a run (--live) or a bus (--bus), not the two together");
+            if (!names.empty()) throw std::runtime_error("view shows records or a bus, not the two together");
+            subject.bus = true;
+            subject.live = subject.live_name == "-" ? std::string("-") : fs::absolute(subject.live_name).lexically_normal().string();
+            if (args.has("--sv") && args.value("--sv", "").empty()) throw std::runtime_error("--sv takes the svID of the stream to follow");
+        } else if (args.has("--sv")) {
+            throw std::runtime_error("--sv says which stream of a bus to follow: it goes with --bus");
         }
 
         // ---- what to show: files, or the project's records
@@ -685,14 +717,18 @@ int view(const Args& args) {
         }
         std::size_t nrecords = 0;
         std::string live_said;
-        if (!subject.live.empty()) {
+        if (subject.bus) {
+            const std::string sv = args.value("--sv", "");
+            live_said = (subject.live == "-" ? "the capture that comes in" : "the capture, as it grows") +
+                        std::string(sv.empty() ? "; the first stream of Sampled Values in it" : "; the stream " + sv);
+        } else if (!subject.live.empty()) {
 #ifndef _WIN32
             try {
                 const live::Ring ring(subject.live);
                 const live::RingHeader& h = ring.header();
                 std::ostringstream o;
                 o << std::string(h.name, strnlen(h.name, sizeof h.name)) << ", " << ring.channels() << " channels, "
-                  << 1.0 / h.dt << " frames a second" << (ring.state() == live::kRingEnded ? ", ended" : "");
+                  << 1.0 / h.dt << " frames a second" << (ring.state() == live::kEnded ? ", ended" : "");
                 live_said = o.str();
             } catch (const std::exception& ex) {
                 const std::string why = ex.what();
@@ -787,6 +823,12 @@ int view(const Args& args) {
         }
         const std::string url = "http://127.0.0.1:" + std::to_string(server.port) + "/?k=" + server.key;
 
+        // the bus is listened to from here on (nothing before this could fail and leave it running)
+        if (subject.bus) {
+            auto bus = std::make_shared<live::Bus>(subject.live, args.value("--sv", ""));
+            server.live = [bus] { return bus->open(); };
+        }
+
         if (json) {
             Json j = cli::ok();
             j.put("url", url);
@@ -795,7 +837,10 @@ int view(const Args& args) {
             std::cout << j.dump() << std::endl;
         } else {
             std::cout << "comtrader view: " << url << "\n";
-            if (!subject.live.empty())
+            if (subject.bus)
+                std::cout << "  bus: " << (subject.live == "-" ? "the standard input" : subject.live) << " (" << live_said
+                          << "), listened to only\n";
+            else if (!subject.live.empty())
                 std::cout << "  live: " << subject.live << " (" << live_said << "), read only\n";
             else if (subject.files)
                 std::cout << "  " << subject.open.size() << (subject.open.size() == 1 ? " record" : " records") << ", from "

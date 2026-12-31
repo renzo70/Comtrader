@@ -1261,6 +1261,14 @@
       const fact = (label, value) => card.appendChild(h('div', {}, h('span', { class: 'k', text: label }), ' ', h('b', { text: value })));
       const head = [];
       if (rec.live) facts.appendChild(h('div', {}, h('b', { text: 'live' }), ': the run as it goes. Freeze it to measure.'));
+      // a stream of a process bus: what it is, and what else the bus carries
+      const sv = rec.live && S.live && S.live.info && S.live.info.sv;
+      if (sv) {
+        facts.appendChild(h('div', { id: 'sv-said', text: 'Sampled Values ' + sv.svID + ' (APPID ' + sv.APPID + ')' + (sv.variant ? ', ' + sv.variant : '') +
+          (sv.synchronized ? '' : ', not synchronized: its hour is the capture\'s') }));
+        const others = S.live.info.others || [];
+        if (others.length) facts.appendChild(h('div', { id: 'sv-others', text: 'also on the bus, not followed: ' + others.join(', ') + ' (--sv ID follows another)' }));
+      }
       if (rec.f0) head.push(plain(rec.f0) + ' Hz');
       const clocks = clocksOf(rec.meta);
       if (clocks.length > 1) head.push('sampled at ' + clocks.map((c) => plain(1 / c.step) + ' Hz (' + c.name + ')').join(' and '));
@@ -1615,7 +1623,7 @@
   }
 
   function commandText() {
-    if (S.live) return 'comtrader view --live ' + S.live.name;
+    if (S.live) return 'comtrader view ' + (S.live.bus ? '--bus ' : '--live ') + S.live.name;
     const refs = [];
     for (const p of S.panels) if (p.kind === 'analog' && !p.made) for (const tr of p.traces) if (refs.indexOf(tr.rec.name + '.' + tr.ch) < 0) refs.push(tr.rec.name + '.' + tr.ch);
     let freq = '';
@@ -2337,7 +2345,7 @@
       }, () => {});
     }
     let text, cls = '';
-    if (!L.info) text = 'waiting for ' + L.name + ': start the run';
+    if (!L.info) text = L.bus ? 'waiting: ' + (L.why || 'no Sampled Values in ' + L.name + ' yet') : 'waiting for ' + L.name + ': start the run';
     else if (!L.running) { text = (L.ended ? 'the run ended at ' : 'frozen at ') + fmtTime(L.rec.t1); cls = 'frozen'; }
     else if (L.state === 2) text = 'the run ended at ' + fmtTime(L.rec.t1);
     else if (performance.now() - L.heard > 1500) text = 'no frame for ' + ((performance.now() - L.heard) / 1000).toFixed(0) + ' s';
@@ -2602,7 +2610,7 @@
   }
 
   async function liveStart(k, what) {
-    const L = S.live = { k, name: what.name, info: null, rec: null, running: true, win: 0, cols: [], heard: performance.now(), frozen: '' };
+    const L = S.live = { k, name: what.name, bus: !!what.bus, info: null, rec: null, running: true, win: 0, cols: [], heard: performance.now(), frozen: '' };
     $('b-live').hidden = false;
     $('s-win').hidden = false;
     $('b-fit').hidden = true;
@@ -2635,7 +2643,7 @@
         try {
           if (!L.info) {
             const info = await getJson('api/live/info?k=' + k);
-            if (!info.ok) { await nap(700); continue; }
+            if (!info.ok) { L.why = info.error || ''; await nap(700); continue; }
             liveBegin(L, info);
             status('');
           }
@@ -2752,6 +2760,17 @@
     const KINDS = ['node_voltage', 'branch_voltage', 'branch_current', 'tacs', 'models', 'machine'];
     if (rec.meta.groups && Object.keys(rec.meta.groups).length) meta.groups = rec.meta.groups;
     if (rec.meta.pages.length) meta.pages = rec.meta.pages;
+    if (L.info.sv) {
+      // a stream of Sampled Values: what 61850 says of it, as the capture
+      // opened says it (meta.sv); the samples and the lost ones, this stretch's
+      const sv = meta.sv = {};
+      for (const key of ['svID', 'APPID', 'source_mac', 'datSet', 'confRev', 'smpRate', 'rate_from', 'variant', 'asdus_per_frame', 'quality_bits', 'synchronized'])
+        if (L.info.sv[key] !== undefined) sv[key] = L.info.sv[key];
+      let lost = 0;
+      for (let i = 0; i < L.size; i++) if (L.cols.every((col) => col.data[i] !== col.data[i])) lost++;
+      sv.samples = L.size;
+      sv.lost = lost;
+    }
     const files = new Set();
     L.cols.forEach((col, c) => {
       const part = col.data.subarray(0, L.size);
@@ -2761,17 +2780,18 @@
       files.add(stem);
       const file = stem + '.f64';
       ct.writeFile(L.dir + '/' + file, new Uint8Array(part.buffer, part.byteOffset, part.byteLength));
-      let lo = Infinity, hi = -Infinity, sum = 0;
+      // (of the samples there are: one lost on a bus is NaN)
+      let lo = Infinity, hi = -Infinity, sum = 0, there = 0;
       for (let i = 0; i < part.length; i++) {
         const v = part[i];
+        if (v !== v) continue;
         if (v < lo) lo = v;
         if (v > hi) hi = v;
         sum += v;
+        there++;
       }
-      meta.analog[col.channel] = {
-        file, dtype: '<f8', samples: L.size, unit: col.unit, index: c,
-        stats: { abs_max: Math.max(Math.abs(lo), Math.abs(hi)), max: hi, min: lo, mean: sum / part.length },
-      };
+      meta.analog[col.channel] = { file, dtype: '<f8', samples: L.size, unit: col.unit, index: c };
+      if (there > 0) meta.analog[col.channel].stats = { abs_max: Math.max(Math.abs(lo), Math.abs(hi)), max: hi, min: lo, mean: sum / there };
       // (said when it agrees with the unit: 0 is also what a writer that says nothing leaves)
       const k = L.info.channels[c].kind, kind = KINDS[k];
       if (kind && (k >= 3 || (col.unit === 'V' && k <= 1) || (col.unit === 'A' && k === 2))) meta.analog[col.channel].kind = kind;

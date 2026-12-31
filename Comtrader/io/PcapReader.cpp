@@ -35,20 +35,12 @@ using bus::Leaf;
 using bus::Message;
 using bus::Stream;
 using bus::hex4;
+using bus::PHS_NAMES;
+using bus::PHS_SCALE;
+using bus::PHS_UNITS;
+using bus::snapRate;
 
 // ---- Sampled Values ----------------------------------------------------------------
-
-const char* const PHS_NAMES[8] = {"IA", "IB", "IC", "IN", "VA", "VB", "VC", "VN"};
-const char* const PHS_UNITS[8] = {"A", "A", "A", "A", "V", "V", "V", "V"};
-const double PHS_SCALE[8] = {1e-3, 1e-3, 1e-3, 1e-3, 1e-2, 1e-2, 1e-2, 1e-2};  // 61869-9, tables 904 and 906
-
-// The standard rates (61869-9, table 902; the 9-2LE guideline's)
-double snapRate(double r) {
-    static const double known[] = {4000, 4800, 5760, 12800, 14400, 15360, 96000};
-    for (double k : known)
-        if (std::abs(r - k) <= 0.01 * k) return k;
-    return std::round(r);
-}
 
 ImportRecord svRecord(Stream& s, const std::string& path, const std::string& name) {
     const std::size_t m = s.cnt.size();
@@ -70,7 +62,7 @@ ImportRecord svRecord(Stream& s, const std::string& path, const std::string& nam
             if (i > 0 && s.cnt[i] < s.cnt[i - 1] - 1000) wraps = true;
         }
         if (wraps) {
-            rate = top == 65535 ? 96000 : top + 1;
+            rate = bus::rateOfWrap(top);
             rate_from = "smpCnt's wrap";
         } else {
             const double span = s.cap.back() - s.cap.front();
@@ -87,12 +79,7 @@ ImportRecord svRecord(Stream& s, const std::string& path, const std::string& nam
     long long top = 0;
     long duplicate = 0, late = 0;
     for (std::size_t i = 1; i < m; ++i) {
-        const int a = s.cnt[ref], c = s.cnt[i];
-        long long d;
-        if (c >= a) d = c - a;
-        else d = (rate <= 65536 ? static_cast<long long>(rate) : (a >= 30464 ? 65536 : 30464)) - a + c;
-        const double dt = s.cap[i] - s.cap[ref];
-        d += std::llround((dt * rate - static_cast<double>(d)) / rate) * static_cast<long long>(rate);
+        const long long d = bus::samplesBetween(s.cnt[ref], s.cnt[i], rate, s.cap[i] - s.cap[ref]);
         idx[i] = idx[ref] + d;
         if (d > 0) {
             ref = i;
@@ -156,13 +143,7 @@ ImportRecord svRecord(Stream& s, const std::string& path, const std::string& nam
     for (int x : s.synch) synced = synced || x != 0;
     double first = s.cap[0];
     if (s.synch[0] != 0) {
-        double pos = cnt0;
-        if (rate > 65536 && cnt0 < 30464) {  // 96 kHz: the counter's first or second pass in the second
-            const double frac = s.cap[0] - std::floor(s.cap[0]);
-            if (std::abs(frac - (cnt0 + 65536) / rate) < std::abs(frac - cnt0 / rate)) pos += 65536;
-        }
-        const double second = std::round(s.cap[0] - pos / rate);
-        first = second + pos / rate;
+        first = bus::hourOf(cnt0, s.cap[0], rate);
     } else {
         warnings.push_back("stream " + s.svid + " is not synchronized (smpSynch 0): its hour is the capture's, "
                            "its samples' times are smpCnt's");

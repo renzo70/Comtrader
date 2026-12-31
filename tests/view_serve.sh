@@ -201,6 +201,110 @@ if [ -n "$writer" ] && [ -x "$writer" ] && [ -d /dev/shm ]; then
     echo "ok    view --live: the run, its frames, and the wait before it starts"
 fi
 
+# a process bus (with the test writer of a capture that grows, beside the ring's): the stream, and its frames
+busw=
+[ -n "$writer" ] && busw=$(dirname "$writer")/test_bus_writer
+if [ -n "$busw" ] && [ -x "$busw" ]; then
+    cap=$tmp/bus.pcap
+    "$ct" view --bus "$cap" sel --no-browser --page "$tmp/page.html" >/dev/null 2>err.txt </dev/null && fail "a bus and records together should fail"
+    grep -q "not the two together" err.txt || fail "a bus and records together: the reason" "$(cat err.txt)"
+    "$ct" view --sv MU01 --no-browser --page "$tmp/page.html" >/dev/null 2>err.txt </dev/null && fail "--sv without --bus should fail"
+    grep -q "it goes with --bus" err.txt || fail "--sv without --bus: the reason" "$(cat err.txt)"
+    rm -f out.txt
+    "$ct" view --bus "$cap" --no-browser --json --port 0 --page "$tmp/page.html" > out.txt 2>err.txt &
+    pid=$!
+    started
+    url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' out.txt)
+    [ -n "$url" ] || fail "bus: no address printed" "$(cat out.txt err.txt)"
+    base=${url%%/\?*}
+    key=${url##*k=}
+    curl -s "$base/api/manifest?k=$key" | grep -q '"live":{"bus":true' || fail "bus: the manifest says it is one" "$(curl -s "$base/api/manifest?k=$key")"
+    # before the capture is there, and while it has no frame: the page is told to wait
+    sleep 0.4
+    curl -s "$base/api/live/info?k=$key" | grep -q '"error":"no capture at ' || fail "bus: no capture yet" "$(curl -s "$base/api/live/info?k=$key")"
+    [ "$(code "$base/api/live/stream?k=$key")" = 404 ] || fail "bus: no stream before the capture"
+    # something that is no capture under that name: said, and the server goes on
+    head -c 4096 /dev/urandom > "$cap"
+    sleep 0.6
+    curl -s "$base/api/live/info?k=$key" | grep -q '"error":".*not a capture' || fail "bus: a file that is not a capture" "$(curl -s "$base/api/live/info?k=$key")"
+    rm -f "$cap"
+    # MU01 at 4000 Hz for 3 s: its rate sent, a frame lost and two out of order each second, MU02 and a GOOSE beside it
+    "$busw" "$cap" 4000 3 -1 rlo2g &
+    wpid=$!
+    sleep 1.2
+    info=$(curl -s "$base/api/live/info?k=$key")
+    echo "$info" | grep -q '"name":"MU01"' || fail "bus: the stream's name" "$info"
+    echo "$info" | grep -q '"dt":0.00025' || fail "bus: its step" "$info"
+    echo "$info" | grep -q '{"group":"V","label":"VC","member":"c","set":"ac3","unit":"V"}' || fail "bus: its channels, what each one is" "$info"
+    echo "$info" | grep -q '"rate_from":"smpRate"' || fail "bus: where its rate is from" "$info"
+    echo "$info" | grep -q '"variant":"F4000S1I4U4"' || fail "bus: its variant (61869-9)" "$info"
+    echo "$info" | grep -q '"others":\["MU02 (APPID 0x4001)"\]' || fail "bus: the stream not followed, named" "$info"
+    echo "$info" | grep -q '"synchronized":true' || fail "bus: synchronized" "$info"
+    echo "$info" | grep -q '"state":"running"' || fail "bus: running" "$info"
+    # a second of its frames, from half a second back: blocks of 40 bytes and rows of 8 values
+    curl -s -m 1 "$base/api/live/stream?k=$key&back=0.5" -o stream.bin
+    size=$(wc -c < stream.bin)
+    [ "$size" -gt 300000 ] || fail "bus: a second of the stream (4000 frames of 64 bytes a second, and half a second back)" "$size bytes"
+    [ "$(head -c 4 stream.bin)" = "OHB1" ] || fail "bus: the stream starts with a block"
+    wait $wpid
+    sleep 0.3
+    info=$(curl -s "$base/api/live/info?k=$key")
+    echo "$info" | grep -q '"head":12000' || fail "bus: every sample, to the last (3 s at 4000 Hz)" "$info"
+    echo "$info" | grep -q '"lost":3,' || fail "bus: the three frames lost" "$info"
+    echo "$info" | grep -q '"out_of_order":3,' || fail "bus: the three that came late, put in their place" "$info"
+    echo "$info" | grep -q '"goose_frames":6' || fail "bus: the GOOSE counted, not shown yet" "$info"
+    # the capture begun again (the program that writes it started again): another run
+    run1=$(echo "$info" | sed -n 's/.*"run":"\([^"]*\)".*/\1/p')
+    "$busw" "$cap" 4800 1 -1 r &
+    wpid=$!
+    wait $wpid
+    sleep 0.8
+    info=$(curl -s "$base/api/live/info?k=$key")
+    run2=$(echo "$info" | sed -n 's/.*"run":"\([^"]*\)".*/\1/p')
+    [ -n "$run2" ] && [ "$run1" != "$run2" ] || fail "bus: the capture begun again is another run" "$run1 $run2"
+    echo "$info" | grep -q '"head":4800' || fail "bus: the new capture's samples, at its rate" "$info"
+    [ "$(code "$base/api/file?k=$key&path=$cap")" = 404 ] || fail "bus: the capture is not a file to hand out"
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+    pid=
+    # a stream asked for by its name; one that is not there is said, with those there are
+    rm -f out.txt
+    "$ct" view --bus "$cap" --sv MU09 --no-browser --json --port 0 --page "$tmp/page.html" > out.txt 2>err.txt &
+    pid=$!
+    started
+    url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' out.txt)
+    base=${url%%/\?*}
+    key=${url##*k=}
+    sleep 0.5
+    curl -s "$base/api/live/info?k=$key" | grep -q "\"error\":\"no stream 'MU09' in .* yet (there are: MU01 (APPID 0x4000))\"" \
+        || fail "bus: a stream that is not there" "$(curl -s "$base/api/live/info?k=$key")"
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+    pid=
+    # the standard input, as tcpdump -w - gives it: followed, and its end is the run's
+    rm -f out.txt
+    "$busw" - 4800 2 -1 2 | "$ct" view --bus - --sv MU02 --no-browser --json --port 0 --page "$tmp/page.html" > out.txt 2>err.txt &
+    pid=$!
+    started
+    url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' out.txt)
+    base=${url%%/\?*}
+    key=${url##*k=}
+    sleep 1.5
+    info=$(curl -s "$base/api/live/info?k=$key")
+    echo "$info" | grep -q '"name":"MU02"' || fail "bus, the standard input: the stream asked for" "$info"
+    echo "$info" | grep -q '"rate_from":"smpCnt.s wrap"' || fail "bus, the standard input: its rate, where smpCnt wraps" "$info"
+    echo "$info" | grep -q '"state":"running"' || fail "bus, the standard input: running" "$info"
+    sleep 1.2
+    info=$(curl -s "$base/api/live/info?k=$key")
+    echo "$info" | grep -q '"state":"ended"' || fail "bus, the standard input: its end is the run's" "$info"
+    echo "$info" | grep -q '"head":9600' || fail "bus, the standard input: every sample" "$info"
+    pkill -P $$ -f "view --bus -" 2>/dev/null
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+    pid=
+    echo "ok    view --bus: the stream, its frames, the capture begun again, and the standard input"
+fi
+
 cd /
 rm -rf "$tmp" "$away"
 echo "ok    view: the page, the project's files, and the refusals"

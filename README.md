@@ -289,7 +289,8 @@ if there are more elsewhere.
 `ctest` in `build-wasm` checks the engine against the native program, and
 drives the page in a Firefox with no window. `view` serves the page on
 Windows too; `capture` and `view --live` are not on Windows (a live run's
-ring is POSIX shared memory).
+ring is POSIX shared memory); `view --bus` reads a file or the standard
+input, and has no such limit.
 
 ## Use
 
@@ -340,6 +341,8 @@ comtrader view relay.cfg              # the record in the browser: zoom, cursors
 comtrader view                        # in a project: its records, followed as the project changes
 comtrader view --live energ500        # a real-time run on this computer, as it goes
 comtrader view --live gfl --spec fig.json   # laid out as the figure plot --spec draws, followed as it is edited
+comtrader view --bus bus.pcap         # a process bus as it goes: the Sampled Values in a capture that grows
+tcpdump -i eth0 -U -w - 'ether proto 0x88ba' | comtrader view --bus -   # or as the capturing program gives them
 ```
 
 The page lays its axes out by itself: a three-phase set an axis, the other
@@ -413,6 +416,32 @@ of them is worked out here, on the computer that looks at them. With
 angle from the first voltage, as `phasor --at` measures it, five times a second. Space freezes it, and the frozen stretch is a record
 like any other (the fault found, cursors, phasors); *Save…* takes it out as
 one COMTRADE file; space again follows the run from where it is.
+
+With `--bus` the run is a stream of Sampled Values (IEC 61850-9-2) on a
+process bus, seen while it passes. Comtrader only listens, and not to the
+network itself: a program that captures does that (tcpdump, or the dumpcap
+that comes with Wireshark, which on Windows brings the capture driver), and
+Comtrader follows what it writes, a `.pcap` or `.pcapng` that grows or its
+output on the standard input:
+
+```
+tcpdump -i eth0 -U -w - 'ether proto 0x88ba or ether proto 0x88b8' | comtrader view --bus -
+dumpcap -i eth0 -f "ether proto 0x88ba" -w bus.pcapng     # in one terminal
+comtrader view --bus bus.pcapng                            # in another
+```
+
+The computer has to see the frames: they are layer-2 multicast, so it sits
+in the bus's VLAN or on a mirror port of the switch. One stream is followed,
+the first that comes or the one `--sv ID` names; the others are named in the
+page. Its channels and its time are those of the capture opened (below): a
+sample goes where its smpCnt says, a lost one is NaN, the hour is smpCnt's
+when the stream is synchronized. The rate is smpRate, or shows when smpCnt
+first wraps (up to a second). Frozen, the stretch is a record with the
+stream's `meta.sv`, measured like the capture opened with `comtrader open`.
+A file is followed for as long as the page listens, and one begun again is
+another run; the end of the standard input is the run's. The quality flags
+and the GOOSE are not shown live yet (the GOOSE frames are counted): open
+the capture for those. A channel invalid in every sample stays, empty.
 
 `analyze` reads the fault from the three voltages and the three currents it
 finds by their names (`--v`, `--i` say which, if there are several sets):

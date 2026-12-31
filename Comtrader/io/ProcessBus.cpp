@@ -13,6 +13,37 @@ std::string hex4(unsigned v) {
     return b;
 }
 
+const char* const PHS_NAMES[8] = {"IA", "IB", "IC", "IN", "VA", "VB", "VC", "VN"};
+const char* const PHS_UNITS[8] = {"A", "A", "A", "A", "V", "V", "V", "V"};
+const double PHS_SCALE[8] = {1e-3, 1e-3, 1e-3, 1e-3, 1e-2, 1e-2, 1e-2, 1e-2};  // 61869-9, tables 904 and 906
+
+double rateOfWrap(int top) { return top == 65535 ? 96000 : top + 1; }
+
+double snapRate(double r) {
+    static const double known[] = {4000, 4800, 5760, 12800, 14400, 15360, 96000};
+    for (double k : known)
+        if (std::abs(r - k) <= 0.01 * k) return k;
+    return std::round(r);
+}
+
+long long samplesBetween(int a, int c, double rate, double seconds) {
+    long long d;
+    if (c >= a) d = c - a;
+    else d = (rate <= 65536 ? static_cast<long long>(rate) : (a >= 30464 ? 65536 : 30464)) - a + c;
+    d += std::llround((seconds * rate - static_cast<double>(d)) / rate) * static_cast<long long>(rate);
+    return d;
+}
+
+double hourOf(int cnt, double cap, double rate) {
+    double pos = cnt;
+    if (rate > 65536 && cnt < 30464) {  // 96 kHz: the counter's first or second pass in the second
+        const double frac = cap - std::floor(cap);
+        if (std::abs(frac - (cnt + 65536) / rate) < std::abs(frac - cnt / rate)) pos += 65536;
+    }
+    const double second = std::round(cap - pos / rate);
+    return second + pos / rate;
+}
+
 namespace {
 
 using u8 = unsigned char;

@@ -2404,6 +2404,62 @@ cuenta como cortada cuando se dice que terminó.
 Queda para la etapa 2: `Decoder` guarda todas las muestras de cada flujo, que es lo que un
 archivo pide; quien siga un bus tendrá que ir sacándolas, o no cabría una hora de bus.
 
+### 20.11 Lo hecho: etapa 2 del bus en vivo (2026-12-31)
+
+`comtrader view --bus FILE|-` sigue un flujo de Sampled Values en una captura que crece, y la
+página lo muestra como muestra una corrida.
+
+**El servidor, con dos fuentes.** `app/LiveSource.hpp` dice qué es una corrida para
+`/api/live/info` y `/api/live/stream` (`live::Run`: su paso, sus canales, `head`, `copy`,
+`current`). El anillo de OpenHIL es una (`RingRun`, sobre `live::Ring`, sin cambios) y el bus
+es otra (`app/LiveBus`). `liveStream` es el mismo código para las dos: a la página le llegan
+los mismos bloques `OHB1`. Por eso `--bus` funciona también en Windows, donde `--live` no.
+
+**`app/LiveBus`.** Un hilo lee la captura con `read` (lo que haya, sin esperar a llenar un
+búfer), se la da a `bus::Frames` y `bus::Decoder` (20.10), y después de cada trozo saca las
+muestras del flujo elegido y suelta lo demás (los otros flujos y los GOOSE se cuentan y se
+nombran; la memoria no crece). Las muestras van a un anillo propio, en memoria del proceso:
+
+- **Trama `k`** = la muestra `k` desde la primera vista, contada con `samplesBetween` (el
+  paso de `smpCnt` y, para los segundos enteros que un paso esconde, el reloj de la captura):
+  la misma cuenta que hace `open`, ahora compartida en `io/ProcessBus`.
+- **Lo perdido** es una trama de NaN; lo que llega tarde se pone en su sitio si su trama sigue
+  en el anillo, y se cuenta; lo repetido se cuenta y se descarta.
+- **La tasa**: `smpRate`; si no viene, donde `smpCnt` da la vuelta (hasta un segundo de espera,
+  y la página lo dice); si en dos segundos no hubo vuelta, o la captura terminó, por el reloj
+  de la captura.
+- **La hora** de la trama 0: la de `smpCnt` si el flujo viene sincronizado (`hourOf`); si no,
+  la de la captura, y la página lo dice. Es lo que hace `open`; queda así mientras no se decida
+  otra cosa (era una de las preguntas de 20.9).
+- **Un archivo** se sigue como `tail -f`: no termina. Si se empieza de nuevo (otro archivo con
+  ese nombre, o más corto que lo leído), es otra corrida. **La entrada estándar**: su final es
+  el de la corrida, y la página congela sola, como con una corrida que termina.
+- Un salto atrás de más de dos segundos no es una trama tardía: es el flujo (o el reloj) que
+  empezó de nuevo, y es otra corrida.
+- El anillo guarda 70 s, y no más de 64 MB.
+
+**La página**, cuatro cosas: el manifiesto dice `live.bus`, y con eso el texto de espera es
+el motivo que da el servidor y la orden que se copia es `view --bus`; junto al registro, el
+flujo (`svID`, `APPID`, variante) y los que no se siguen; al congelar, `meta.sv` con lo que
+no cambia del flujo y las muestras y las perdidas del tramo; y las estadísticas del tramo
+congelado saltan los NaN (antes no los había).
+
+**Lo que difiere de abrir la captura**, a propósito y dicho en el README: las banderas de
+calidad (`IA.q.test`) y los GOOSE no se ven en vivo (etapa 4: palabras de estado); un canal
+inválido en todas sus muestras se queda, vacío, porque en vivo no se sabe que lo será siempre;
+y una trama tardía que la página ya leyó como perdida se queda NaN en la página.
+
+**Pruebas.** `tests/bus_writer.cpp` escribe a su ritmo una captura que crece, con las tramas
+de `tests/pcap_frames.hpp` (lo que antes armaba `tests/pcap.cpp` para sí): pérdidas, desorden,
+segundo flujo, GOOSE y VN inválido a pedido. `tests/view_serve.sh` sigue el bus por el servidor
+(la espera, lo que no es captura, el flujo y sus cuentas, la captura empezada de nuevo, `--sv`,
+la entrada estándar y su final). `tests/viewer.js` lo sigue en la página: el flujo, sus
+conjuntos trifásicos, lo perdido, congelar, la falla, `meta.sv`, y que el tramo congelado mide
+lo mismo que la captura abierta con `comtrader open`.
+
+**Queda.** `capture --bus` (tomar un tramo por disparo, sin página); la etapa 3 (la interfaz
+en Linux), que solo agrega de dónde salen los bytes.
+
 ---
 
 ## 21. Propuesta: varias bases de tiempo en un registro (2026-12-30, por conversar)
