@@ -330,6 +330,8 @@ or
 on the program's file), let go once the socket is open.
 .B \-\-sv ID
 says which stream; the first that comes, without it.
+The booleans of the GOOSE heard beside it are its digitals, each change at
+the time its message says it was made.
 .B comtrader
 only listens: it sends nothing.
 .SS "The program"

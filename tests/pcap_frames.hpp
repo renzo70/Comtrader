@@ -68,14 +68,14 @@ inline std::string asdu(const std::string& id, int cnt, int synch, int rate, dou
     return ber(0x30, a + ber(0x87, sample));
 }
 
-inline std::string goose(int st, int sq, double t, bool pickup, bool trip) {
+inline std::string goose(int st, int sq, double t, bool pickup, bool trip, bool simulation = false, int tal_ms = 2000) {
     const uint32_t sec = static_cast<uint32_t>(std::floor(t));
     const uint32_t frac = static_cast<uint32_t>(std::lround((t - sec) * 16777216.0)) & 0xFFFFFF;
     const std::string data = ber(0x83, std::string(1, trip ? 1 : 0)) + ber(0x84, std::string("\x03\x00\x00", 3)) +
                              ber(0x84, std::string("\x06\x80", 2)) + ber(0x83, std::string(1, pickup ? 1 : 0));
-    const std::string pdu = ber(0x80, "IED1LD0/LLN0$GO$gcb01") + ber(0x81, berUint(2000)) + ber(0x82, "IED1LD0/LLN0$DS1") +
+    const std::string pdu = ber(0x80, "IED1LD0/LLN0$GO$gcb01") + ber(0x81, berUint(tal_ms)) + ber(0x82, "IED1LD0/LLN0$DS1") +
                             ber(0x83, "IED1_TRIP") + ber(0x84, be(sec, 4) + be(frac, 3) + std::string(1, '\x0A')) +
-                            ber(0x85, berUint(st)) + ber(0x86, berUint(sq)) + ber(0x87, std::string(1, '\0')) +
+                            ber(0x85, berUint(st)) + ber(0x86, berUint(sq)) + ber(0x87, std::string(1, simulation ? '\1' : '\0')) +
                             ber(0x88, berUint(1)) + ber(0x89, std::string(1, '\0')) + ber(0x8A, berUint(4)) + ber(0xAB, data);
     return ethernet(GO_DST, MAC1, false, 0x88B8, 0x0001, ber(0x61, pdu));
 }

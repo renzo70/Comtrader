@@ -273,12 +273,6 @@ const char* typeName(unsigned tag) {
     }
 }
 
-std::string channelSafe(std::string s) {
-    for (char& c : s)
-        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.')) c = '_';
-    return s;
-}
-
 ImportRecord gooseRecord(std::vector<Block>& blocks, const std::string& path, const std::string& name) {
     std::vector<std::string> warnings;
     Json skipped = Json::array();
@@ -302,7 +296,7 @@ ImportRecord gooseRecord(std::vector<Block>& blocks, const std::string& path, co
     r.samples = static_cast<std::size_t>(std::floor((end - t0) * 1000.0)) + 1;
     Json goose = Json::array();
     for (Block& b : blocks) {
-        const std::string id = channelSafe(b.goid.empty() ? b.gocb : b.goid);
+        const std::string id = bus::nameOf(b);
         const std::vector<Leaf>& shape = b.msgs.front().data;
         std::vector<ImportDigital> chans;
         std::vector<std::size_t> which;

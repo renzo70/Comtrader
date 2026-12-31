@@ -1501,7 +1501,7 @@ nada de páginas ni de Comtrader.
   no arrancó, `ok:false` y la página espera) y `/api/live/stream?back=S`: las tramas desde
   `S` segundos atrás y luego las que van llegando, como una respuesta HTTP que no termina
   (la página la lee con `fetch`; no hace falta WebSocket). Bloques de 40 bytes de cabecera
-  (`u32 "OHB1"`, `u32 n`, `u64 primera`, `u64 run`, `u32 estado`, `u32 N`, `u32 W`, `u32 0`) y
+  (`u32 "OHB1"`, `u32 n`, `u64 primera`, `u64 run`, `u32 estado`, `u32 N`, `u32 W`, `u32 sello`: 0 en el anillo, §20.13) y
   `n` filas (`f64 × N`, `u64 × W`), unos cincuenta por segundo; uno vacío por segundo si no
   llega nada. `primera` que no sigue al bloque anterior, u otro `run`: se saltaron tramas (la
   página llegó tarde, o el programa volvió a arrancar).
@@ -2445,7 +2445,7 @@ no cambia del flujo y las muestras y las perdidas del tramo; y las estadísticas
 congelado saltan los NaN (antes no los había).
 
 **Lo que difiere de abrir la captura**, a propósito y dicho en el README: las banderas de
-calidad (`IA.q.test`) y los GOOSE no se ven en vivo (etapa 4: palabras de estado); un canal
+calidad (`IA.q.test`) y los GOOSE no se ven en vivo (los GOOSE sí desde 20.13); un canal
 inválido en todas sus muestras se queda, vacío, porque en vivo no se sabe que lo será siempre;
 y una trama tardía que la página ya leyó como perdida se queda NaN en la página.
 
@@ -2499,7 +2499,78 @@ lo dice.
 local no ejercita: el modo promiscuo, la etiqueta VLAN que la tarjeta quita o deja, y la carga
 de un bus de verdad (96 kHz, varios flujos).
 
-**Queda.** Etapa 4 (GOOSE en vivo, varios flujos), etapa 5 (macOS por `/dev/bpf`; Windows).
+**Queda.** Etapa 4 (GOOSE en vivo: 20.13; varios flujos), etapa 5 (macOS por `/dev/bpf`; Windows).
+
+### 20.13 Lo hecho: GOOSE en vivo (2026-12-31)
+
+La mitad de la etapa 4 que no depende de §21: los booleanos de los GOOSE que pasan junto al
+flujo seguido se ven como binarios de la corrida.
+
+**Cambio respecto de 20.9: no van en palabras de estado.** La propuesta decía ponerlos en las
+palabras de estado de cada trama, sostenidos entre mensajes. No sirve, por dos razones:
+
+- un cambio quedaría en la muestra, y a 4800 Hz eso es redondear hasta 208 µs una hora que el
+  publicador da con más detalle;
+- un GOOSE llega cuando llega, no con la muestra de su instante: el servidor tendría que
+  corregir tramas que la página ya leyó, y el cambio quedaría donde llegó, no donde ocurrió
+  (unos milisegundos de error, distintos cada vez, justo en lo que se mide: el tiempo de
+  disparo).
+
+Las palabras de estado siguen siendo el lugar de los binarios **por muestra** (los de
+OpenHIL, que nacen con la trama). Los GOOSE son binarios **por cambio, con su hora**, que es
+como el formato guarda un binario (`digital.json`) y como `open` los lee de la captura (20.4).
+
+**Cómo viajan.** Tres piezas, en `app/LiveSource.hpp` para cualquier fuente:
+
+- la corrida tiene un **sello** (`stamp`) que avanza cuando hay un binario más, un cambio más
+  o algo nuevo que decir de un bloque de control;
+- el sello va en la cabecera de cada bloque del flujo (los 4 bytes que eran 0), y un bloque
+  sale enseguida cuando el sello cambia aunque no haya muestras;
+- `/api/live/events?from=N` da los binarios que hay (nombre y valor inicial) y los cambios
+  desde el número `N`, cada uno `[binario, t, valor]` con `t` en segundos desde la trama 0.
+
+La página pide los cambios cuando ve otro sello, antes de atender el fin de la corrida: lo que
+se congela los tiene todos. El anillo de OpenHIL da sello 0 y nada cambia para él.
+
+**La hora de un cambio** (`Pass::when`). Es la `t` del mensaje. Pero la PC que escucha puede
+estar a segundos del reloj del bus, así que se hace como con las muestras (`hourOf`): de `t`
+sale la fracción, y **qué segundo es** lo dice la llegada, puesta contra las muestras que
+llegaron por entonces. Sin `t` sincronizada, o con un flujo sin sincronía, queda la llegada.
+(`open` de una captura usa `t` tal cual: ahí no hay flujo contra el cual ponerla.)
+
+**Qué es un cambio.** El primer mensaje de un bloque dice sus booleanos y cómo están; un
+mensaje con otro `stNum` trae un cambio para cada booleano que ya no vale lo mismo; el mismo
+`stNum` es una retransmisión. Lo que no es booleano no se muestra (se dice cuántos miembros
+hay y cuántos son booleanos). El servidor guarda los últimos 60 000 cambios; al soltar los
+viejos, el valor inicial de cada binario pasa a ser el último soltado.
+
+**Lo que un suscriptor habría visto**, dicho en la página junto al flujo: el bloque
+(`goID`, `APPID`), **simulado** si algún mensaje trae la marca (un disparo de ensayo no debe
+leerse como real), y **callado** si no llega mensaje en más de dos veces su tiempo de vida,
+medido con el reloj de la captura (la hora de la última trama, no la de la PC: vale igual para
+un archivo que se reproduce).
+
+**En la página.** Los binarios de la corrida se muestran todos desde que aparecen (hasta
+ocho), cambien o no: el que se espera todavía no cambió. Al congelar, el registro lleva
+`digital.json` con el tramo (lo anterior al tramo pasa al valor inicial) y `meta.goose` con
+lo que no cambia de cada bloque; `analyze` los pone contra la falla como a cualquier binario.
+
+**Pruebas.** `tests/bus_writer` con `t` envía los GOOSE de una protección (arranque 20,3 ms
+tras la falla y disparo a 45,1 ms, fuera de la rejilla de muestras a propósito, cada cambio
+repetido dos veces), `s` los marca simulados y `h` los calla tras el disparo.
+`tests/view_serve.sh`: los cambios y su hora por la entrada estándar y por la interfaz de
+bucle local, simulado, callado, sin lapsos, el sello en el bloque. `tests/viewer.js`: las
+filas antes del cambio, la hora de cada cambio a 2 µs, el registro congelado con sus binarios
+y `meta.goose`, `analyze` con los milisegundos tras la falla, y los mismos instantes que da
+`open` de la captura.
+
+**No hecho.** Un bus con GOOSE y sin Sampled Values no se ve en vivo: la corrida es el flujo
+(haría falta una corrida sin canales). Las banderas de calidad siguen sin verse en vivo.
+Miembros que no son booleanos (enteros, cadenas de bits como la posición de un interruptor).
+La latencia del GOOSE se calcula como en `open` (llegada menos `t`) y vale lo que valga el
+reloj de la PC.
+
+**Queda.** Varios flujos (con la etapa 4 de §21), etapa 5 (macOS por `/dev/bpf`; Windows).
 
 ---
 

@@ -441,7 +441,8 @@ private:
 
 // The frames, for as long as the page listens: blocks of
 //     u32 "OHB1"  u32 count  u64 first  u64 run  u32 state  u32 channels
-//     u32 status_words  u32 0          (40 bytes, little-endian)
+//     u32 status_words  u32 stamp      (40 bytes, little-endian)
+// (stamp: of the run's binaries by change; when it moves, /api/live/events has news)
 //     count rows: f64 value[channels], u64 status[status_words]
 // about fifty a second while frames come, one with no rows each second
 // while none does. `first` not following the block before, or another
@@ -473,6 +474,7 @@ void liveStream(const live::Open& open, Socket fd, double back) {
     };
     std::uint64_t next = start(*ring);
     int quiet = 0;   // looks with nothing new, 20 ms each
+    std::uint32_t said = 0;   // the stamp last sent
     for (;;) {
         const std::uint64_t h = ring->head();
         if (h < next) next = h;
@@ -488,9 +490,11 @@ void liveStream(const live::Open& open, Socket fd, double back) {
                 continue;
             }
         }
-        if (count > 0 || quiet % 50 == 0) {
+        const std::uint32_t stamp = ring->stamp();
+        if (count > 0 || quiet % 50 == 0 || stamp != said) {
+            said = stamp;
             const std::uint32_t magic = 0x3142484f, n = static_cast<std::uint32_t>(count), state = ring->state(),
-                                nch = ring->channels(), nst = ring->statusWords(), zero = 0;
+                                nch = ring->channels(), nst = ring->statusWords();
             const std::uint64_t run = ring->id();
             unsigned char* p = block.data();
             std::memcpy(p, &magic, 4);
@@ -500,7 +504,7 @@ void liveStream(const live::Open& open, Socket fd, double back) {
             std::memcpy(p + 24, &state, 4);
             std::memcpy(p + 28, &nch, 4);
             std::memcpy(p + 32, &nst, 4);
-            std::memcpy(p + 36, &zero, 4);
+            std::memcpy(p + 36, &stamp, 4);
             if (!sendAll(fd, reinterpret_cast<const char*>(p), 40 + count * row)) return;   // the page went away
         }
         next += count;
@@ -582,8 +586,22 @@ void handle(const Server& server, Socket fd) {
 
     if (path == "/api/manifest") return answer(fd, 200, "OK", "application/json", manifest(server.subject).dump());
 
-    if (path == "/api/live/info" || path == "/api/live/stream") {
+    if (path == "/api/live/info" || path == "/api/live/stream" || path == "/api/live/events") {
         if (!server.live) return answer(fd, 404, "Not Found", "text/plain", "no live run was asked for\n");
+        if (path == "/api/live/events") {
+            // the run's binaries by change, from the change numbered `from` on
+            std::uint64_t from = 0;
+            try {
+                from = std::stoull(param("from"));
+            } catch (const std::exception&) {
+                from = 0;
+            }
+            try {
+                return answer(fd, 200, "OK", "application/json", server.live()->events(from).dump());
+            } catch (const std::exception& ex) {
+                return answer(fd, 200, "OK", "application/json", cli::fail(ex.what(), "view").dump());
+            }
+        }
         if (path == "/api/live/stream") {
             double back = 0.0;
             try {

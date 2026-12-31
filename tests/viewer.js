@@ -683,18 +683,22 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       procs.push(bus.srv);
       await b.go(bus.url);
       check((await b.ready(30000)) === '1' && await until('/^waiting: no capture at /.test(document.getElementById("live").textContent)', 5000), 'comtrader view --bus before the capture is there: ' + await text('live'));
-      // MU01 at 4800 Hz for 4 s with no smpRate, a frame lost each second, VN invalid, a to ground at 2 s; MU02 beside it
-      const run = spawn(busWriter, [cap, '4800', '4', '2.0', 'l2q'], { stdio: 'inherit' });
+      // MU01 at 4800 Hz for 4 s with no smpRate, a frame lost each second, VN invalid, a to ground at 2 s; MU02 beside
+      // it, and the GOOSE of a protection: its pickup 20.3 ms after the fault, its trip 45.1 ms after it
+      const run = spawn(busWriter, [cap, '4800', '4', '2.0', 'l2qt'], { stdio: 'inherit' });
       procs.push(run);
       const ended = new Promise((done) => run.once('exit', done));
       check(await until('comtraderViewer.S.live.info && comtraderViewer.S.live.size > 2000', 10000), 'the capture grows: the page follows the stream');
       const L = (expr) => b.json('(() => { const S = comtraderViewer.S, L = S.live; return ' + expr + '; })()');
-      const now = await L('({name: L.rec.name, rate: 1 / L.dt, sv: L.info.sv, sets: L.rec.sets.map(s => s.kind + ":" + s.ch.join(",")).join(" | "), panels: S.panels.map(p => p.traces.map(t => t.ch).join(",")).join(" | "), said: document.getElementById("sv-said").textContent, others: (document.getElementById("sv-others") || {}).textContent || "", cmd: comtraderViewer.commandText() })');
+      const now = await L('({name: L.rec.name, rate: 1 / L.dt, sv: L.info.sv, sets: L.rec.sets.map(s => s.kind + ":" + s.ch.join(",")).join(" | "), panels: S.panels.filter(p => p.kind === "analog").map(p => p.traces.map(t => t.ch).join(",")).join(" | "), said: document.getElementById("sv-said").textContent, others: (document.getElementById("sv-others") || {}).textContent || "", cmd: comtraderViewer.commandText() })');
       check(now.name === 'MU01' && Math.abs(now.rate - 4800) < 1e-6 && now.sv.rate_from === 'smpCnt\'s wrap' && now.sv.variant === 'F4800S1I4U4',
         'it is the stream the frames describe: ' + now.name + ', ' + now.rate + ' samples a second (from ' + now.sv.rate_from + '), ' + now.sv.variant);
       check(now.sets === 'i:IA,IB,IC | v:VA,VB,VC' && /IA,IB,IC/.test(now.panels) && /VA,VB,VC/.test(now.panels), 'its currents and its voltages, three-phase sets: ' + now.sets);
       check(/^Sampled Values MU01 \(APPID 0x4000\)/.test(now.said) && /MU02 \(APPID 0x4001\)/.test(now.others), 'said beside it, and the stream not followed: ' + now.said + ' | ' + now.others);
       check(now.cmd === 'comtrader view --bus ' + cap, 'the command that shows this: ' + now.cmd);
+      const go = await L('({ digital: L.rec.digital.join(","), shown: Array.from(L.rec.shownD).join(","), rows: S.panels.filter(p => p.kind === "digital").map(p => p.rows.join(",")).join(" | "), said: Array.from(document.querySelectorAll(".goose-said")).map(e => e.textContent).join(" / ") })');
+      check(go.digital === 'IED1_TRIP.1,IED1_TRIP.4' && go.rows.split(',').sort().join(',') === go.digital && /^GOOSE IED1_TRIP \(APPID 0x0001\): 2 booleans of its 4 members$/.test(go.said),
+        'the GOOSE heard beside it: its booleans, a row each before they change: ' + go.rows + ' (' + go.said + ')');
       check(await until('/^live\\s/.test(document.getElementById("live").textContent)', 3000), 'and it is said to be live: ' + await text('live'));
       await shot('bus');
       await ended;
@@ -702,8 +706,19 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
       const held = await L('(() => { const c = L.cols[0]; let nan = 0; for (let i = 0; i < L.size; i++) if (c.data[i] !== c.data[i]) nan++; let vn = 0; for (let i = 0; i < L.size; i++) if (L.cols[7].data[i] === L.cols[7].data[i]) vn++; return { first: L.first, size: L.size, next: L.next, nan, vn }; })()');
       check(held.first + held.size === 4 * 4800 && held.nan >= 3 && held.nan <= 4 && held.vn === 0,
         'every sample to the last, the lost ones NaN and VN, invalid, NaN: ' + held.size + ' samples from ' + held.first + ', ' + held.nan + ' lost');
+      const ev = await L('({ ev: L.rec.events, changing: L.rec.changing.join(","), n: L.evn })');
+      const at = (e, name) => (e && e[name] && e[name].transitions.length === 1 && e[name].transitions[0][1] === 1 ? e[name].transitions[0][0] : NaN);
+      check(ev.n === 2 && Math.abs(at(ev.ev, 'IED1_TRIP.4') - 2.0203) < 2e-6 && Math.abs(at(ev.ev, 'IED1_TRIP.1') - 2.0451) < 2e-6 && ev.ev['IED1_TRIP.1'].initial === 0,
+        'each change at the time its message says it was made, off the samples: the pickup at ' + at(ev.ev, 'IED1_TRIP.4').toFixed(6) + ' s, the trip at ' + at(ev.ev, 'IED1_TRIP.1').toFixed(6) + ' s');
       await b.keys([' ']);
       check(await until('comtraderViewer.S.live.frozen && comtraderViewer.S.records.get("MU01") && !comtraderViewer.S.records.get("MU01").live', 10000), 'frozen: a record of that stretch');
+      const fg = await L('(() => { const r = S.records.get("MU01"), m = JSON.parse(new TextDecoder().decode(S.ct.readFile(L.dir + "/meta.json"))); return { ev: r.events, said: (r.analysis && r.analysis.digitals) || [], goose: m.goose, rows: S.panels.filter(p => p.kind === "digital").map(p => p.rows.join(",")).join(" | "), stamp: m.timestamps.first_sample, start: m.time.start }; })()');
+      const after = (name) => { const d = fg.said.find((x) => x.name === name); return d ? d.after_onset_ms : NaN; };
+      check(Math.abs(at(fg.ev, 'IED1_TRIP.4') - 2.0203) < 2e-6 && Math.abs(at(fg.ev, 'IED1_TRIP.1') - 2.0451) < 2e-6 && fg.rows.split(',').length === 2 &&
+        fg.goose && fg.goose.length === 1 && fg.goose[0].gocbRef === 'IED1LD0/LLN0$GO$gcb01' && fg.goose[0].simulation === false,
+        'frozen, the record has them, with the control block they are of (meta.goose): ' + fg.rows + ', ' + JSON.stringify(fg.goose && fg.goose[0]));
+      check(Math.abs(after('IED1_TRIP.4') - 20.3) < 3 && Math.abs(after('IED1_TRIP.1') - 45.1) < 3,
+        'and the engine sets them against the fault: the pickup ' + after('IED1_TRIP.4').toFixed(1) + ' ms after its onset, the trip ' + after('IED1_TRIP.1').toFixed(1) + ' ms');
       const fz = await L('(() => { const r = S.records.get("MU01"), m = JSON.parse(new TextDecoder().decode(S.ct.readFile(L.dir + "/meta.json"))); return { fault: r.analysis && r.analysis.fault && r.analysis.fault.type, onset: r.analysis && r.analysis.onset && r.analysis.onset.t, sv: m.sv, stamp: m.timestamps && m.timestamps.first_sample }; })()');
       check(fz.fault === 'AG' && Math.abs(fz.onset - 2.0) < 0.003, 'the engine finds the fault in it: ' + fz.fault + ' at ' + (fz.onset || 0).toFixed(4) + ' s');
       check(fz.sv && fz.sv.svID === 'MU01' && fz.sv.APPID === '0x4000' && fz.sv.smpRate === 4800 && fz.sv.lost === held.nan && fz.sv.samples === held.size && /^\d\d\/\d\d\/\d{4},\d\d:\d\d:\d\d\.\d{6}$/.test(fz.stamp || ''),
@@ -722,6 +737,13 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
         if (!(typeof x === 'number' && typeof y === 'number' && Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(y)))) { same = false; worst = ch + ' ' + k + ': ' + x + ', the terminal ' + y; }
       }
       check(same, 'frozen, it is the capture opened: IA and VB from 2.01 to 2.09 s measure the same as `comtrader open` of it' + (same ? ' (IA max ' + told['p.IA'].max.toFixed(1) + ' A)' : ': ' + worst));
+      // and the GOOSE's changes: the same instants as in the capture opened (its record of them has its own start)
+      const hour = (stamp) => { const m = /^(\d\d)\/(\d\d)\/(\d{4}),(\d\d):(\d\d):(\d\d)\.(\d{6})$/.exec(stamp || ''); return m ? Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +m[6]) / 1000 + +m[7] / 1e6 : NaN; };
+      const opened = JSON.parse(execFileSync(ct, ['events', 'p~goose', '--json'], { cwd: pd, encoding: 'utf8' })).channels;
+      const start = hour(JSON.parse(fs.readFileSync(path.join(pd, '.comtrader', 'signals', 'p~goose', 'meta.json'), 'utf8')).timestamps.first_sample);
+      // (the stretch's hour is its first sample's, and that sample is at `start` on the run's time)
+      const off = ['IED1_TRIP.4', 'IED1_TRIP.1'].map((name) => (hour(fg.stamp) + at(fg.ev, name) - fg.start) - (start + at(opened, name)));
+      check(off.every((d) => Math.abs(d) < 5e-6), 'its changes are at the instants `comtrader open` of the capture gives them: ' + off.map((d) => (d * 1e6).toFixed(1) + ' us').join(', ') + ' apart');
       await shot('bus-frozen');
       bus.srv.kill();
     }

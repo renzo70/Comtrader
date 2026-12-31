@@ -18,6 +18,11 @@
 //     o   two frames change places each second (at its 0.5 s)
 //     2   a second stream, MU02 (the currents and voltages of MU01, from another source)
 //     g   a GOOSE message every half second
+//     t   the GOOSE of a protection: its pickup 20.3 ms after the fault and its
+//         trip 45.1 ms after it, each said again twice, and the message every
+//         half second between
+//     s   the GOOSE are simulated (their simulation flag is set)
+//     h   the GOOSE stop after the trip, and their time allowed to live is 400 ms
 //     q   VN's quality is invalid in every sample
 #include <chrono>
 #include <cmath>
@@ -120,6 +125,14 @@ int main(int argc, char** argv) {
                         ber(0x60, ber(0x80, berUint(1)) + ber(0xA2, asdu(id, static_cast<int>(at % rate), 2, has('r') ? rate : 0, tw, good, 0))));
     };
     long long done = 0, goose_sent = 0;
+    // the protection's GOOSE: its state, and what is left to say of it
+    const double base = second0 + static_cast<double>(n0) / rate;   // the hour of sample 0
+    const bool prot = has('t') && fault_at >= 0;
+    const int tal = has('h') ? 400 : 2000;
+    int g_st = 1, g_sq = 0, again = -1;
+    bool pickup = false, trip = false;
+    double g_t = base;
+    const auto say = [&](double arrival) { record(arrival, goose(g_st, g_sq++, g_t, pickup, trip, has('s'), tal)); };
     std::pair<double, std::string> held;   // a frame kept back, to go after the next one
     bool holding = false;
     while (done < total) {
@@ -140,9 +153,25 @@ int main(int argc, char** argv) {
                 holding = false;
             }
             if (has('2')) record(time + 0.00002, sv("MU02", MAC2, 0x4001, done));
-            if (has('g') && done >= goose_sent * (rate / 2)) {
+            if (prot) {
+                const double ts = static_cast<double>(done) / rate;   // this sample's time, from sample 0
+                const double change = !pickup ? fault_at + 0.0203 : !trip ? fault_at + 0.0451 : 1e18;
+                if (ts >= change) {
+                    (pickup ? trip : pickup) = true;
+                    ++g_st;
+                    g_sq = 0;
+                    g_t = base + change;
+                    say(g_t + 0.0004);   // it arrives 0.4 ms after it is made
+                    again = 0;
+                } else if (again >= 0 && (++again == 1 || again == 5)) {
+                    say(time + 0.00003);   // said again, twice
+                    if (again == 5) again = -1;
+                }
+            }
+            if ((has('g') || prot) && done >= goose_sent * (rate / 2) && !(has('h') && trip)) {
                 ++goose_sent;
-                record(time + 0.00003, goose(1, static_cast<int>(goose_sent), time, false, false));
+                if (prot) say(time + 0.00003);
+                else record(time + 0.00003, goose(1, static_cast<int>(goose_sent), time, false, false));
             }
         }
         if (out != nullptr) std::fflush(out);

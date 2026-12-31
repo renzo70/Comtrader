@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <iostream>
 #include <limits>
@@ -102,9 +103,65 @@ struct Data {
     std::vector<long> invalid;
     double lat_lo = 1e9, lat_hi = -1e9, lat_sum = 0;
     long lat_n = 0;
+    // its binaries by change (the booleans of the GOOSE heard beside the
+    // stream): each change with its time, in s since frame 0. The last of
+    // them are kept; `initial` is a binary's value before the oldest kept.
+    struct Digital { std::string name; int initial = 0; };
+    struct Event { double t = 0; std::uint32_t ch = 0; int v = 0; };
+    std::vector<Digital> digitals;
+    std::deque<Event> events;
+    std::uint64_t events_first = 0;   // the number of the oldest kept
+    std::uint32_t stamp = 0;          // moves with one more binary, change, or thing to say of a control block
 
     bool msb() const { return qhigh != 0 && qlow == 0; }   // bit 0 first (61850-9-2 Amd 1), not last (9-2LE)
     std::string channel(std::size_t k) const { return K == 8 ? bus::PHS_NAMES[k] : "S" + std::to_string(k + 1); }
+};
+
+// A control block of GOOSE as its messages come: its booleans' values now,
+// and what a subscriber of it would have seen.
+struct Goose {
+    bool seen = false;
+    std::string name, gocb, goid, datset, mac;
+    unsigned appid = 0;
+    std::uint32_t confrev = 0, st = 0, tal = 0;
+    std::size_t members = 0;
+    std::vector<std::size_t> which;   // its booleans' places in the data set
+    std::vector<std::string> paths;
+    std::vector<int> vals;
+    long base = -1;                   // its first boolean among the run's binaries
+    long messages = 0, changes = 0, lapses = 0, odd = 0;
+    bool simulation = false, silent = false;
+    double last = 0;                  // its last message's arrival
+    double lat_lo = 1e9, lat_hi = -1e9, lat_sum = 0;
+    long lat_n = 0;
+
+    Json said() const {
+        Json g = Json::object();
+        g.put("name", name);
+        g.put("gocbRef", gocb);
+        if (!goid.empty()) g.put("goID", goid);
+        if (!datset.empty()) g.put("datSet", datset);
+        g.put("APPID", bus::hex4(appid));
+        g.put("source_mac", mac);
+        g.put("confRev", static_cast<double>(confrev));
+        g.put("members", static_cast<double>(members));
+        g.put("booleans", static_cast<double>(which.size()));
+        g.put("messages", static_cast<double>(messages));
+        g.put("state_changes", static_cast<double>(changes));
+        g.put("timeAllowedtoLive_ms", static_cast<double>(tal));
+        g.put("lapses", static_cast<double>(lapses));
+        g.put("simulation", simulation);
+        g.put("silent", silent);
+        if (odd > 0) g.put("messages_of_another_data_set", static_cast<double>(odd));
+        if (lat_n > 0) {
+            Json lat = Json::object();
+            lat.put("min_ms", lat_lo * 1e3);
+            lat.put("mean_ms", lat_sum / static_cast<double>(lat_n) * 1e3);
+            lat.put("max_ms", lat_hi * 1e3);
+            g.put("latency", lat);
+        }
+        return g;
+    }
 };
 
 }  // namespace
@@ -118,6 +175,13 @@ struct Bus::Shared {
     std::shared_ptr<Data> run;
     std::string waiting;               // why there is no run yet
     std::vector<std::string> others;   // the streams not followed
+    std::vector<Goose> goose;          // the control blocks heard, in the decoder's order
+    Json gooseSaid() const {
+        Json all = Json::array();
+        for (const Goose& g : goose)
+            if (g.seen) all.push(g.said());
+        return all;
+    }
     long goose_frames = 0, other_frames = 0;   // heard and not shown; and what was neither Sampled Values nor GOOSE
 };
 
@@ -200,6 +264,43 @@ public:
         j.put("others", others);
         j.put("goose_frames", static_cast<double>(s_->goose_frames));
         j.put("other_frames", static_cast<double>(s_->other_frames));
+        j.put("goose", s_->gooseSaid());
+        j.put("stamp", static_cast<double>(d.stamp));
+        return j;
+    }
+    std::uint32_t stamp() const override {
+        std::lock_guard<std::mutex> lock(s_->m);
+        return d_->stamp;
+    }
+    Json events(std::uint64_t from) const override {
+        std::lock_guard<std::mutex> lock(s_->m);
+        const Data& d = *d_;
+        const std::uint64_t end = d.events_first + d.events.size();
+        from = std::min(std::max(from, d.events_first), end);
+        Json j = cli::ok();
+        j.put("run", hex64(d.id));
+        j.put("stamp", static_cast<double>(d.stamp));
+        j.put("from", static_cast<double>(from));
+        j.put("next", static_cast<double>(end));
+        Json digitals = Json::array();
+        for (const Data::Digital& g : d.digitals) {
+            Json e = Json::object();
+            e.put("name", g.name);
+            e.put("initial", static_cast<double>(g.initial));
+            digitals.push(e);
+        }
+        j.put("digitals", digitals);
+        Json events = Json::array();
+        for (std::uint64_t k = from; k < end; ++k) {
+            const Data::Event& e = d.events[static_cast<std::size_t>(k - d.events_first)];
+            Json one = Json::array();
+            one.push(Json(static_cast<double>(e.ch)));
+            one.push(Json(e.t));
+            one.push(Json(static_cast<double>(e.v)));
+            events.push(one);
+        }
+        j.put("events", events);
+        j.put("goose", s_->gooseSaid());
         return j;
     }
     double dt() const override { return 1.0 / d_->rate; }
@@ -241,16 +342,22 @@ private:
 // followed in them
 class Pass {
 public:
-    explicit Pass(std::shared_ptr<Bus::Shared> s) : s_(std::move(s)), frames_(s_->where()) {}
+    explicit Pass(std::shared_ptr<Bus::Shared> s) : s_(std::move(s)), frames_(s_->where()) {
+        std::lock_guard<std::mutex> lock(s_->m);
+        s_->goose.clear();
+    }
 
     // The bytes read so far and not yet taken; returns how many it took.
     std::size_t take(const unsigned char* p, std::size_t n, bool last) {
-        const std::size_t took = frames_.take(p, n, last, [&](const bus::Frame& fr) { said_.frame(fr); });
+        const std::size_t took = frames_.take(p, n, last, [&](const bus::Frame& fr) { frame(fr); });
         drain(last);
         return took;
     }
     // A frame heard on an interface; and, after some of them, what they said
-    void frame(const bus::Frame& fr) { said_.frame(fr); }
+    void frame(const bus::Frame& fr) {
+        now_ = std::max(now_, fr.time);
+        said_.frame(fr);
+    }
     void heard() { drain(false); }
     // The capture is over (why: it was no capture; empty: it came to its end)
     void end(const std::string& why) {
@@ -263,10 +370,16 @@ public:
 private:
     static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
 
-    // What the frames taken said: the stream's samples into the run, and the
-    // rest let go (the decoder keeps every sample; a bus has no end).
+    // What the frames taken said: the stream's samples into the run, the
+    // GOOSE's changes beside them, and the rest let go (the decoder keeps
+    // every sample and message; a bus has no end).
     void drain(bool ended) {
         std::lock_guard<std::mutex> lock(s_->m);
+        samples(ended);
+        messages();
+    }
+
+    void samples(bool ended) {
         std::vector<bus::Stream>& streams = said_.streams;
         if (chosen_ == kNone)
             for (std::size_t i = 0; i < streams.size() && chosen_ == kNone; ++i)
@@ -279,7 +392,6 @@ private:
         }
         s_->goose_frames = said_.goose_frames;
         s_->other_frames = said_.other;
-        for (bus::Block& b : said_.blocks) b.msgs.clear();
         if (chosen_ == kNone) {
             std::string have;
             for (const std::string& o : s_->others) have += (have.empty() ? "" : ", ") + o;
@@ -332,6 +444,127 @@ private:
     }
     std::string frames_name() const { return s_->where(); }
 
+    // ---- the GOOSE: each control block's booleans, and their changes into
+    // the run, each at the time it was made
+    void messages() {
+        std::vector<Goose>& all = s_->goose;
+        bool news = false;
+        for (std::size_t b = 0; b < said_.blocks.size(); ++b) {
+            bus::Block& blk = said_.blocks[b];
+            if (b >= all.size()) all.emplace_back();
+            Goose& g = all[b];
+            for (const bus::Message& m : blk.msgs) {
+                if (!g.seen) {
+                    // its first message: what its data set is, and its booleans as they are
+                    g.seen = true;
+                    g.name = bus::nameOf(blk);
+                    g.gocb = blk.gocb;
+                    g.goid = blk.goid;
+                    g.datset = blk.datset;
+                    g.mac = blk.mac;
+                    g.appid = blk.appid;
+                    g.members = m.data.size();
+                    for (std::size_t k = 0; k < m.data.size(); ++k) {
+                        if (m.data[k].tag != 0x83) continue;
+                        g.which.push_back(k);
+                        g.paths.push_back(m.data[k].path);
+                        g.vals.push_back(m.data[k].value);
+                    }
+                    if (d_) add(*d_, g);
+                    news = true;
+                } else if (!sameShape(g, m)) {
+                    ++g.odd;
+                    continue;
+                } else {
+                    // the subscriber's tolerance: twice the time allowed to live (8-1)
+                    if (g.tal > 0 && m.arrival - g.last > 2.0 * g.tal / 1000.0) ++g.lapses;
+                    // (a message with the state number it had is said again: no change)
+                    if (m.st != g.st) news = change(g, m) || news;
+                }
+                ++g.messages;
+                g.last = m.arrival;
+                g.tal = m.tal;
+                g.st = m.st;
+                g.confrev = blk.confrev;
+                if (m.simulation && !g.simulation) news = true;
+                g.simulation = g.simulation || m.simulation;
+            }
+            blk.msgs.clear();
+        }
+        // none for more than twice its time allowed to live, by the capture's clock: its subscriber has let it go
+        for (Goose& g : all) {
+            const bool silent = g.seen && g.tal > 0 && now_ - g.last > 2.0 * g.tal / 1000.0;
+            news = news || silent != g.silent;
+            g.silent = silent;
+        }
+        if (news && d_) ++d_->stamp;
+    }
+    static bool sameShape(const Goose& g, const bus::Message& m) {
+        if (m.data.size() != g.members) return false;
+        for (std::size_t k : g.which)
+            if (m.data[k].tag != 0x83) return false;
+        return true;
+    }
+    // The block's booleans, among the run's binaries
+    static void add(Data& d, Goose& g) {
+        g.base = static_cast<long>(d.digitals.size());
+        for (std::size_t c = 0; c < g.which.size(); ++c) {
+            const std::string base = g.name + "." + g.paths[c];
+            std::string name = base;
+            for (int k = 2; std::any_of(d.digitals.begin(), d.digitals.end(), [&](const Data::Digital& o) { return o.name == name; }); ++k)
+                name = base + "#" + std::to_string(k);
+            d.digitals.push_back({name, g.vals[c]});
+        }
+    }
+    // When the change a message brings was made, in s since the run's frame 0.
+    // Its publisher says the time (t), and that is the one: but which second
+    // it was is taken from the arrival, set against the samples that arrived
+    // about then, as a sample's own hour is (the computer that listens may
+    // be seconds off the bus's clock). With no synchronized t, or a stream
+    // that is not synchronized, the arrival is all there is.
+    double when(const bus::Message& m) const {
+        const Data& d = *d_;
+        const double by_arrival = (static_cast<double>(ref_idx_) + (m.arrival - ref_cap_) * d.rate) / d.rate;
+        if (!(d.first_synced && m.t > 0 && m.t_synced)) return by_arrival;
+        const double by_t = m.t - d.first;
+        return by_t - std::round(by_t - by_arrival);
+    }
+    // A message of another state number: the booleans that are not what they were
+    bool change(Goose& g, const bus::Message& m) {
+        ++g.changes;
+        if (m.t > 0 && m.t_synced) {
+            const double l = m.arrival - m.t;
+            g.lat_lo = std::min(g.lat_lo, l);
+            g.lat_hi = std::max(g.lat_hi, l);
+            g.lat_sum += l;
+            ++g.lat_n;
+        }
+        const bool run = d_ != nullptr && g.base >= 0;
+        const double t = run ? when(m) : 0;
+        for (std::size_t c = 0; c < g.which.size(); ++c) {
+            const int v = m.data[g.which[c]].value;
+            if (v == g.vals[c]) continue;
+            g.vals[c] = v;
+            if (!run) continue;
+            Data& d = *d_;
+            const std::uint32_t ch = static_cast<std::uint32_t>(g.base) + static_cast<std::uint32_t>(c);
+            if (t <= 0) {   // before the run's first sample: it is how the run finds it
+                d.digitals[ch].initial = v;
+                continue;
+            }
+            d.events.push_back({t, ch, v});
+        }
+        if (run && d_->events.size() > 60000) {
+            Data& d = *d_;
+            for (int k = 0; k < 10000; ++k) {
+                d.digitals[d.events.front().ch].initial = d.events.front().v;
+                d.events.pop_front();
+                ++d.events_first;
+            }
+        }
+        return true;
+    }
+
     static void letGo(bus::Stream& st) {
         st.cnt.clear();
         st.cap.clear();
@@ -368,6 +601,12 @@ private:
         ref_cap_ = st.cap[at];
         ref_idx_ = 0;
         fresh_ = true;
+        // the GOOSE heard so far: their booleans as they are now
+        for (Goose& g : s_->goose) {
+            g.base = -1;
+            if (g.seen) add(*d, g);
+        }
+        d->stamp = d->digitals.empty() ? 0 : 1;
         d_ = d;
         s_->run = d;
         s_->waiting.clear();
@@ -464,6 +703,7 @@ private:
     double ref_cap_ = 0;
     long long ref_idx_ = 0;
     bool fresh_ = false;
+    double now_ = 0;   // the last frame's time: the capture's clock
 };
 
 void say(const std::shared_ptr<Bus::Shared>& s, const std::string& why) {

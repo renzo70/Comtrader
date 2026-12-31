@@ -306,7 +306,39 @@ if [ -n "$busw" ] && [ -x "$busw" ]; then
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
     pid=
-    echo "ok    view --bus: the stream, its frames, the capture begun again, and the standard input"
+    # the GOOSE beside the stream: a protection's, simulated, that stops after its trip (a fault at 1 s)
+    rm -f out.txt
+    "$busw" - 4000 3 1.0 rtsh | "$ct" view --bus - --no-browser --json --port 0 --page "$tmp/page.html" > out.txt 2>err.txt &
+    pid=$!
+    started
+    url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' out.txt)
+    base=${url%%/\?*}
+    key=${url##*k=}
+    for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48; do
+        info=$(curl -s "$base/api/live/info?k=$key")
+        echo "$info" | grep -q '"state":"ended"' && break
+        sleep 0.25
+    done
+    echo "$info" | grep -q '"state":"ended"' || fail "bus, GOOSE: the run ended" "$info"
+    ev=$(curl -s "$base/api/live/events?k=$key&from=0")
+    echo "$ev" | grep -q '"digitals":\[{"initial":0,"name":"IED1_TRIP.1"},{"initial":0,"name":"IED1_TRIP.4"}\]' || fail "bus, GOOSE: its booleans, and how the run found them" "$ev"
+    # the pickup 20.3 ms after the fault and the trip 45.1 ms after it: where their messages say, not on a sample
+    echo "$ev" | grep -q '"events":\[\[1,1\.020[23][0-9]*,1\],\[0,1\.045[01][0-9]*,1\]\]' || fail "bus, GOOSE: each change, with the time it was made" "$ev"
+    echo "$ev" | grep -q '"state_changes":2,' || fail "bus, GOOSE: two changes of state (what is said again is none)" "$ev"
+    echo "$ev" | grep -q '"messages":9,' || fail "bus, GOOSE: its messages" "$ev"
+    echo "$ev" | grep -q '"simulation":true' || fail "bus, GOOSE: simulated, said" "$ev"
+    echo "$ev" | grep -q '"silent":true' || fail "bus, GOOSE: none for more than twice its time allowed to live (400 ms), said" "$ev"
+    echo "$ev" | grep -q '"lapses":0,' || fail "bus, GOOSE: and no lapse between two messages" "$ev"
+    ev=$(curl -s "$base/api/live/events?k=$key&from=1")
+    echo "$ev" | grep -q '"events":\[\[0,1\.045[01][0-9]*,1\]\],"from":1,' || fail "bus, GOOSE: the changes from one on" "$ev"
+    # the stream's blocks carry the stamp that says there is something to ask for
+    curl -s --max-time 1 "$base/api/live/stream?k=$key&back=1" > stream.bin
+    [ "$(od -An -tu4 -j36 -N4 stream.bin | tr -d ' ')" -gt 0 ] 2>/dev/null || fail "bus, GOOSE: the stamp in a block of the stream" "$(od -An -tu4 -N40 stream.bin)"
+    pkill -P $$ -f "view --bus -" 2>/dev/null
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+    pid=
+    echo "ok    view --bus: the stream, its frames, the capture begun again, the standard input, and the GOOSE beside it"
 
     # an interface heard (Linux, and where this user may: the loopback, with the frames the test writer sends on it)
     if [ "$(uname -s)" = Linux ] && "$busw" @lo 4000 0 2>/dev/null; then
@@ -324,7 +356,7 @@ if [ -n "$busw" ] && [ -x "$busw" ]; then
         # the capability that opened the socket is let go: the server runs without it
         cap=$(sed -n 's/^CapEff:[[:space:]]*//p' /proc/$pid/status)
         [ -n "$cap" ] && [ "$(( (0x$cap >> 13) & 1 ))" = 0 ] || fail "bus, an interface: CAP_NET_RAW let go once the socket is open" "CapEff $cap"
-        "$busw" @lo 4000 3 -1 rlo2g &
+        "$busw" @lo 4000 3 1.0 rlo2t &
         wpid=$!
         sleep 1.2
         info=$(curl -s "$base/api/live/info?k=$key")
@@ -338,13 +370,15 @@ if [ -n "$busw" ] && [ -x "$busw" ]; then
         echo "$info" | grep -q '"lost":3,' || fail "bus, an interface: the three frames lost" "$info"
         echo "$info" | grep -q '"out_of_order":3,' || fail "bus, an interface: the three that came late" "$info"
         echo "$info" | grep -q '"duplicate":0,' || fail "bus, an interface: none twice (the loopback shows each going and coming)" "$info"
-        echo "$info" | grep -q '"goose_frames":6' || fail "bus, an interface: the GOOSE counted" "$info"
+        echo "$info" | grep -q '"goose_frames":12' || fail "bus, an interface: the GOOSE counted (6 every half second, 2 changes, each said again twice)" "$info"
+        ev=$(curl -s "$base/api/live/events?k=$key&from=0")
+        echo "$ev" | grep -q '"events":\[\[1,1\.020[23][0-9]*,1\],\[0,1\.045[01][0-9]*,1\]\]' || fail "bus, an interface: the GOOSE's changes, with the time each was made" "$ev"
         # (this very talk with the server goes over the loopback: none of it is handed to the program)
         echo "$info" | grep -q '"other_frames":0' || fail "bus, an interface: only Sampled Values and GOOSE are handed over" "$info"
         kill "$pid" 2>/dev/null
         wait "$pid" 2>/dev/null
         pid=
-        echo "ok    view --bus IFACE: the loopback heard, its frames, and the capability let go"
+        echo "ok    view --bus IFACE: the loopback heard, its frames, its GOOSE, and the capability let go"
     else
         echo "ok    (view --bus IFACE: no interface to listen to here, or no permission: not run)"
     fi

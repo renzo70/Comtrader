@@ -7,6 +7,13 @@
 
 namespace io::bus {
 
+std::string nameOf(const Block& b) {
+    std::string s = b.goid.empty() ? b.gocb : b.goid;
+    for (char& c : s)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.')) c = '_';
+    return s;
+}
+
 std::string hex4(unsigned v) {
     char b[16];
     std::snprintf(b, sizeof b, "0x%04X", v & 0xFFFFu);

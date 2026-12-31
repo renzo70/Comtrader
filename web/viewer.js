@@ -1268,6 +1268,7 @@
           (sv.synchronized ? '' : ', not synchronized: its hour is the capture\'s') }));
         const others = S.live.info.others || [];
         if (others.length) facts.appendChild(h('div', { id: 'sv-others', text: 'also on the bus, not followed: ' + others.join(', ') + ' (--sv ID follows another)' }));
+        gooseLines(S.live).forEach((line) => facts.appendChild(h('div', { class: 'goose-said', text: line })));
       }
       if (rec.f0) head.push(plain(rec.f0) + ' Hz');
       const clocks = clocksOf(rec.meta);
@@ -1376,7 +1377,8 @@
         const fill = () => {
           list.textContent = '';
           const q = find.value.trim().toUpperCase();
-          const names = q ? rec.digital.filter((n) => n.toUpperCase().indexOf(q) >= 0) : rec.changing;
+          // (of a run as it goes, all of them: the one awaited has not changed yet)
+          const names = q ? rec.digital.filter((n) => n.toUpperCase().indexOf(q) >= 0) : rec.live ? rec.digital : rec.changing;
           for (const n of names.slice(0, 80)) {
             const input = h('input', { type: 'checkbox' });
             input.checked = rec.shownD.has(n);
@@ -2368,6 +2370,12 @@
     L.first = 0;       // the frame number of the first one held
     L.next = -1;
     L.state = 1;
+    // its binaries by change: their names in the run's order, how many changes the page has, and the stamp it had them at
+    L.digs = [];
+    L.evn = 0;
+    L.stamp = 0;
+    L.goose = info.goose || [];
+    L.gooseSaid = gooseText(L);
     L.heard = performance.now();
     const used = new Set();
     const names = info.channels.map((c) => {
@@ -2542,11 +2550,66 @@
       L.heard = performance.now();
       liveAppend(L, b);
     }
+    // (asked before the run is said to have ended: what is frozen then has them all)
+    if (b.stamp !== L.stamp) await liveEvents(L);
     // said when it changes, not at the next tick of a timer (a page in the
     // background, or a busy one, has its timers held back)
     if (L.state !== was) liveSay();
     if (L.state === 2) liveEnded(L);
   }
+  // The run's binaries by change (a bus's GOOSE): those there are, and the
+  // changes the page has not got yet, each with the time it was made. They
+  // are off the frames: a change is where its time says, between two samples.
+  async function liveEvents(L) {
+    let j;
+    try { j = await getJson('api/live/events?k=' + L.k + '&from=' + L.evn); } catch (e) { return; }
+    if (!j.ok || !L.info || j.run !== L.info.run) return;
+    const rec = L.rec;
+    let fresh = false;
+    j.digitals.forEach((d, k) => {
+      if (k < L.digs.length) return;
+      L.digs.push(d.name);
+      rec.digital.push(d.name);
+      rec.events[d.name] = { initial: d.initial ? 1 : 0, transitions: [] };
+      if (rec.shownD.size < 8) rec.shownD.add(d.name);     // (a run's are few, and the one awaited has not changed yet)
+      fresh = true;
+    });
+    for (const [ch, t, v] of j.events) {
+      const name = L.digs[ch], ev = rec.events[name];
+      if (!ev) continue;
+      if (rec.changing.indexOf(name) < 0) { rec.changing.push(name); fresh = true; }
+      ev.transitions.push([t, v ? 1 : 0]);
+      changesText.delete(ev);
+    }
+    // what is older than the samples held: how the binary was before them
+    for (const name of L.digs) {
+      const ev = rec.events[name];
+      let old = 0;
+      while (old < ev.transitions.length && ev.transitions[old][0] < rec.t0) old++;
+      if (old === 0) continue;
+      ev.initial = ev.transitions[old - 1][1];
+      ev.transitions.splice(0, old);
+      changesText.delete(ev);
+    }
+    L.evn = j.next;
+    L.stamp = j.stamp;
+    L.goose = j.goose || [];
+    const said = gooseText(L);
+    if (fresh || said !== L.gooseSaid) {
+      L.gooseSaid = said;
+      buildPanels();
+      renderSide();
+      renderReadout();
+    }
+    S.dirty = true;
+  }
+  // The GOOSE heard beside the stream, a line a control block
+  const gooseLines = (L) => (L.goose || []).map((g) => 'GOOSE ' + g.name + ' (APPID ' + g.APPID + '): ' +
+    (g.booleans === g.members ? g.booleans + ' booleans' : g.booleans + ' booleans of its ' + g.members + ' members') +
+    (g.simulation ? ', simulated: a test\'s, not the plant\'s' : '') +
+    (g.silent ? ', silent for more than twice its time allowed to live' : ''));
+  const gooseText = (L) => gooseLines(L).join('\n');
+
   // The run has ended: what the page holds is frozen by itself, a record the
   // engine reads, with its fault shown if it finds one. Once a run: followed
   // again by hand, the same ended run is not frozen again. A new run is
@@ -2599,6 +2662,7 @@
           first: Number(dv.getBigUint64(8, true)),
           run: dv.getBigUint64(16, true).toString(16).padStart(16, '0'),
           state: dv.getUint32(24, true),
+          stamp: dv.getUint32(36, true),     // of its binaries by change: it moves when there is one more to ask for
           rows: n > 0 ? new Float64Array(buf.slice(off + 40, off + size).buffer) : null,
         };
         off += size;
@@ -2686,6 +2750,7 @@
         const chosen = S.records.get(L.frozen);
         if (chosen) L.rec.shownA = new Set(Array.from(chosen.shownA).filter((ch) => L.rec.analog.indexOf(ch) >= 0));
         if (chosen) L.rec.shownP = chosen.shownP;
+        if (chosen) L.rec.shownD = new Set(Array.from(chosen.shownD).filter((n) => L.rec.digital.indexOf(n) >= 0));
         S.ct.forget();
         S.ct.run(['rm', L.frozen]);
         S.ct.remove(L.dir);
@@ -2796,6 +2861,30 @@
       const k = L.info.channels[c].kind, kind = KINDS[k];
       if (kind && (k >= 3 || (col.unit === 'V' && k <= 1) || (col.unit === 'A' && k === 2))) meta.analog[col.channel].kind = kind;
     });
+    if (rec.digital.length > 0) {
+      // its binaries by change, as the store keeps them: how each was at the
+      // stretch's first sample, and its changes in the stretch
+      const t0 = L.first * L.dt, t1 = (L.first + L.size - 1) * L.dt, digital = {};
+      meta.digital = { channels: {}, file: 'digital.json' };
+      for (const name of rec.digital) {
+        let initial = rec.events[name].initial;
+        const transitions = [];
+        for (const [t, v] of rec.events[name].transitions) {
+          if (t < t0) initial = v;
+          else if (t <= t1) transitions.push([t, v]);
+        }
+        digital[name] = { initial, transitions };
+        meta.digital.channels[name] = {};
+      }
+      ct.writeFile(L.dir + '/digital.json', new TextEncoder().encode(JSON.stringify(digital)));
+      // the control blocks they are of: what does not change of each (as meta.goose of the capture opened)
+      meta.goose = (L.goose || []).map((g) => {
+        const said = {};
+        for (const key of ['gocbRef', 'goID', 'datSet', 'APPID', 'source_mac', 'confRev', 'members', 'booleans', 'timeAllowedtoLive_ms', 'simulation'])
+          if (g[key] !== undefined) said[key] = g[key];
+        return said;
+      });
+    }
     ct.writeFile(L.dir + '/meta.json', new TextEncoder().encode(JSON.stringify(meta)));
     if (!ct.exists('/work/.comtrader')) ct.ask(['init']);
     ct.forget();
@@ -2806,6 +2895,7 @@
     const made = loadRecord(name);
     made.analog.sort((p, q) => rec.analog.indexOf(p) - rec.analog.indexOf(q));     // in the run's own order
     made.shownA = new Set(Array.from(rec.shownA).filter((ch) => made.analog.indexOf(ch) >= 0));
+    if (rec.digital.length > 0) made.shownD = new Set(Array.from(rec.shownD).filter((n) => made.digital.indexOf(n) >= 0));
     L.frozen = name;
     refreshAll();
     S.view = view;

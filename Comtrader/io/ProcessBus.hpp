@@ -107,6 +107,9 @@ private:
 };
 
 std::string hex4(unsigned v);  // 0x4000
+// What a control block's channels are called before their member's place
+// (IED1_TRIP.1): its goID, or with none its gocbRef, as a channel's name can be.
+std::string nameOf(const Block& b);
 
 // The eight values of IEC 61869-9's PhsMeas1: their names, their units, and
 // what a count is worth (mA and cV on the wire: tables 904 and 906).

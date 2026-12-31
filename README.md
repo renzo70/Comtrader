@@ -446,9 +446,19 @@ first wraps (up to a second). Frozen, the stretch is a record with the
 stream's `meta.sv`, measured like the capture opened with `comtrader open`.
 A file is followed for as long as the page listens, and one begun again is
 another run; the end of the standard input is the run's. A name that is an
-interface and no file is the interface. The quality flags
-and the GOOSE are not shown live yet (the GOOSE frames are counted): open
-the capture for those. A channel invalid in every sample stays, empty.
+interface and no file is the interface.
+
+The GOOSE heard beside the stream are its digitals: a row for each boolean
+of each control block (`goID.1`, `goID.4`), from its first message on. A
+change is drawn where its message says it was made (the publisher's `t`),
+between two samples, not where it arrived; what is said again with the
+state number it had is no change. The page names each control block, and
+says so when its messages are simulated, or when none has come for more
+than twice its time allowed to live. Frozen, the record has them with its
+samples (`digital.json`, `meta.goose`), and `analyze` sets them against the
+fault. A bus with GOOSE and no Sampled Values is not shown live: open its
+capture. The quality flags are not shown live yet either. A channel invalid
+in every sample stays, empty.
 
 `analyze` reads the fault from the three voltages and the three currents it
 finds by their names (`--v`, `--i` say which, if there are several sets):
