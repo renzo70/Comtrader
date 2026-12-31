@@ -63,6 +63,7 @@ add_library(comtrader_lib STATIC
         Comtrader/io/Inflate.cpp
         Comtrader/io/MatReader.cpp
         Comtrader/io/PcapReader.cpp
+        Comtrader/io/ProcessBus.cpp
         Comtrader/io/PscadReader.cpp
         Comtrader/io/PowerFactoryReader.cpp)
 set_target_properties(comtrader_lib PROPERTIES OUTPUT_NAME comtrader EXPORT_NAME comtrader)

@@ -2378,6 +2378,32 @@ haya permiso, y se salta donde no.
 solo con `sudo`; si un flujo sin sincronía (`smpSynch` = 0) se muestra con la hora de llegada
 o no se muestra; y si la etapa 3 espera a tener un bus real donde probarla.
 
+### 20.10 Lo hecho: etapa 1 del bus en vivo (2026-12-31)
+
+`io/PcapReader` quedó partido en dos, sin cambiar lo que `open` hace:
+
+- **`io/ProcessBus`** (nuevo), lo que también usará quien siga un bus mientras corre:
+  - `bus::Frames`: las tramas de un `.pcap` o `.pcapng`, de una en una y **según llegan sus
+    bytes**. `take(p, n, last, f)` entrega a `f` las tramas enteras que hay en esos bytes y
+    dice cuántos bytes tomó; lo que sobra es una trama que no llegó entera, y se le vuelve a
+    dar con lo que siga. Guarda entre llamadas lo que la captura ya dijo (orden de bytes,
+    enlace, interfaces de la sección). Una trama a medias no es falta mientras la captura
+    llega; con `last`, es una captura cortada (`count.cut`).
+  - `bus::Decoder`: `frame(fr)` lee una trama y deja sus Sampled Values en `streams` y sus
+    GOOSE en `blocks`, en el orden en que cada flujo apareció. Es el código que había
+    (`payloadOf`, BER, `readSv`, `readGoose`), movido sin tocar.
+- **`io/PcapReader`**: abre el archivo, le da todos sus bytes de una vez a `Frames` con
+  `last`, y arma los registros (`svRecord`, `gooseRecord`) como antes.
+
+Comprobado: los 22 archivos que `open` escribe de `sv.pcap` y `sv.pcapng` (los de
+`tests/pcap.cpp`) son iguales byte a byte antes y después. La prueba gana cuatro
+comprobaciones: cada captura leída en trozos de 1, 7, 61 y 4096 bytes da las mismas tramas y
+las mismas muestras que leída entera; y sin sus últimos 5 bytes da una trama menos, y solo
+cuenta como cortada cuando se dice que terminó.
+
+Queda para la etapa 2: `Decoder` guarda todas las muestras de cada flujo, que es lo que un
+archivo pide; quien siga un bus tendrá que ir sacándolas, o no cabría una hora de bus.
+
 ---
 
 ## 21. Propuesta: varias bases de tiempo en un registro (2026-12-30, por conversar)

@@ -9,6 +9,8 @@
 //    bit-strings it passes over.
 //  - MU02 in sv.pcapng: 4000 Hz, one ASDU a frame, no smpRate (the rate from
 //    the wrap), quality with bit 0 last (9-2LE), a VLAN tag, stamps in ns.
+//  - Both again as a capture that comes in pieces (io::bus::Frames): the
+//    same frames and the same samples, whatever the pieces; and one cut short.
 // With the program's path, `open` and `analyze` on the capture.
 //
 //     test_pcap DIR [COMTRADER]
@@ -24,6 +26,7 @@
 #include <vector>
 
 #include "io/PcapReader.hpp"
+#include "io/ProcessBus.hpp"
 #include "lib/Record.hpp"
 
 #ifdef _WIN32
@@ -115,6 +118,45 @@ static std::string goose(int st, int sq, double t, bool pickup, bool trip) {
     return ethernet(GO_DST, MAC1, false, 0x88B8, 0x0001, ber(0x61, pdu));
 }
 
+// A capture read as it comes, `piece` bytes at a time, as whoever follows a
+// bus does: what is not yet a whole frame waits for what follows.
+struct Read {
+    io::bus::Count count;
+    io::bus::Decoder said;
+};
+static Read readInPieces(const std::string& bytes, std::size_t piece, bool to_the_end = true) {
+    Read r;
+    io::bus::Frames frames("pieces");
+    std::string held;
+    for (std::size_t at = 0; at < bytes.size() || (at == 0 && bytes.empty()); at += piece) {
+        held.append(bytes, at, piece);
+        const bool last = to_the_end && at + piece >= bytes.size();
+        const std::size_t took = frames.take(reinterpret_cast<const unsigned char*>(held.data()), held.size(), last,
+                                             [&](const io::bus::Frame& fr) { r.said.frame(fr); });
+        held.erase(0, took);
+        if (bytes.empty()) break;
+    }
+    r.count = frames.count;
+    return r;
+}
+static bool sameRead(const Read& a, const Read& b) {
+    if (a.count.frames != b.count.frames || a.count.cut != b.count.cut || a.said.sv_frames != b.said.sv_frames ||
+        a.said.goose_frames != b.said.goose_frames || a.said.other != b.said.other ||
+        a.said.streams.size() != b.said.streams.size() || a.said.blocks.size() != b.said.blocks.size())
+        return false;
+    for (std::size_t i = 0; i < a.said.streams.size(); ++i) {
+        const io::bus::Stream &x = a.said.streams[i], &y = b.said.streams[i];
+        if (x.svid != y.svid || x.cnt != y.cnt || x.cap != y.cap || x.val != y.val || x.q != y.q || x.synch != y.synch) return false;
+    }
+    for (std::size_t i = 0; i < a.said.blocks.size(); ++i) {
+        const io::bus::Block &x = a.said.blocks[i], &y = b.said.blocks[i];
+        if (x.gocb != y.gocb || x.msgs.size() != y.msgs.size()) return false;
+        for (std::size_t k = 0; k < x.msgs.size(); ++k)
+            if (x.msgs[k].st != y.msgs[k].st || x.msgs[k].sq != y.msgs[k].sq || x.msgs[k].t != y.msgs[k].t || x.msgs[k].arrival != y.msgs[k].arrival) return false;
+    }
+    return true;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: test_pcap DIR [COMTRADER]\n");
@@ -188,6 +230,21 @@ int main(int argc, char** argv) {
         }
 
         // ---- MU01, through the library
+        // the same captures, as they come in pieces: the frames and what they say do not depend on the pieces
+        for (const char* name : {"sv.pcap", "sv.pcapng"}) {
+            std::ifstream in(dir / name, std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const Read whole = readInPieces(bytes, bytes.size());
+            bool same = whole.count.frames > 0 && !whole.count.cut && whole.said.sv_frames > 0;
+            for (std::size_t piece : {std::size_t(1), std::size_t(7), std::size_t(61), std::size_t(4096)}) same = same && sameRead(whole, readInPieces(bytes, piece));
+            check(same, std::string(name) + " in pieces of 1, 7, 61 and 4096 bytes: the " + std::to_string(whole.count.frames) +
+                            " frames and the samples of the capture read whole");
+            // (while it comes, a frame half arrived is no fault: it waits. At the end, it is a capture cut short)
+            const std::string shorter = bytes.substr(0, bytes.size() - 5);
+            const Read coming = readInPieces(shorter, 61, false), ended = readInPieces(shorter, 61, true);
+            check(!coming.count.cut && ended.count.cut && coming.count.frames == whole.count.frames - 1 && ended.count.frames == whole.count.frames - 1,
+                  std::string(name) + " less its last 5 bytes: one frame fewer; cut short only once it is said to have ended");
+        }
         {
             comtrader::Record r = comtrader::Record::open((dir / "sv.pcap").string(), {}, 1);
             const Json& m = r.meta();
