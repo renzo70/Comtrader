@@ -2015,7 +2015,8 @@ nada.
 ## 20. Propuesta: Sampled Values y GOOSE (2026-12-29, por conversar)
 
 Era la propuesta para conversarla antes de programar. Las etapas 1 y 2 (leer una captura) están
-hechas; 20.8 dice cómo quedaron y en qué se apartan de lo propuesto. Lo demás sigue por conversar.
+hechas; 20.8 dice cómo quedaron y en qué se apartan de lo propuesto. Lo demás sigue por conversar;
+20.9 es la propuesta de la etapa 5, ver el bus en vivo.
 
 ### 20.1 Qué
 
@@ -2244,7 +2245,7 @@ escribir un analizador propio (sin bibliotecas), así que va en una segunda etap
    acordados con CTP y OpenHIL, y los lectores que comprueban la versión.
 4. SCL.
 5. En vivo, leyendo la red (necesita permisos de captura: `CAP_NET_RAW` en Linux), por el mismo
-   camino que `view --live` (§14.3).
+   camino que `view --live` (§14.3). Propuesta en 20.9.
 
 ### 20.8 Lo hecho: etapas 1 y 2 (2026-12-29)
 
@@ -2287,6 +2288,95 @@ escribe las tramas byte a byte.
   La pérdida de asociación se cuenta y se avisa, no se marca como binario.
 - **Alinear.** SV y GOOSE de una captura quedan en la misma hora absoluta: `align --by
   abs-time` y `soe` los ordenan juntos.
+
+### 20.9 Propuesta: el bus en vivo (2026-12-31, por conversar)
+
+Nada de esto está hecho. Es la etapa 5 de 20.7, escrita para conversarla antes de programar.
+
+**Qué.** Ver los Sampled Values y los GOOSE de un bus de proceso mientras pasan, como hoy se ve
+una corrida de OpenHIL (§14.3): osciloscopio mientras corre, RMS y fasores en vivo, y al
+congelar, un registro que se analiza. Comtrader solo escucha. No publica, no responde, no
+manda nada a la red; publicar es de OpenHIL (20.1).
+
+**Por qué va en Comtrader.** Es leer, analizar y graficar. El decodificador ya existe
+(`io/PcapReader`), la vista en vivo también, y el reparto es el de siempre: el programa nativo
+lee y la página muestra. Lo nuevo es solo de dónde salen las tramas.
+
+**Lo que cuesta: sacar las tramas de la tarjeta.** SV (`88-BA`) y GOOSE (`88-B8`) son tramas
+Ethernet sin IP: no llegan por un socket corriente, hay que pedirlas al sistema, y cada uno las
+da a su modo.
+
+| Sistema | Cómo | Qué pide |
+|---|---|---|
+| Linux | socket `AF_PACKET`, del sistema, sin bibliotecas | `CAP_NET_RAW`: `sudo`, o una vez `setcap cap_net_raw+ep` al programa |
+| macOS | dispositivo `/dev/bpf*`, del sistema, sin bibliotecas | permiso de lectura sobre ese dispositivo |
+| Windows | sus sockets crudos son solo IP: no dan la trama Ethernet | un controlador de captura instalado (Npcap, el de Wireshark) |
+
+En ninguno puede un programa cualquiera escuchar toda la red: el permiso lo da el usuario, una
+vez. Windows es el único que toca "sin dependencias" y "el usuario no instala nada". Además la
+PC tiene que ver las tramas: son multidifusión de capa 2, así que va en la misma VLAN del bus
+o en un puerto espejo del switch.
+
+**Dos entradas, un decodificador.**
+
+- **Una captura que crece**: un archivo `.pcap`/`.pcapng` que otro programa va escribiendo, o
+  la entrada estándar. No pide permisos a Comtrader ni depende del sistema:
+
+      tcpdump -i eth0 -U -w - 'ether proto 0x88ba or ether proto 0x88b8' | comtrader view --bus -
+
+  En Windows lo mismo con `dumpcap` (viene con Wireshark). Es también el camino de las pruebas.
+- **La interfaz**: `comtrader view --bus eth0`. Linux primero. Abre el socket solo para
+  recibir.
+
+El nombre `--bus` está por decidir (`--live` ya es el anillo de OpenHIL, y `capture` ya es otro
+comando).
+
+**Cómo llega a la página: como una corrida.** La página ya habla con `/api/live/info` y
+`/api/live/stream` (§14.3). El servidor pasa a tener dos fuentes de tramas, el anillo o el bus,
+y a la página le llega lo mismo:
+
+- un flujo de SV es una corrida con `dt = 1/tasa`, sus canales (`Ia`, `Ib`, `Ic`, `In`, `Va`...
+  con la escala de 20.8) y la trama `k` igual al índice de la muestra que da `smpCnt`;
+- lo perdido es NaN, y lo que llega repetido o tarde se cuenta, como en 20.8;
+- la hora de una muestra sale de `smpCnt` y `smpSynch`, no de cuándo llegó. La llegada sirve
+  para la latencia, y en una PC esa medida es orientativa (la marca la pone el sistema, no la
+  tarjeta);
+- congelar da un registro con el `meta.sv` de 20.3, igual que abrir la captura.
+
+**Lo que no cabe en la primera etapa.**
+
+- **Varios flujos a la vez** son varias bases de tiempo en vivo: es la etapa 4 de §21 (un anillo
+  por base), que no está hecha. Primero un flujo, elegido por `svID` (`--sv ID`) o el primero
+  que llegue; los demás se nombran.
+- **GOOSE en vivo**: son binarios por cambio. El anillo tiene lugar para palabras de estado por
+  trama (`W`, hoy 0); irían ahí, sostenidos entre mensajes. Después de SV.
+- **SCL** (20.6), **PTP** y marcas de hora de la tarjeta: no.
+- **MMS** y publicar: nunca en Comtrader.
+
+**Lo que hay que cambiar por dentro.** `PcapReader` lee la captura entera y arma los registros
+al final. Para el vivo se parte en dos: quien entrega tramas de una en una (del archivo, de la
+entrada estándar o del socket) y quien las decodifica y lleva la cuenta de cada flujo. `open`
+de una captura queda igual, usando las dos partes.
+
+**Pruebas.** Sin capturas reales en el repositorio, como hasta ahora. Un escritor de prueba
+(hermano de `tests/ring_writer.cpp`) escribe a su ritmo una captura con las tramas que ya arma
+`tests/pcap.cpp`, con pérdidas y desorden a propósito; `tests/viewer.js` sigue ese bus como
+sigue una corrida. La entrada por interfaz se prueba con un par de interfaces virtuales donde
+haya permiso, y se salta donde no.
+
+**Etapas.**
+
+1. Partir `PcapReader` (tramas, decodificador) sin cambiar lo que `open` hace.
+2. `view --bus FILE|-`: un flujo de SV en vivo desde una captura que crece.
+3. `view --bus IFACE` en Linux.
+4. GOOSE en vivo, y varios flujos con la etapa 4 de §21.
+5. macOS. Windows: usar Npcap si está instalado, cargado al arrancar y sin exigirlo para
+   compilar; o quedarse con `dumpcap`. Sin instalar nada, Windows captura a archivo con
+   `pktmon` y lo convierte a `.pcapng` (`pktmon etl2pcap`): eso se abre, pero no es en vivo.
+
+**Por decidir.** El nombre de la opción; si el permiso en Linux se documenta con `setcap` o
+solo con `sudo`; si un flujo sin sincronía (`smpSynch` = 0) se muestra con la hora de llegada
+o no se muestra; y si la etapa 3 espera a tener un bus real donde probarla.
 
 ---
 
