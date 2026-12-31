@@ -684,12 +684,25 @@ int view(const Args& args) {
         if (args.has("--bus")) {
             subject.live_name = args.value("--bus", "");
             if (subject.live_name.empty() || (subject.live_name != "-" && subject.live_name.rfind("-", 0) == 0))
-                throw std::runtime_error("--bus takes a capture that grows (FILE.pcap, FILE.pcapng), or - for the standard input: "
-                                         "tcpdump -i IFACE -U -w - 'ether proto 0x88ba' | comtrader view --bus -");
+                throw std::runtime_error("--bus takes a capture that grows (FILE.pcap, FILE.pcapng), - for the standard input "
+                                         "(tcpdump -i IFACE -U -w - 'ether proto 0x88ba' | comtrader view --bus -), or on Linux an interface (eth0)");
             if (args.has("--live")) throw std::runtime_error("view follows a run (--live) or a bus (--bus), not the two together");
             if (!names.empty()) throw std::runtime_error("view shows records or a bus, not the two together");
             subject.bus = true;
-            subject.live = subject.live_name == "-" ? std::string("-") : fs::absolute(subject.live_name).lexically_normal().string();
+            const std::string& what = subject.live_name;
+            if (what == "-" || live::Bus::isInterface(what)) {
+                subject.live = what;
+            } else {
+                // a capture, there or to come; but a bare name that is no file and no interface is a mistake, not a file awaited
+                std::string ext = fs::path(what).extension().string();
+                for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                std::error_code ec;
+                const std::string here = live::Bus::interfaces();
+                if (!here.empty() && !fs::exists(what, ec) && what.find('/') == std::string::npos && ext != ".pcap" && ext != ".pcapng" && ext != ".cap")
+                    throw std::runtime_error("--bus " + what + ": no interface of that name here (there are: " + here +
+                                             "), and no capture (one that is to come: FILE.pcap or FILE.pcapng)");
+                subject.live = fs::absolute(what).lexically_normal().string();
+            }
             if (args.has("--sv") && args.value("--sv", "").empty()) throw std::runtime_error("--sv takes the svID of the stream to follow");
         } else if (args.has("--sv")) {
             throw std::runtime_error("--sv says which stream of a bus to follow: it goes with --bus");
@@ -718,9 +731,7 @@ int view(const Args& args) {
         std::size_t nrecords = 0;
         std::string live_said;
         if (subject.bus) {
-            const std::string sv = args.value("--sv", "");
-            live_said = (subject.live == "-" ? "the capture that comes in" : "the capture, as it grows") +
-                        std::string(sv.empty() ? "; the first stream of Sampled Values in it" : "; the stream " + sv);
+            // (said once it is listened to, below)
         } else if (!subject.live.empty()) {
 #ifndef _WIN32
             try {
@@ -824,8 +835,12 @@ int view(const Args& args) {
         const std::string url = "http://127.0.0.1:" + std::to_string(server.port) + "/?k=" + server.key;
 
         // the bus is listened to from here on (nothing before this could fail and leave it running)
+        std::string bus_said;
         if (subject.bus) {
-            auto bus = std::make_shared<live::Bus>(subject.live, args.value("--sv", ""));
+            const std::string sv = args.value("--sv", "");
+            bus_said = (subject.live == "-" ? "the capture that comes in" : live::Bus::isInterface(subject.live) ? "the interface, heard" : "the capture, as it grows") +
+                       std::string(sv.empty() ? "; the first stream of Sampled Values in it" : "; the stream " + sv);
+            auto bus = std::make_shared<live::Bus>(subject.live, sv);
             server.live = [bus] { return bus->open(); };
         }
 
@@ -838,7 +853,7 @@ int view(const Args& args) {
         } else {
             std::cout << "comtrader view: " << url << "\n";
             if (subject.bus)
-                std::cout << "  bus: " << (subject.live == "-" ? "the standard input" : subject.live) << " (" << live_said
+                std::cout << "  bus: " << (subject.live == "-" ? "the standard input" : subject.live) << " (" << bus_said
                           << "), listened to only\n";
             else if (!subject.live.empty())
                 std::cout << "  live: " << subject.live << " (" << live_said << "), read only\n";

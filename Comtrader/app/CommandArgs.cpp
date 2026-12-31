@@ -279,7 +279,7 @@ std::map<std::string, std::vector<Arg>> build() {
     t["view"] = {
         recordOrFile("records of the project, or records' files (all the project's when left out)").many(),
         opt("--live", "NAME", "text", "a run that is going on, by its name or its ring's path (not on Windows)"),
-        opt("--bus", "FILE|-", "text", "a process bus as it goes: the Sampled Values in a capture that grows (.pcap, .pcapng), or - for the standard input"),
+        opt("--bus", "FILE|-|IFACE", "text", "a process bus as it goes: the Sampled Values in a capture that grows (.pcap, .pcapng), - for the standard input, or on Linux an interface heard (eth0)"),
         opt("--sv", "ID", "text", "with --bus: the svID of the stream to follow (the first that comes)"),
         figure(), port(), noBrowser(),
         opt("--page", "FILE.html", "path", "serve that page in place of the program's own (while it is being written)"),

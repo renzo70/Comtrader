@@ -314,7 +314,7 @@ above a level, kept as a record of the project and analyzed.
 follows such a run.
 .SS "A process bus as it goes"
 .TP
-.B view \-\-bus FILE|\-
+.B view \-\-bus FILE|\-|IFACE
 The Sampled Values (IEC 61850-9-2) of a stream, seen while a program that
 captures writes them: a
 .I .pcap
@@ -322,10 +322,16 @@ or
 .I .pcapng
 that grows, or its output on the standard input
 .RB ( "tcpdump \-i IFACE \-U \-w \- 'ether proto 0x88ba' | comtrader view \-\-bus \-" ).
+On Linux, an interface's name: it is heard itself, through a packet socket
+that only receives. That takes the capability CAP_NET_RAW
+.RB ( sudo ,
+or
+.B "setcap cap_net_raw+ep"
+on the program's file), let go once the socket is open.
 .B \-\-sv ID
 says which stream; the first that comes, without it.
 .B comtrader
-only listens: it opens nothing on the network.
+only listens: it sends nothing.
 .SS "The program"
 .TP
 .B help

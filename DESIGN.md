@@ -2460,6 +2460,47 @@ lo mismo que la captura abierta con `comtrader open`.
 **Queda.** `capture --bus` (tomar un tramo por disparo, sin página); la etapa 3 (la interfaz
 en Linux), que solo agrega de dónde salen los bytes.
 
+### 20.12 Lo hecho: etapa 3 del bus en vivo (2026-12-31)
+
+`comtrader view --bus eth0`, en Linux: Comtrader escucha la interfaz sin otro programa.
+
+- **Qué nombre es qué.** `-` es la entrada estándar; un nombre que es una interfaz de este
+  equipo y no un archivo es la interfaz; lo demás es una captura, que puede no estar todavía.
+  Un nombre suelto que no es archivo ni interfaz ni termina en `.pcap`/`.pcapng` es un error,
+  dicho con las interfaces que hay (no un archivo que se espera para siempre).
+- **El socket** (`listenTo`, en `app/LiveBus.cpp`): `AF_PACKET`, crudo, atado a la interfaz,
+  abierto solo para recibir. Se crea sin protocolo y se le pone el filtro antes de atarlo, así
+  no entra nada antes del filtro.
+- **El filtro** lo aplica el núcleo: solo `88-BA` y `88-B8`, también detrás de una etiqueta
+  VLAN. Al programa no le llega nada más de lo que pasa por la interfaz. (Con dos etiquetas
+  seguidas no pasa; `open` de una captura sí las lee.)
+- **Promiscuo** mientras el socket vive (`PACKET_MR_PROMISC`, se quita solo al cerrarlo): las
+  tramas son multidifusión y no van dirigidas a este equipo.
+- **La hora de llegada** la pone el núcleo a cada trama (`SO_TIMESTAMPNS`), no el programa
+  cuando la lee. Sirve para la latencia y para los segundos enteros; la hora de la muestra
+  sigue saliendo de `smpCnt`.
+- **El permiso.** Abrir el socket pide `CAP_NET_RAW`. Sin él, el programa no arranca y dice
+  las tres salidas: `sudo`, `setcap cap_net_raw+ep` al programa una vez, o dejar que `tcpdump`
+  escuche y seguir su salida. Con el socket abierto, **el permiso se suelta** (`capset`, antes
+  de crear ningún hilo): el servidor de la página corre sin él.
+- **En la interfaz de bucle local** cada trama se ve dos veces, al salir y al llegar: se toma
+  la que llega.
+- **De ahí en adelante es la etapa 2**: las tramas van a `bus::Decoder` y al mismo anillo. La
+  interfaz no termina; si se cae, se la sigue oyendo cuando vuelve.
+
+**Pruebas.** `tests/bus_writer` con `@lo` envía las tramas por la interfaz de bucle local
+(es un programa de prueba; Comtrader no envía). `tests/view_serve.sh` escucha `lo`: el flujo,
+todas las muestras, las perdidas, las tardías, ninguna repetida, los GOOSE contados, que el
+filtro no deja pasar nada más (la propia conversación con el servidor pasa por `lo`), y que el
+proceso ya no tiene `CAP_NET_RAW`. Donde no hay permiso (la integración continua), se salta y
+lo dice.
+
+**No probado**: una tarjeta de red real ni un bus real; solo el bucle local. Lo que el bucle
+local no ejercita: el modo promiscuo, la etiqueta VLAN que la tarjeta quita o deja, y la carga
+de un bus de verdad (96 kHz, varios flujos).
+
+**Queda.** Etapa 4 (GOOSE en vivo, varios flujos), etapa 5 (macOS por `/dev/bpf`; Windows).
+
 ---
 
 ## 21. Propuesta: varias bases de tiempo en un registro (2026-12-30, por conversar)

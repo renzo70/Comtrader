@@ -23,6 +23,20 @@
 #include <unistd.h>
 #endif
 
+#ifdef __linux__
+#include <arpa/inet.h>
+#include <cerrno>
+#include <linux/capability.h>
+#include <linux/filter.h>
+#include <linux/if_packet.h>
+#include <net/ethernet.h>
+#include <net/if.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#endif
+
 #include "app/Cli.hpp"
 #include "io/ProcessBus.hpp"
 
@@ -98,10 +112,13 @@ struct Data {
 struct Bus::Shared {
     std::mutex m;
     std::string what, want;
+    bool iface = false;                // what is an interface's name
+    // what it is, in a sentence
+    std::string where() const { return iface ? "interface " + what : what == "-" ? std::string("the standard input") : what; }
     std::shared_ptr<Data> run;
     std::string waiting;               // why there is no run yet
     std::vector<std::string> others;   // the streams not followed
-    long goose_frames = 0;
+    long goose_frames = 0, other_frames = 0;   // heard and not shown; and what was neither Sampled Values nor GOOSE
 };
 
 namespace {
@@ -182,6 +199,7 @@ public:
         for (const std::string& o : s_->others) others.push(Json(o));
         j.put("others", others);
         j.put("goose_frames", static_cast<double>(s_->goose_frames));
+        j.put("other_frames", static_cast<double>(s_->other_frames));
         return j;
     }
     double dt() const override { return 1.0 / d_->rate; }
@@ -223,7 +241,7 @@ private:
 // followed in them
 class Pass {
 public:
-    explicit Pass(std::shared_ptr<Bus::Shared> s) : s_(std::move(s)), frames_(s_->what == "-" ? "the standard input" : s_->what) {}
+    explicit Pass(std::shared_ptr<Bus::Shared> s) : s_(std::move(s)), frames_(s_->where()) {}
 
     // The bytes read so far and not yet taken; returns how many it took.
     std::size_t take(const unsigned char* p, std::size_t n, bool last) {
@@ -231,6 +249,9 @@ public:
         drain(last);
         return took;
     }
+    // A frame heard on an interface; and, after some of them, what they said
+    void frame(const bus::Frame& fr) { said_.frame(fr); }
+    void heard() { drain(false); }
     // The capture is over (why: it was no capture; empty: it came to its end)
     void end(const std::string& why) {
         std::lock_guard<std::mutex> lock(s_->m);
@@ -257,6 +278,7 @@ private:
             letGo(streams[i]);
         }
         s_->goose_frames = said_.goose_frames;
+        s_->other_frames = said_.other;
         for (bus::Block& b : said_.blocks) b.msgs.clear();
         if (chosen_ == kNone) {
             std::string have;
@@ -308,7 +330,7 @@ private:
             if (c > most) { most = c; d.per_frame = k; }
         letGo(st);
     }
-    std::string frames_name() const { return s_->what == "-" ? "the standard input" : s_->what; }
+    std::string frames_name() const { return s_->where(); }
 
     static void letGo(bus::Stream& st) {
         st.cnt.clear();
@@ -498,12 +520,167 @@ void follow(std::shared_ptr<Bus::Shared> s) {
     }
 }
 
+#ifdef __linux__
+// ---- an interface: a packet socket that only receives
+
+// The socket, bound to the interface. loop: it is the loopback, where every
+// frame is seen twice, going and coming.
+int listenTo(const std::string& name, bool& loop) {
+    const unsigned index = ::if_nametoindex(name.c_str());
+    if (index == 0) throw std::runtime_error("no interface " + name + " here (there are: " + Bus::interfaces() + ")");
+    // (of no protocol yet: nothing comes before the filter is there)
+    const int fd = ::socket(AF_PACKET, SOCK_RAW | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        if (errno == EPERM || errno == EACCES)
+            throw std::runtime_error("listening to " + name + " takes the capability CAP_NET_RAW: run this with sudo, or give it to the "
+                                     "program once (sudo setcap cap_net_raw+ep on its file); or let tcpdump listen: "
+                                     "sudo tcpdump -i " + name + " -U -w - 'ether proto 0x88ba' | comtrader view --bus -");
+        throw std::runtime_error("cannot open a packet socket to listen to " + name + ": " + std::strerror(errno));
+    }
+    // Sampled Values (88-BA) and GOOSE (88-B8) only, behind one VLAN tag too:
+    // the kernel hands this program nothing else of what the interface carries
+    static sock_filter only[] = {
+        {BPF_LD | BPF_H | BPF_ABS, 0, 0, 12},              // 0: the EtherType
+        {BPF_JMP | BPF_JEQ | BPF_K, 6, 0, 0x88BA},         // 1
+        {BPF_JMP | BPF_JEQ | BPF_K, 5, 0, 0x88B8},         // 2
+        {BPF_JMP | BPF_JEQ | BPF_K, 1, 0, 0x8100},         // 3: a VLAN tag
+        {BPF_JMP | BPF_JEQ | BPF_K, 0, 4, 0x88A8},         // 4
+        {BPF_LD | BPF_H | BPF_ABS, 0, 0, 16},              // 5: the EtherType behind it
+        {BPF_JMP | BPF_JEQ | BPF_K, 1, 0, 0x88BA},         // 6
+        {BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0x88B8},         // 7
+        {BPF_RET | BPF_K, 0, 0, 0x40000},                  // 8: the frame, whole
+        {BPF_RET | BPF_K, 0, 0, 0},                        // 9: not this one
+    };
+    const sock_fprog prog{sizeof only / sizeof only[0], only};
+    auto fail = [&](const std::string& what) {
+        const std::string why = std::strerror(errno);
+        ::close(fd);
+        return std::runtime_error("cannot " + what + " " + name + ": " + why);
+    };
+    if (::setsockopt(fd, SOL_SOCKET, SO_ATTACH_FILTER, &prog, sizeof prog) != 0) throw fail("set the filter to listen to");
+    const int on = 1, room = 8 << 20;
+    ::setsockopt(fd, SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof on);   // each frame with the time the kernel took it
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, sizeof room);
+    sockaddr_ll at{};
+    at.sll_family = AF_PACKET;
+    at.sll_protocol = htons(ETH_P_ALL);
+    at.sll_ifindex = static_cast<int>(index);
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&at), sizeof at) != 0) throw fail("listen to");
+    // the frames are multicast, addressed to no one here: every frame the
+    // interface sees, for as long as this socket lives
+    packet_mreq all{};
+    all.mr_ifindex = static_cast<int>(index);
+    all.mr_type = PACKET_MR_PROMISC;
+    if (::setsockopt(fd, SOL_PACKET, PACKET_ADD_MEMBERSHIP, &all, sizeof all) != 0) throw fail("hear every frame of");
+    ifreq ifr{};
+    std::strncpy(ifr.ifr_name, name.c_str(), IFNAMSIZ - 1);
+    loop = ::ioctl(fd, SIOCGIFFLAGS, &ifr) == 0 && (ifr.ifr_flags & IFF_LOOPBACK) != 0;
+    return fd;
+}
+
+// The capability that opened the socket is not needed again: let go, for
+// this thread and those it starts (the server's).
+void letGoOfRaw() {
+    __user_cap_header_struct head{};
+    head.version = _LINUX_CAPABILITY_VERSION_3;
+    __user_cap_data_struct data[2]{};
+    if (::syscall(SYS_capget, &head, data) != 0) return;
+    const std::uint32_t bit = 1u << CAP_NET_RAW;
+    data[0].effective &= ~bit;
+    data[0].permitted &= ~bit;
+    data[0].inheritable &= ~bit;
+    ::syscall(SYS_capset, &head, data);
+}
+
+// The interface heard, for as long as the program runs
+void listen(std::shared_ptr<Bus::Shared> s, int fd, bool loop) {
+    Pass pass(s);
+    std::vector<unsigned char> buf(1 << 16);
+    std::string why;
+    for (;;) {
+        pollfd p{fd, POLLIN, 0};
+        if (::poll(&p, 1, 200) < 0 && errno != EINTR) {
+            why = std::string("listening to it: ") + std::strerror(errno);
+            break;
+        }
+        int n = 0;
+        for (; n < 1024; ++n) {
+            iovec io{buf.data(), buf.size()};
+            sockaddr_ll from{};
+            alignas(cmsghdr) char more[128];
+            msghdr m{};
+            m.msg_name = &from;
+            m.msg_namelen = sizeof from;
+            m.msg_iov = &io;
+            m.msg_iovlen = 1;
+            m.msg_control = more;
+            m.msg_controllen = sizeof more;
+            const ssize_t got = ::recvmsg(fd, &m, MSG_DONTWAIT);
+            if (got < 0) {
+                // (down for now: it is heard again when it is up)
+                if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR && errno != ENETDOWN) why = std::string("it is gone: ") + std::strerror(errno);
+                break;
+            }
+            if (loop && from.sll_pkttype == PACKET_OUTGOING) continue;
+            bus::Frame fr;
+            fr.link = 1;
+            fr.p = buf.data();
+            fr.n = static_cast<std::size_t>(got);
+            fr.time = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+            for (cmsghdr* c = CMSG_FIRSTHDR(&m); c != nullptr; c = CMSG_NXTHDR(&m, c))
+                if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_TIMESTAMPNS) {
+                    timespec ts{};
+                    std::memcpy(&ts, CMSG_DATA(c), sizeof ts);
+                    fr.time = static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
+                }
+            pass.frame(fr);
+        }
+        if (n > 0) pass.heard();
+        if (!why.empty()) break;
+    }
+    pass.end(s->where() + ": " + why);
+    ::close(fd);
+}
+#endif  // __linux__
+
 }  // namespace
+
+bool Bus::isInterface(const std::string& name) {
+#ifdef __linux__
+    std::error_code ec;
+    if (name.empty() || name == "-" || name.find('/') != std::string::npos || std::filesystem::exists(name, ec)) return false;
+    return ::if_nametoindex(name.c_str()) != 0;
+#else
+    (void)name;
+    return false;
+#endif
+}
+
+std::string Bus::interfaces() {
+    std::string list;
+#ifdef __linux__
+    if (struct if_nameindex* all = ::if_nameindex()) {
+        for (struct if_nameindex* i = all; i->if_index != 0 && i->if_name != nullptr; ++i) list += (list.empty() ? "" : ", ") + std::string(i->if_name);
+        ::if_freenameindex(all);
+    }
+#endif
+    return list;
+}
 
 Bus::Bus(const std::string& what, const std::string& sv) : shared_(std::make_shared<Shared>()) {
     shared_->what = what;
     shared_->want = sv;
-    shared_->waiting = "no Sampled Values in " + (what == "-" ? std::string("the standard input") : what) + " yet";
+    shared_->iface = isInterface(what);
+    shared_->waiting = "no Sampled Values in " + shared_->where() + " yet";
+#ifdef __linux__
+    if (shared_->iface) {
+        bool loop = false;
+        const int fd = listenTo(what, loop);
+        letGoOfRaw();
+        std::thread(listen, shared_, fd, loop).detach();
+        return;
+    }
+#endif
     std::thread(follow, shared_).detach();
 }
 

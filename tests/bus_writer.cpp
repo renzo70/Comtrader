@@ -2,7 +2,11 @@
 // while they listen: what the viewer's `--bus` is tried against, with no bus
 // at hand. The frames are tests/pcap_frames.hpp's.
 //
-//     bus_writer PATH|- RATE SECONDS [FAULT_AT [WHAT]]
+//     bus_writer PATH|-|@IFACE RATE SECONDS [FAULT_AT [WHAT]]
+//
+// @IFACE (Linux): no capture, the frames themselves, sent on that interface
+// (the loopback, lo, in the tests) as a merging unit sends them, for
+// `--bus IFACE`. It ends with 3 where sending is not permitted.
 //
 // A .pcap at PATH (-: the standard output) of the Sampled Values of MU01,
 // PhsMeas1 of a 50 Hz line, RATE samples a second for SECONDS, one ASDU a
@@ -26,6 +30,16 @@
 #include <utility>
 #include <vector>
 
+#ifdef __linux__
+#include <arpa/inet.h>
+#include <cerrno>
+#include <linux/if_packet.h>
+#include <net/ethernet.h>
+#include <net/if.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 #include "pcap_frames.hpp"
 using namespace frames;
 
@@ -44,14 +58,36 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s: a rate from 1000 to 65535\n", argv[0]);
         return 2;
     }
-    std::FILE* out = path == "-" ? stdout : std::fopen(path.c_str(), "wb");
-    if (out == nullptr) {
+    int sock = -1;   // @IFACE: the frames go out on it
+#ifdef __linux__
+    sockaddr_ll to{};
+    if (path[0] == '@') {
+        const unsigned index = ::if_nametoindex(path.c_str() + 1);
+        if (index == 0) {
+            std::fprintf(stderr, "%s: no interface %s\n", argv[0], path.c_str() + 1);
+            return 1;
+        }
+        sock = ::socket(AF_PACKET, SOCK_RAW, 0);
+        if (sock < 0) {
+            std::fprintf(stderr, "%s: no packet socket here: %s\n", argv[0], std::strerror(errno));
+            return 3;
+        }
+        to.sll_family = AF_PACKET;
+        to.sll_ifindex = static_cast<int>(index);
+        to.sll_halen = 6;
+        if (seconds <= 0) return 0;   // (asked only whether it may)
+    }
+#endif
+    std::FILE* out = sock >= 0 ? nullptr : path == "-" ? stdout : std::fopen(path.c_str(), "wb");
+    if (out == nullptr && sock < 0) {
         std::perror(path.c_str());
         return 1;
     }
-    const std::string head = le(0xA1B2C3D4u, 4) + le(2, 2) + le(4, 2) + le(0, 4) + le(0, 4) + le(65535, 4) + le(1, 4);
-    std::fwrite(head.data(), 1, head.size(), out);
-    std::fflush(out);
+    if (out != nullptr) {
+        const std::string head = le(0xA1B2C3D4u, 4) + le(2, 2) + le(4, 2) + le(0, 4) + le(0, 4) + le(65535, 4) + le(1, 4);
+        std::fwrite(head.data(), 1, head.size(), out);
+        std::fflush(out);
+    }
 
     using clock = std::chrono::system_clock;
     const auto now = [] { return std::chrono::duration<double>(clock::now().time_since_epoch()).count(); };
@@ -63,6 +99,16 @@ int main(int argc, char** argv) {
     const auto good = [vn_invalid](int c, int) -> uint32_t { return vn_invalid && c == 7 ? 2u : 0u; };   // (bit 1, bit 0 last: 9-2LE)
     const long long total = static_cast<long long>(seconds * rate);
     const auto record = [&](double time, const std::string& frame) {
+#ifdef __linux__
+        if (sock >= 0) {
+            std::memcpy(to.sll_addr, frame.data(), 6);
+            if (::sendto(sock, frame.data(), frame.size(), 0, reinterpret_cast<sockaddr*>(&to), sizeof to) < 0) {
+                std::fprintf(stderr, "%s: cannot send: %s\n", argv[0], std::strerror(errno));
+                std::exit(1);
+            }
+            return;
+        }
+#endif
         const uint64_t us = static_cast<uint64_t>(std::llround(time * 1e6));
         const std::string r = le(us / 1000000, 4) + le(us % 1000000, 4) + le(frame.size(), 4) + le(frame.size(), 4) + frame;
         std::fwrite(r.data(), 1, r.size(), out);
@@ -99,10 +145,10 @@ int main(int argc, char** argv) {
                 record(time + 0.00003, goose(1, static_cast<int>(goose_sent), time, false, false));
             }
         }
-        std::fflush(out);
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (out != nullptr) std::fflush(out);
+        std::this_thread::sleep_for(std::chrono::milliseconds(sock >= 0 ? 1 : 5));
     }
-    std::fflush(out);
-    if (out != stdout) std::fclose(out);
+    if (out != nullptr) std::fflush(out);
+    if (out != nullptr && out != stdout) std::fclose(out);
     return 0;
 }

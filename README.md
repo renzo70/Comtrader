@@ -343,6 +343,7 @@ comtrader view --live energ500        # a real-time run on this computer, as it 
 comtrader view --live gfl --spec fig.json   # laid out as the figure plot --spec draws, followed as it is edited
 comtrader view --bus bus.pcap         # a process bus as it goes: the Sampled Values in a capture that grows
 tcpdump -i eth0 -U -w - 'ether proto 0x88ba' | comtrader view --bus -   # or as the capturing program gives them
+sudo comtrader view --bus eth0        # or heard on the interface itself (Linux)
 ```
 
 The page lays its axes out by itself: a three-phase set an axis, the other
@@ -418,11 +419,16 @@ like any other (the fault found, cursors, phasors); *Save…* takes it out as
 one COMTRADE file; space again follows the run from where it is.
 
 With `--bus` the run is a stream of Sampled Values (IEC 61850-9-2) on a
-process bus, seen while it passes. Comtrader only listens, and not to the
-network itself: a program that captures does that (tcpdump, or the dumpcap
-that comes with Wireshark, which on Windows brings the capture driver), and
-Comtrader follows what it writes, a `.pcap` or `.pcapng` that grows or its
-output on the standard input:
+process bus, seen while it passes. Comtrader only listens, and sends
+nothing. On Linux it hears an interface itself, `--bus eth0`: a packet
+socket opened to receive, which the kernel gives the Sampled Values and the
+GOOSE alone, each frame with the time it came; the interface is promiscuous
+for as long as it listens. That takes the capability CAP_NET_RAW: `sudo`,
+or once `sudo setcap cap_net_raw+ep` on the program's file; it is let go as
+soon as the socket is open. Anywhere, a program that captures can listen in
+its place (tcpdump, or the dumpcap that comes with Wireshark, which on
+Windows brings the capture driver), and Comtrader follows what it writes,
+a `.pcap` or `.pcapng` that grows or its output on the standard input:
 
 ```
 tcpdump -i eth0 -U -w - 'ether proto 0x88ba or ether proto 0x88b8' | comtrader view --bus -
@@ -439,7 +445,8 @@ when the stream is synchronized. The rate is smpRate, or shows when smpCnt
 first wraps (up to a second). Frozen, the stretch is a record with the
 stream's `meta.sv`, measured like the capture opened with `comtrader open`.
 A file is followed for as long as the page listens, and one begun again is
-another run; the end of the standard input is the run's. The quality flags
+another run; the end of the standard input is the run's. A name that is an
+interface and no file is the interface. The quality flags
 and the GOOSE are not shown live yet (the GOOSE frames are counted): open
 the capture for those. A channel invalid in every sample stays, empty.
 

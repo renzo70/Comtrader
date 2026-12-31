@@ -307,6 +307,47 @@ if [ -n "$busw" ] && [ -x "$busw" ]; then
     wait "$pid" 2>/dev/null
     pid=
     echo "ok    view --bus: the stream, its frames, the capture begun again, and the standard input"
+
+    # an interface heard (Linux, and where this user may: the loopback, with the frames the test writer sends on it)
+    if [ "$(uname -s)" = Linux ] && "$busw" @lo 4000 0 2>/dev/null; then
+        "$ct" view --bus ct-none0 --no-browser --page "$tmp/page.html" >/dev/null 2>err.txt </dev/null && fail "a bus that is no interface and no capture should fail"
+        grep -q "no interface of that name here (there are: .*lo" err.txt || fail "no such interface: the reason, with those there are" "$(cat err.txt)"
+        rm -f out.txt
+        "$ct" view --bus lo --no-browser --json --port 0 --page "$tmp/page.html" > out.txt 2>err.txt &
+        pid=$!
+        started
+        url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' out.txt)
+        [ -n "$url" ] || fail "bus, an interface: no address printed" "$(cat out.txt err.txt)"
+        base=${url%%/\?*}
+        key=${url##*k=}
+        curl -s "$base/api/live/info?k=$key" | grep -q '"error":"no Sampled Values in interface lo yet"' || fail "bus, an interface: nothing heard yet" "$(curl -s "$base/api/live/info?k=$key")"
+        # the capability that opened the socket is let go: the server runs without it
+        cap=$(sed -n 's/^CapEff:[[:space:]]*//p' /proc/$pid/status)
+        [ -n "$cap" ] && [ "$(( (0x$cap >> 13) & 1 ))" = 0 ] || fail "bus, an interface: CAP_NET_RAW let go once the socket is open" "CapEff $cap"
+        "$busw" @lo 4000 3 -1 rlo2g &
+        wpid=$!
+        sleep 1.2
+        info=$(curl -s "$base/api/live/info?k=$key")
+        echo "$info" | grep -q '"name":"MU01"' || fail "bus, an interface: the stream's name" "$info"
+        echo "$info" | grep -q '"path":"lo"' || fail "bus, an interface: where it is heard" "$info"
+        echo "$info" | grep -q '"state":"running"' || fail "bus, an interface: running" "$info"
+        wait $wpid
+        sleep 0.4
+        info=$(curl -s "$base/api/live/info?k=$key")
+        echo "$info" | grep -q '"head":12000' || fail "bus, an interface: every sample, to the last (3 s at 4000 Hz)" "$info"
+        echo "$info" | grep -q '"lost":3,' || fail "bus, an interface: the three frames lost" "$info"
+        echo "$info" | grep -q '"out_of_order":3,' || fail "bus, an interface: the three that came late" "$info"
+        echo "$info" | grep -q '"duplicate":0,' || fail "bus, an interface: none twice (the loopback shows each going and coming)" "$info"
+        echo "$info" | grep -q '"goose_frames":6' || fail "bus, an interface: the GOOSE counted" "$info"
+        # (this very talk with the server goes over the loopback: none of it is handed to the program)
+        echo "$info" | grep -q '"other_frames":0' || fail "bus, an interface: only Sampled Values and GOOSE are handed over" "$info"
+        kill "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        pid=
+        echo "ok    view --bus IFACE: the loopback heard, its frames, and the capability let go"
+    else
+        echo "ok    (view --bus IFACE: no interface to listen to here, or no permission: not run)"
+    fi
 fi
 
 cd /
