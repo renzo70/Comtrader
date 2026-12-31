@@ -314,6 +314,12 @@ body:not(.has) #plot, body:not(.has) #readout { display: none; }
 #between { margin-top: 12px; }
 #readout caption button { margin-left: 8px; padding: 1px 10px; border-radius: var(--r-sm); font-size: 12px; }
 #readout th, #readout td { padding: 3px 10px 3px 0; text-align: right; white-space: nowrap; }
+/* The columns of figures keep the width of the longest a figure is (a sign and six digits;
+   an angle, a sign, four and a point), empty or full: the column at the left, and with it
+   the plot, stay as wide while the pointer and the cursors move. (A digit set in a table is
+   wider than the 0 that ch is: nine and eight of them, for seven figures and for six.) */
+#readout table:not(#between) td:nth-child(n+3) { width: 9ch; }
+#readout table:not(#between) td:nth-child(n+7) { width: 8ch; }
 #readout tbody tr:hover td { background: var(--hover); }
 #readout th { font-weight: 500; font-size: 12px; color: var(--text-secondary); border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
 #readout th:first-child, #readout td:first-child, #readout th:nth-child(2) { text-align: left; }

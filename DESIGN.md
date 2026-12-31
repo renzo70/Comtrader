@@ -1226,6 +1226,17 @@ JavaScript, ni bibliotecas de terceros en la página.
   banderas coinciden se toma B, que es la que se ve encima. Es lo que el visor de Typhoon
   HIL hace arrastrando el cursor entero; aquí el arrastre sobre las ondas ya era de la
   ventana y no se le quita.
+- **Las columnas de la tabla, de ancho fijo** (2026-12-30, a pedido de Renzo). La tabla de
+  valores medía lo que sus números: vacía, con el puntero encima o con los cursores tenía
+  tres anchos distintos, y como la columna izquierda mide lo que la tabla, el gráfico se
+  corría unos píxeles cada vez (se notaba al arrastrar un cursor). Ahora cada columna de
+  cifras reserva el ancho de la cifra más larga que suele llevar (signo y seis dígitos; en
+  el ángulo, signo, cuatro y el punto): la tabla mide lo mismo vacía que llena. Cuesta
+  ancho: abierta y sin cursores, la columna izquierda es más ancha que antes (en una
+  ventana de 1400 px, 630 px donde eran unos 440); con cursores, unos 25 px más. Sobra
+  ancho y no alto, así que se paga. Queda un caso: un valor casi nulo que la página
+  escribe con exponente (`-1.841e-10`) es más largo que lo reservado y ensancha la tabla
+  mientras está; es cosa de cómo se escriben los números, no del ancho.
 - **Sin registro** (2026-12-30). La barra es el nombre, `Open…` y el tema: lo que se muestra
   no tiene qué mostrar, y no se ve. El sitio donde se suelta un registro es un recuadro de
   línea cortada, al centro, con `Open…` como botón principal. El botón del tema es un

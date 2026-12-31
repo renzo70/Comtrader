@@ -100,6 +100,20 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
     const X = (t, v) => box[0] + g.x0 + (t - v[0]) / (v[1] - v[0]) * (g.x1 - g.x0);
     const Y = box[1] + g.panels[1][0] + g.panels[1][1] / 2;
 
+    // the table of values, before any cursor and with the pointer away: as wide as it will be with them
+    const sideWide = () => b.json('document.getElementById("left").getBoundingClientRect().width');
+    await b.eval('document.getElementById("c-table").click()');
+    const bare = await sideWide();
+    {
+      const r = await b.json('(() => { const r = document.getElementById("plot").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()');
+      await b.move(r[0], r[1]);
+      await until('document.querySelector("#readout tbody tr td:nth-child(3)").textContent !== ""');
+    }
+    const pointed = await sideWide();
+    await b.move(4, 4);     // (away again: what follows starts with the pointer off the plot)
+    await until('document.getElementById("tip").hidden');
+    await b.eval('document.getElementById("c-table").click()');
+    await until('Math.abs(comtraderViewer.S.geom.x1 - ' + g.x1 + ') < 0.5');   // (the plot, as wide as it was)
     // the pointer: a tooltip with every trace; a click: cursor A, on a sample
     await b.move(X(0.12, view), Y);
     check(await until('!document.getElementById("tip").hidden'), 'the pointer over the plot shows the values');
@@ -139,6 +153,8 @@ const serve = (args, cwd) => new Promise((resolve, reject) => {
     const beside = await reads();
     await b.eval('document.getElementById("c-table").click()');
     const wide = await lists();
+    const filled = await sideWide();
+    check(Math.abs(bare - pointed) < 0.5 && Math.abs(bare - filled) < 0.5, 'the column at the left is as wide with the table empty, under the pointer and with both cursors: ' + JSON.stringify([bare, pointed, filled]));
     const withTable = await reads();
     await b.eval('document.getElementById("c-table").click()');
     // (the table shut: each trace's value is written beside the cursors; open, the table says them)
