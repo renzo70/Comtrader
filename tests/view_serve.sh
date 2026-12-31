@@ -283,7 +283,8 @@ if [ -n "$busw" ] && [ -x "$busw" ]; then
     pid=
     # the standard input, as tcpdump -w - gives it: followed, and its end is the run's
     rm -f out.txt
-    "$busw" - 4800 2 -1 2 | "$ct" view --bus - --sv MU02 --no-browser --json --port 0 --page "$tmp/page.html" > out.txt 2>err.txt &
+    # (six seconds of it: a slow computer still finds it running a second and a half in)
+    "$busw" - 4800 6 -1 2 | "$ct" view --bus - --sv MU02 --no-browser --json --port 0 --page "$tmp/page.html" > out.txt 2>err.txt &
     pid=$!
     started
     url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' out.txt)
@@ -294,10 +295,13 @@ if [ -n "$busw" ] && [ -x "$busw" ]; then
     echo "$info" | grep -q '"name":"MU02"' || fail "bus, the standard input: the stream asked for" "$info"
     echo "$info" | grep -q '"rate_from":"smpCnt.s wrap"' || fail "bus, the standard input: its rate, where smpCnt wraps" "$info"
     echo "$info" | grep -q '"state":"running"' || fail "bus, the standard input: running" "$info"
-    sleep 1.2
-    info=$(curl -s "$base/api/live/info?k=$key")
+    for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40; do
+        info=$(curl -s "$base/api/live/info?k=$key")
+        echo "$info" | grep -q '"state":"ended"' && break
+        sleep 0.25
+    done
     echo "$info" | grep -q '"state":"ended"' || fail "bus, the standard input: its end is the run's" "$info"
-    echo "$info" | grep -q '"head":9600' || fail "bus, the standard input: every sample" "$info"
+    echo "$info" | grep -q '"head":28800' || fail "bus, the standard input: every sample" "$info"
     pkill -P $$ -f "view --bus -" 2>/dev/null
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null

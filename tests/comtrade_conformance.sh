@@ -306,7 +306,8 @@ one split 1999 ASCII
 printf '1,0,10,0\n2,1000,20,0\n' | crlf > split.D00
 printf '3,2000,30,0\n4,3000,40,0\n' | crlf > split.D01
 mkdir b && cd b && "$ct" open ../split.cfg --as r > out.txt 2>&1
-grep -q 'in 2 parts, split.D00 to split.D01' out.txt || fail "the parts not said: $(cat out.txt)"
+# (in either case: a disk that does not tell the cases apart, as macOS's, gives the name it was asked for)
+grep -qi 'in 2 parts, split.D00 to split.D01' out.txt || fail "the parts not said: $(cat out.txt)"
 [ "$(values r)" = "10 20 30 40 " ] || fail "a .dat in parts: $(values r)"
 cd ..
 one nodat 1999 ASCII
